@@ -21,6 +21,7 @@ from tests.support.cli_book import (
     FakeReport,
     FakeStart,
     FakeWait,
+    after_accept,
     ended,
     invoke,
     make_report,
@@ -150,7 +151,11 @@ class ExitCodeTests(unittest.TestCase):
 
     def test_a_launch_lost_cause_with_controls_is_escaped_on_stderr(self) -> None:
         """The supervisor's fault text reaches the terminal only escaped."""
-        book = Book(start=FakeStart(error=LaunchLostError(RUN_ID, "gave up: \x1b]0;pwned\x07")))
+        book = Book(
+            start=FakeStart(
+                error=after_accept(LaunchLostError(RUN_ID, "gave up: \x1b]0;pwned\x07"))
+            )
+        )
         outcome = invoke(ARGS, book)
         self.assertNotIn("\x1b", outcome.stderr, msg="no raw ESC")
         self.assertNotIn("\x07", outcome.stderr, msg="no raw BEL")
@@ -211,7 +216,7 @@ class InterruptTests(unittest.TestCase):
     def test_an_interrupt_while_the_run_starts_names_the_run_and_exits_three(self) -> None:
         """No bare traceback: the run was accepted, so the id and the next step are given."""
         book = book_for(TerminalReason.COMPLETED)
-        book.start = FakeStart(error=StartInterruptedError(RUN_ID, "interrupted"))
+        book.start = FakeStart(error=after_accept(StartInterruptedError(RUN_ID, "interrupted")))
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 3, msg="the run is still pending")
         self.assertIn(RUN_ID.value, outcome.stderr, msg="the run id is named")
@@ -307,7 +312,9 @@ class FailureTests(unittest.TestCase):
     def test_a_supervisor_that_never_took_over_exits_seventeen_without_waiting(self) -> None:
         """The run is already closed LAUNCH_LOST."""
         book = book_for(TerminalReason.COMPLETED)
-        book.start = FakeStart(error=LaunchLostError(RUN_ID, "no acknowledgement in 30 s"))
+        book.start = FakeStart(
+            error=after_accept(LaunchLostError(RUN_ID, "no acknowledgement in 30 s"))
+        )
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 17, msg="LAUNCH_LOST exits 17")
         self.assertEqual(book.wait.calls, [], msg="no wait")

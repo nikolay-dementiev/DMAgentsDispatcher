@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from types import TracebackType
 
+from agents_dispatcher.application.errors import StartFailedAfterAcceptError
 from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
@@ -155,6 +156,11 @@ class Scope(AbstractContextManager[InterruptFlag]):
     ) -> None:
         """Count the exit."""
         self.left += 1
+
+
+def after_accept(error: Exception) -> StartFailedAfterAcceptError:
+    """Return a failure as `start` raises it once it has stored the run."""
+    return StartFailedAfterAcceptError(RUN_ID, error)
 
 
 @dataclass

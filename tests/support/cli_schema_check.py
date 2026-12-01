@@ -7,7 +7,6 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_schemas import (
     FAILURE_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
-    RUN_FAILURE_SCHEMA,
     tool_definitions,
 )
 from tests.support.cli_exit_check import command_path
@@ -66,9 +65,7 @@ def _schemas_for(argv: Sequence[str]) -> list[dict[str, object]]:
     if names is None:
         return [FAILURE_SCHEMA]
     schemas = _output_schemas()
-    found = [schemas[name] for name in names]
-    # Only `run` creates a run and keeps going, so only its failure may name one.
-    return [*found, RUN_FAILURE_SCHEMA] if path == ("run",) else found
+    return [schemas[name] for name in names]
 
 
 def assert_conforms(argv: Sequence[str], stdout: str) -> None:

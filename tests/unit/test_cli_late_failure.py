@@ -1,9 +1,9 @@
 """A failure of `run` while it follows its run names the run, on stdout and on stderr.
 
 Owner decision 2026-12-01: when `run` fails after the run exists, it names the run so that the
-caller can follow it. The failure object gains a `run_id` member beside `error`. This covers a
-failure raised once the start has answered. A failure raised by the start itself, every failure of
-`start` and the rejection object stay as they were.
+caller can follow it. The failure object gains a `run_id` member beside `error`. This module
+covers a failure raised once the start has answered. A start that stored nothing and the
+rejection object stay as they were.
 """
 
 import io
@@ -14,11 +14,12 @@ from dataclasses import replace
 from typing import TextIO
 
 from agents_dispatcher.application.errors import (
-    LaunchLostError,
+    InputTooLargeError,
     NoProviderEligibleError,
     ReportUnavailableError,
     RunStoreError,
     StartInterruptedError,
+    StorageFullError,
 )
 from agents_dispatcher.application.failures import describe
 from agents_dispatcher.application.public_views import rejection_payload
@@ -346,14 +347,14 @@ class BrokenStreamTests(unittest.TestCase):
 
 
 class UnchangedTests(unittest.TestCase):
-    """A failure of the start itself names no run in a member, as before."""
+    """A start that stored no run names none, as before."""
 
-    def test_a_failure_of_the_start_itself_is_as_it_was(self) -> None:
+    def test_a_start_that_stored_nothing_is_as_it_was(self) -> None:
         """`start` and `run`, when the start raises: the object and the line, byte for byte."""
         cases: tuple[tuple[Exception, int], ...] = (
             (RunStoreError(LOCKED), 1),
-            (StartInterruptedError(RUN_ID, "ignored"), 3),
-            (LaunchLostError(RUN_ID, "no acknowledgement in 30 s"), 17),
+            (StorageFullError("below storage.free_floor_bytes"), 1),
+            (InputTooLargeError("the task is 11 bytes; the bound is 10"), 2),
         )
         for argv in (START, RUN):
             for error, exit_code in cases:

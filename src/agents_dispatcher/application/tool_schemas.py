@@ -103,8 +103,9 @@ _QUARANTINE_RESOLVE = _object(
     },
     ["run_id", "outcome", "survivors", "warnings"],
 )
-# Not tools: what the command line prints for `quarantine resolve`, the shape of any failure, and
-# the shape of a failure of `run` once the run exists.
+# Not tools: what the command line prints for `quarantine resolve` and the shape of any failure.
+# A failure that leaves a run behind also names it: `route` and `start` publish that shape, and
+# the command line prints it for `start` and `run`.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
 RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
@@ -137,7 +138,7 @@ def tool_definitions(wait_max_s: float) -> list[dict[str, object]]:
         ["run_id"],
     )
     stop_input = _object({"run_id": _RUN_ID, "reason": _text(minLength=1)}, ["run_id", "reason"])
-    submission = _output(_STARTED, _RECOMMENDATION)
+    submission = _output(_STARTED, _RECOMMENDATION, RUN_FAILURE_SCHEMA)
     return [
         {
             "name": "route",
