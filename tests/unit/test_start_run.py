@@ -13,6 +13,7 @@ from agents_dispatcher.application.errors import (
     LaunchLostError,
     NoProviderEligibleError,
     StartCancelledError,
+    StartFailedAfterAcceptError,
     StartInterruptedError,
     StorageFullError,
     UnknownTaskTypeError,
@@ -152,6 +153,16 @@ def make_rig(
         decisions,
         storage,
     )
+
+
+class _AfterTheAccept(unittest.TestCase):
+    """Reads the failure out of the value that carries it with the run id."""
+
+    def failure_of(self, rig: Rig) -> Exception:
+        """Start, expect the carrier, and return the failure inside it."""
+        with self.assertRaises(StartFailedAfterAcceptError) as caught:
+            rig.start.start(SPEC)
+        return caught.exception.cause
 
 
 class StartTests(unittest.TestCase):
@@ -429,7 +440,7 @@ class InputBoundTests(unittest.TestCase):
             make_rig(input_bytes=9).start.start(TaskSpec(repo="/work/example", task=task))
 
 
-class InterruptedStartTests(unittest.TestCase):
+class InterruptedStartTests(_AfterTheAccept):
     """Ctrl-C while the supervisor is taking over: the accepted run is named, not abandoned."""
 
     def test_an_interrupt_after_the_run_was_accepted_names_the_run_and_leaves_it_alone(
@@ -437,9 +448,9 @@ class InterruptedStartTests(unittest.TestCase):
     ) -> None:
         """The supervisor may still claim the run; closing it here would race with that."""
         rig = make_rig(interrupt_at_sleep=2)
-        with self.assertRaises(StartInterruptedError) as caught:
-            rig.start.start(SPEC)
-        self.assertEqual(caught.exception.run_id, RUN_ID, msg="the run id is named")
+        failure = self.failure_of(rig)
+        assert isinstance(failure, StartInterruptedError)  # noqa: S101 - narrows the type
+        self.assertEqual(failure.run_id, RUN_ID, msg="the run id is named")
         self.assertEqual(rig.book.reasons, {}, msg="the run was not closed")
 
     def test_an_interrupt_before_anything_is_accepted_stays_a_plain_interrupt(self) -> None:
@@ -450,15 +461,15 @@ class InterruptedStartTests(unittest.TestCase):
             rig.start.start(SPEC)
 
 
-class LaunchLostTests(unittest.TestCase):
+class LaunchLostTests(_AfterTheAccept):
     """A supervisor that never takes over is a LAUNCH_LOST run, not a hung command."""
 
     def test_no_acknowledgement_within_the_bound_ends_the_run_as_launch_lost(self) -> None:
         """The run is closed with a stored report and the caller gets the run id."""
         rig = make_rig()
-        with self.assertRaises(LaunchLostError) as caught:
-            rig.start.start(SPEC)
-        self.assertEqual(caught.exception.run_id, RUN_ID, msg="the id is reported")
+        failure = self.failure_of(rig)
+        assert isinstance(failure, LaunchLostError)  # noqa: S101 - narrows the type
+        self.assertEqual(failure.run_id, RUN_ID, msg="the id is reported")
         self.assertEqual(rig.book.reasons[RUN_ID], TerminalReason.LAUNCH_LOST, msg="closed")
         report = json.loads(rig.book.closed[0][1].report_json)
         self.assertEqual(report["terminal_reason"], "LAUNCH_LOST", msg="report reason")
@@ -468,25 +479,23 @@ class LaunchLostTests(unittest.TestCase):
     def test_the_wait_is_bounded_by_the_startup_setting(self) -> None:
         """Polling at the scan interval, never past `watchdog.startup_s`."""
         rig = make_rig()
-        with self.assertRaises(LaunchLostError):
-            rig.start.start(SPEC)
+        self.assertIsInstance(self.failure_of(rig), LaunchLostError, msg="lost")
         self.assertEqual(sum(rig.sleeper.calls), STARTUP_S, msg="slept exactly the bound")
         self.assertLessEqual(max(rig.sleeper.calls), SCAN_S, msg="at the scan interval")
 
     def test_the_last_sleep_never_overshoots_the_bound(self) -> None:
         """A bound that is not a multiple of the scan interval ends exactly on time."""
         rig = make_rig(startup_s=2.5)
-        with self.assertRaises(LaunchLostError):
-            rig.start.start(SPEC)
+        self.assertIsInstance(self.failure_of(rig), LaunchLostError, msg="lost")
         self.assertEqual(rig.sleeper.calls, [1.0, 1.0, 0.5], msg="the last step is shortened")
 
     def test_a_fault_the_supervisor_recorded_ends_the_wait_and_is_named(self) -> None:
         """No waiting out the bound for a supervisor that already said why it gave up."""
         rig = make_rig(fault_at_sleep=2)
-        with self.assertRaises(LaunchLostError) as caught:
-            rig.start.start(SPEC)
+        failure = self.failure_of(rig)
+        assert isinstance(failure, LaunchLostError)  # noqa: S101 - narrows the type
         self.assertEqual(len(rig.sleeper.calls), 2, msg="stopped at the fault, not at the bound")
-        self.assertIn("OSError: disk is full", str(caught.exception), msg="the cause is named")
+        self.assertIn("OSError: disk is full", str(failure), msg="the cause is named")
         report = json.loads(rig.book.closed[0][1].report_json)
         self.assertIn("OSError: disk is full", " ".join(report["notes"]), msg="and stored")
 
@@ -494,10 +503,10 @@ class LaunchLostTests(unittest.TestCase):
         """No waiting for a supervisor that could not even be started."""
         rig = make_rig()
         rig.launcher.error = LaunchError("cannot start the supervisor: no such file")
-        with self.assertRaises(LaunchLostError) as caught:
-            rig.start.start(SPEC)
+        failure = self.failure_of(rig)
+        assert isinstance(failure, LaunchLostError)  # noqa: S101 - narrows the type
         self.assertEqual(rig.sleeper.calls, [], msg="no wait")
-        self.assertIn("no such file", str(caught.exception), msg="the cause is kept")
+        self.assertIn("no such file", str(failure), msg="the cause is kept")
         self.assertEqual(rig.book.reasons[RUN_ID], TerminalReason.LAUNCH_LOST, msg="closed")
 
     def test_a_supervisor_that_claims_at_the_last_moment_wins(self) -> None:

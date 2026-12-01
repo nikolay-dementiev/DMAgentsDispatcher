@@ -18,6 +18,7 @@ from agents_dispatcher.application.errors import (
     ReportUnavailableError,
     RunStoreError,
     StartCancelledError,
+    StartFailedAfterAcceptError,
     StartInterruptedError,
     StorageFullError,
     UnknownRunError,
@@ -90,7 +91,12 @@ FAILURE_CODES = frozenset(
 
 
 def describe(error: Exception) -> Failure:
-    """Return the kind, code and message of a failure."""
+    """Return the kind, code and message of a failure.
+
+    A failure carried with the run it left behind is described as the failure itself.
+    """
+    if isinstance(error, StartFailedAfterAcceptError):
+        error = error.cause
     if isinstance(error, LaunchLostError):
         text = f"run {error.run_id.value} LAUNCH_LOST: {error}"
         return Failure(FailureKind.LAUNCH_LOST, "LAUNCH_LOST", text)
@@ -99,7 +105,7 @@ def describe(error: Exception) -> Failure:
         text = (
             f"run {run} was accepted and may still start in the background (it is closed as "
             f"LAUNCH_LOST if no supervisor claims it); follow it with 'agentsd wait {run}' "
-            f"or end it with 'agentsd stop {run}'"
+            f"or end it with 'agentsd stop {run} --reason interrupted'"
         )
         return Failure(FailureKind.ACCEPTED_PENDING, "START_INTERRUPTED", text)
     for kind_of_error, kind, code, prefix in _ROWS:
