@@ -7,8 +7,13 @@ from agents_dispatcher.application.errors import (
     InputTooLargeError,
     InvalidRouteRequestError,
     LaunchLostError,
+    NoProviderEligibleError,
+    QuarantineStateError,
+    ReleaseNotConfirmedError,
     ReportUnavailableError,
     RunStoreError,
+    StartCancelledError,
+    StartFailedAfterAcceptError,
     StartInterruptedError,
     StorageFullError,
     UnknownRunError,
@@ -17,8 +22,10 @@ from agents_dispatcher.application.errors import (
     WorkspaceNotGitError,
     WriteTaskNotAllowedError,
 )
-from agents_dispatcher.application.failures import FailureKind, describe
+from agents_dispatcher.application.failures import FAILURE_CODES, FailureKind, describe
 from agents_dispatcher.application.settings import InvalidSettingsError, SettingsError
+from agents_dispatcher.domain.routing import Rejected
+from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
 TABLE: tuple[tuple[Exception, FailureKind, str, str], ...] = (
@@ -73,6 +80,29 @@ class FailureTableTests(unittest.TestCase):
         self.assertEqual(failure.code, "START_INTERRUPTED", msg="code")
         self.assertIn(RUN_ID.value, failure.text, msg="the run id")
         self.assertIn("agentsd wait", failure.text, msg="how to follow it")
+        self.assertIn(
+            f"'agentsd stop {RUN_ID.value} --reason interrupted'",
+            failure.text,
+            msg="the stop command runs as printed: it needs a reason",
+        )
+
+    def test_a_failure_carried_with_a_run_id_is_described_as_the_failure_itself(self) -> None:
+        """Every code `describe` can return survives the carrier unchanged."""
+        errors = [row[0] for row in TABLE] + [
+            StartInterruptedError(RUN_ID, "x"),
+            StartCancelledError("x"),
+            NoProviderEligibleError(Rejected((REFUSED,), task_type=None)),
+            QuarantineStateError("x"),
+            ReleaseNotConfirmedError("x"),
+        ]
+        for error in errors:
+            carried = StartFailedAfterAcceptError(RUN_ID, error)
+            self.assertEqual(describe(carried), describe(error), msg=type(error).__name__)
+        self.assertEqual(
+            {describe(error).code for error in errors},
+            FAILURE_CODES,
+            msg="no code is left out of this proof",
+        )
 
     def test_a_subclass_row_wins_over_its_base(self) -> None:
         """An invalid settings file is invalid input; a plain settings error is a failure."""
