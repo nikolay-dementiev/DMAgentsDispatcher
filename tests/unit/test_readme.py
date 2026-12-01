@@ -132,6 +132,15 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_a_failure_of_run_after_the_run_exists_is_documented(self) -> None:
+        """The extra member and the commands that follow the run, in both places."""
+        for phrase in (
+            "a `run_id` member beside `error`",
+            "`agentsd status <run id>` or `agentsd report <run id>`",
+            "also carries `run_id`",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+
     def test_the_failure_codes_of_the_command_line_are_listed_beside_the_tool_codes(self) -> None:
         """The codes only the command line prints, and that it prints the object MCP returns."""
         for phrase in (
