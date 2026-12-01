@@ -201,16 +201,26 @@ class DetachedLauncherTests(HardTimeoutCase):
             user_settings="",
             write_timeout_s=30.0,
         )
+        # A runner started as a background job may ignore SIGINT; the test needs Python's handler.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         main = threading.get_ident()
-        timer = threading.Timer(0.3, signal.pthread_kill, (main, signal.SIGINT))
-        self.addCleanup(timer.cancel)
-        timer.start()
+        pid_file = Path(str(self.out) + ".pid")
+
+        def interrupt_once_the_child_runs() -> None:
+            # The interrupt must land in the hand-over, not before the child exists, however
+            # slowly an interpreter starts on a busy machine.
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline:
+                if pid_file.exists() and pid_file.read_text(encoding="utf-8"):
+                    break
+                time.sleep(0.02)
+            signal.pthread_kill(main, signal.SIGINT)
+
+        interrupter = threading.Thread(target=interrupt_once_the_child_runs, daemon=True)
+        interrupter.start()
         with self.assertRaises(KeyboardInterrupt, msg="the interrupt reaches the caller as is"):
             DetachedSupervisorLauncher(config).launch(self.run_id, "x" * 1_000_000)
-        pid_file = Path(str(self.out) + ".pid")
-        deadline = time.monotonic() + 10.0
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
         pid = int(pid_file.read_text(encoding="utf-8"))
         gone_by = time.monotonic() + 10.0
         while time.monotonic() < gone_by:
