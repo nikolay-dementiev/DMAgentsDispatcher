@@ -1,13 +1,17 @@
-"""A failure of `run` after the run exists names the run, on stdout and on stderr.
+"""A failure of `run` while it follows its run names the run, on stdout and on stderr.
 
 Owner decision 2026-12-01: when `run` fails after the run exists, it names the run so that the
-caller can follow it. The failure object gains a `run_id` member beside `error`. A failure before
-the run exists, every failure of `start` and the rejection object stay as they were.
+caller can follow it. The failure object gains a `run_id` member beside `error`. This covers a
+failure raised once the start has answered. A failure raised by the start itself, every failure of
+`start` and the rejection object stay as they were.
 """
 
 import io
 import json
+import shlex
 import unittest
+from dataclasses import replace
+from typing import TextIO
 
 from agents_dispatcher.application.errors import (
     LaunchLostError,
@@ -45,7 +49,7 @@ RUN = ["run", *SUBMIT]
 START = ["start", "--provider", "codex", *SUBMIT]
 LOCKED = "database is locked"
 FOLLOW = f"follow it with 'agentsd status {ID}' or 'agentsd report {ID}'"
-END = f", or end it with 'agentsd stop {ID}'"
+END = f", or end it with 'agentsd stop {ID} --reason interrupted'"
 
 
 def printed(code: str, message: str, **beside: object) -> str:
@@ -229,6 +233,15 @@ class StopHintTests(unittest.TestCase):
         self.assertEqual(len(book.stop.calls), 1, msg="the stop was sent and answered")
         self.assertEqual(outcome.stderr, late_line(LOCKED), msg="no stop command")
 
+    def test_the_stop_command_runs_as_printed(self) -> None:
+        """A caller can copy the command: the command line accepts it and asks for the stop."""
+        printed_line = invoke(RUN, stop_fails()).stderr
+        command = printed_line.split("or end it with '")[1].split("'")[0]
+        book = Book()
+        outcome = invoke(shlex.split(command)[1:], book)
+        self.assertEqual(outcome.code, 0, msg=outcome.stderr)
+        self.assertEqual(len(book.stop.calls), 1, msg="the stop was asked for")
+
 
 class TextFormTests(unittest.TestCase):
     """The text form of a late failure shows the run id."""
@@ -258,9 +271,9 @@ class BrokenStreamTests(unittest.TestCase):
 
     GONE = "unexpected BrokenPipeError: [Errno 32] Broken pipe"
 
-    def run_with(self, book: Book, stdout: io.StringIO, stderr: io.StringIO) -> int:
-        """Run `run` on the given streams and return its exit code."""
-        return main(RUN, stdout, stderr, FixedVersion(), book.services, book.scope)
+    def run_with(self, book: Book, stdout: TextIO, stderr: TextIO, argv: list[str] = RUN) -> int:
+        """Run a command, `run` by default, on the given streams and return its exit code."""
+        return main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
 
     def test_a_failing_stderr_leaves_one_object_on_stdout(self) -> None:
         """The failure cannot be told on stderr; stdout is not printed a second time."""
@@ -284,11 +297,15 @@ class BrokenStreamTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), text + "\n", msg="the report and nothing after it")
 
     def test_a_failing_stdout_still_names_the_run_on_stderr(self) -> None:
-        """The object cannot be printed; the line with the run and its cause is written."""
+        """The object cannot be printed; the run and its cause are written, then the stream's."""
         stderr = io.StringIO()
         code = self.run_with(wait_fails(RunStoreError(LOCKED)), Refusing(), stderr)
         self.assertEqual(code, 1, msg="a failure, not a traceback")
-        self.assertTrue(stderr.getvalue().startswith(late_line(LOCKED)), msg="run and cause")
+        self.assertEqual(
+            stderr.getvalue(),
+            late_line(LOCKED) + f"agentsd: error: {self.GONE}\n",
+            msg="run and cause first",
+        )
 
     def test_a_report_that_cannot_be_printed_names_the_run(self) -> None:
         """The run completed; its report never reached the caller."""
@@ -297,6 +314,35 @@ class BrokenStreamTests(unittest.TestCase):
         code = self.run_with(stored(text), Refusing(), stderr)
         self.assertEqual(code, 1, msg="a failure, not a traceback")
         self.assertEqual(stderr.getvalue(), late_line(self.GONE), msg="run and follow-up")
+
+    def test_a_rejection_that_cannot_be_printed_is_still_said_on_stderr(self) -> None:
+        """No provider is eligible and stdout is gone: the reason stays visible."""
+        rejected = Rejected((REFUSED,), task_type="audit")
+        failure = describe(NoProviderEligibleError(rejected))
+        for argv in (START, RUN):
+            with self.subTest(command=argv[0]):
+                book = Book(start=FakeStart(error=NoProviderEligibleError(rejected)))
+                stderr = io.StringIO()
+                code = self.run_with(book, Refusing(), stderr, argv)
+                self.assertEqual(code, 1, msg="the answer was not delivered")
+                self.assertEqual(
+                    stderr.getvalue(),
+                    f"agentsd: error: {failure.text}\nagentsd: error: {self.GONE}\n",
+                    msg="the rejection, then the stream",
+                )
+
+    def test_a_text_report_that_cannot_be_encoded_is_followed_by_the_failure(self) -> None:
+        """Nothing of the report left the process, so the failure object is still printed."""
+        report = replace(make_report(TerminalReason.COMPLETED), result_text="caf\u00e9")
+        raw = io.BytesIO()
+        stdout = io.TextIOWrapper(raw, encoding="ascii", newline="\n", write_through=True)
+        argv = [*RUN, "--format", "text"]
+        code = self.run_with(stored(report_text(report)), stdout, io.StringIO(), argv)
+        self.assertEqual(code, 1, msg="a failure")
+        shown = raw.getvalue().decode("ascii")
+        self.assertTrue(shown.startswith("error FAILURE\n"), msg=shown)
+        self.assertIn("UnicodeEncodeError", shown, msg="why the report is missing")
+        self.assertTrue(shown.endswith(f"run_id: {ID}\n"), msg="the run is named")
 
 
 class UnchangedTests(unittest.TestCase):
