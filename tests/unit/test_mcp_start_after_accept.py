@@ -6,12 +6,15 @@ it to the tool's structured content.
 
 import unittest
 
+from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.domain.routing import Rejected
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_start_after_accept import EXPECTED, book_over
+from tests.unit.test_mcp_server import Rig as ServerRig
+from tests.unit.test_mcp_server import result_of
 from tests.unit.test_start_failure_after_accept import SITES, fail_with
 from tests.unit.test_start_run import Rig, make_rig
 from tests.unit.test_tool_endpoint import make_endpoint, never, output_schema
@@ -70,6 +73,25 @@ class ToolFailureTests(unittest.TestCase):
                 with self.subTest(tool=name, members=members):
                     outcome = self.call(name, arguments, rig)
                     self.assertEqual(list(outcome.payload), members, msg="no run_id")
+
+
+class ServerAnswerTests(unittest.TestCase):
+    """The answer on the wire, from `tools/call` to the structured content."""
+
+    def test_a_start_that_loses_the_store_after_the_accept_answers_with_the_run(self) -> None:
+        """An error result whose structured content names the stored run."""
+        rig = make_rig()
+        fail_with(rig.book, "find", RunStoreError("the store is gone"))
+        server = ServerRig(served=make_endpoint(book_over(rig)))
+        server.call(1, "start", {**SUBMISSION, "provider": "codex"})
+        server.lanes.run_all()
+        (message,) = server.take()
+        result = result_of(message)
+        error = {"code": "RUN_STORE_ERROR", "message": "the store is gone"}
+        self.assertTrue(result["isError"], msg="an error result")
+        self.assertEqual(
+            result["structuredContent"], {"error": error, "run_id": ID}, msg="names the run"
+        )
 
 
 if __name__ == "__main__":

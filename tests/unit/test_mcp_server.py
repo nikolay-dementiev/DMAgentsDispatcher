@@ -10,6 +10,7 @@ from agents_dispatcher.application.lanes import Lane
 from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
 from agents_dispatcher.interfaces.mcp.framing import FrameError, FrameLimits
 from agents_dispatcher.interfaces.mcp.outbox import Outbox
+from agents_dispatcher.interfaces.mcp.ports import ToolEndpoint
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
 from agents_dispatcher.interfaces.mcp.server import McpServer, ServerLimits
 
@@ -87,15 +88,17 @@ class SpyLog:
 class Rig:
     """A server over fakes, already initialized."""
 
-    def __init__(self, *, outbox_bytes: int = 1_000_000) -> None:
-        """Build and initialize."""
+    def __init__(
+        self, *, outbox_bytes: int = 1_000_000, served: ToolEndpoint | None = None
+    ) -> None:
+        """Build and initialize; `served` takes the fake endpoint's place."""
         self.endpoint = FakeEndpoint()
         self.lanes = ManualLanes()
         self.outbox = Outbox(max_bytes=outbox_bytes, priority_burst=8)
         self.log = SpyLog()
         self.shutdown = threading.Event()
         self.server = McpServer(
-            endpoint=self.endpoint,
+            endpoint=served or self.endpoint,
             lanes=self.lanes,
             outbox=self.outbox,
             log=self.log,
