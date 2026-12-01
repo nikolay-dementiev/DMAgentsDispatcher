@@ -5,6 +5,7 @@ caller can follow it. The failure object gains a `run_id` member beside `error`.
 the run exists, every failure of `start` and the rejection object stay as they were.
 """
 
+import io
 import json
 import unittest
 
@@ -20,6 +21,7 @@ from agents_dispatcher.application.public_views import rejection_payload
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.domain.routing import Rejected
 from agents_dispatcher.domain.run import TerminalReason
+from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import (
     PENDING,
     Book,
@@ -27,9 +29,12 @@ from tests.support.cli_book import (
     FakeStart,
     FakeStop,
     FakeWait,
+    FixedVersion,
     Outcome,
     ended,
     invoke,
+    make_report,
+    report_text,
 )
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
@@ -107,6 +112,18 @@ class RaisedAfterTheStartTests(unittest.TestCase):
         outcome = invoke(RUN, book)
         self.assert_names_the_run(outcome, 25, "REPORT_UNAVAILABLE", "no report was stored")
 
+    def test_a_message_that_names_the_run_is_not_prefixed_with_it(self) -> None:
+        """What the report service says about an ended run without a report: named once."""
+        message = f"run {ID} ended but no report was stored for it"
+        book = stored(None)
+        book.report.error = ReportUnavailableError(message)
+        outcome = invoke(RUN, book)
+        self.assertEqual(outcome.code, 25, msg="the report is unavailable")
+        self.assertEqual(
+            outcome.stdout, printed("REPORT_UNAVAILABLE", message, run_id=ID), msg="object with run"
+        )
+        self.assertEqual(outcome.stderr, f"agentsd: error: {message}; {FOLLOW}\n", msg="once")
+
     def test_a_stored_report_that_is_not_an_object_names_the_run(self) -> None:
         """The report is read and refused."""
         outcome = invoke(RUN, stored("[1, 2]"))
@@ -175,11 +192,65 @@ class TextFormTests(unittest.TestCase):
         self.assertEqual(outcome.stderr, late_line(LOCKED), msg="the same line")
 
 
-class UnchangedTests(unittest.TestCase):
-    """What had no started run before still names none in a member."""
+class Refusing(io.StringIO):
+    """A stream whose reader is gone: every write fails."""
 
-    def test_a_failure_before_the_run_exists_is_as_it_was(self) -> None:
-        """`start`, and `run` before it has a run: the object and the line, byte for byte."""
+    def write(self, _text: str, /) -> int:
+        """Refuse the write the way a closed pipe does."""
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+class BrokenStreamTests(unittest.TestCase):
+    """A stream that fails leaves one object on stdout, and the run named where it can be."""
+
+    GONE = "unexpected BrokenPipeError: [Errno 32] Broken pipe"
+
+    def run_with(self, book: Book, stdout: io.StringIO, stderr: io.StringIO) -> int:
+        """Run `run` on the given streams and return its exit code."""
+        return main(RUN, stdout, stderr, FixedVersion(), book.services, book.scope)
+
+    def test_a_failing_stderr_leaves_one_object_on_stdout(self) -> None:
+        """The failure cannot be told on stderr; stdout is not printed a second time."""
+        stdout = io.StringIO()
+        with self.assertRaises(BrokenPipeError, msg="stderr has nowhere to report itself"):
+            self.run_with(wait_fails(RunStoreError(LOCKED)), stdout, Refusing())
+        self.assertEqual(
+            stdout.getvalue(), printed("RUN_STORE_ERROR", LOCKED, run_id=ID), msg="one object"
+        )
+
+    def test_a_printed_report_stays_the_only_object(self) -> None:
+        """The line about a run that did not complete fails after the report is out."""
+        text = report_text(make_report(TerminalReason.STOPPED))
+        book = Book(
+            wait=FakeWait([ended(TerminalReason.STOPPED)]),
+            report=FakeReport(result=ReportResult(report_json=text, pending=None)),
+        )
+        stdout = io.StringIO()
+        with self.assertRaises(BrokenPipeError, msg="stderr has nowhere to report itself"):
+            self.run_with(book, stdout, Refusing())
+        self.assertEqual(stdout.getvalue(), text + "\n", msg="the report and nothing after it")
+
+    def test_a_failing_stdout_still_names_the_run_on_stderr(self) -> None:
+        """The object cannot be printed; the line with the run and its cause is written."""
+        stderr = io.StringIO()
+        code = self.run_with(wait_fails(RunStoreError(LOCKED)), Refusing(), stderr)
+        self.assertEqual(code, 1, msg="a failure, not a traceback")
+        self.assertTrue(stderr.getvalue().startswith(late_line(LOCKED)), msg="run and cause")
+
+    def test_a_report_that_cannot_be_printed_names_the_run(self) -> None:
+        """The run completed; its report never reached the caller."""
+        stderr = io.StringIO()
+        text = report_text(make_report(TerminalReason.COMPLETED))
+        code = self.run_with(stored(text), Refusing(), stderr)
+        self.assertEqual(code, 1, msg="a failure, not a traceback")
+        self.assertEqual(stderr.getvalue(), late_line(self.GONE), msg="run and follow-up")
+
+
+class UnchangedTests(unittest.TestCase):
+    """A failure of the start itself names no run in a member, as before."""
+
+    def test_a_failure_of_the_start_itself_is_as_it_was(self) -> None:
+        """`start` and `run`, when the start raises: the object and the line, byte for byte."""
         cases: tuple[tuple[Exception, int], ...] = (
             (RunStoreError(LOCKED), 1),
             (StartInterruptedError(RUN_ID, "ignored"), 3),

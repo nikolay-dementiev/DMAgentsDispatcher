@@ -137,7 +137,7 @@ class ReadmeTests(unittest.TestCase):
         for phrase in (
             "with `--format text` it is shown as text",
             "A command line that cannot be read",
-            "an unknown format, `--format` before the command) fails in JSON",
+            "an unknown format, `--format text` before the command) fails in JSON",
             "Once it has been read, a refusal is shown in the chosen format, for example",
             "a value the command refuses such as a blank `--task`",
         ):
@@ -149,6 +149,9 @@ class ReadmeTests(unittest.TestCase):
             "a `run_id` member beside `error`",
             "`agentsd status <run id>` or `agentsd report <run id>`",
             "also carries `run_id`",
+            "has started a run and then fails while following it",
+            "A failure raised by the start itself has no such member",
+            "the line on standard error names the commands",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
