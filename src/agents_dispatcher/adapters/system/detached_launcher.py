@@ -46,6 +46,8 @@ class DetachedSupervisorLauncher:
     def launch(self, run_id: RunId, brief: str) -> None:
         """Start the supervisor and hand it the brief; raise `LaunchError` when that fails."""
         config = self._config
+        # Encoded before the child exists: a brief that cannot be encoded must not leave one behind.
+        data = brief.encode("utf-8")
         argv = [
             config.interpreter,
             "-I",
@@ -83,9 +85,8 @@ class DetachedSupervisorLauncher:
         except OSError as error:
             message = f"cannot start the supervisor: {error}"
             raise LaunchError(message) from error
-        threading.Thread(target=process.wait, daemon=True).start()
         try:
-            self._hand_over(process, brief.encode("utf-8"))
+            self._hand_over(process, data)
         except OSError as error:
             message = f"cannot hand the brief to the supervisor: {error}"
             raise LaunchError(message) from error
@@ -97,10 +98,13 @@ class DetachedSupervisorLauncher:
             message = "the supervisor has no standard input"
             raise OSError(message)
         try:
+            threading.Thread(target=process.wait, daemon=True).start()
             self._write_all(stream.fileno(), data)
-        except OSError:
+        except BaseException:
             # Closing standard input would end the brief early, and the supervisor would run on a
-            # part of the task. Kill it first; a supervisor that is already gone is fine.
+            # part of the task. Whatever stops the hand-over, an error or an interrupt of the
+            # caller, kill the supervisor first; one that is already gone is fine. The exception
+            # itself goes on unchanged.
             with contextlib.suppress(OSError):
                 process.kill()
             raise
