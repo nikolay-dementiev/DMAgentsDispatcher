@@ -11,12 +11,17 @@ import unittest
 from agents_dispatcher.application.public_views import quarantine_payload
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
 from agents_dispatcher.application.schema_check import check
-from agents_dispatcher.application.tool_schemas import FAILURE_SCHEMA, QUARANTINE_RESOLVE_SCHEMA
+from agents_dispatcher.application.tool_schemas import (
+    FAILURE_SCHEMA,
+    QUARANTINE_RESOLVE_SCHEMA,
+    RUN_FAILURE_SCHEMA,
+)
 from tests.support.cli_schema_check import assert_conforms
 from tests.support.run_spies import RUN_ID
 
 ID = RUN_ID.value
 STARTED = json.dumps({"run_id": ID, "state": "STARTING"})
+ERROR = {"code": "FAILURE", "message": "x"}
 FAILURE = json.dumps({"error": {"code": "FAILURE", "message": "x"}})
 
 
@@ -44,6 +49,34 @@ class QuarantineSchemaTests(unittest.TestCase):
         good = {"error": {"code": "FAILURE", "message": "x"}}
         self.assertIsNone(check(FAILURE_SCHEMA, good), msg="a failure object conforms")
         self.assertIsNotNone(check(FAILURE_SCHEMA, {"error": {"message": "x"}}), msg="code needed")
+
+
+class RunFailureSchemaTests(unittest.TestCase):
+    """The constant says what `run` prints when it fails after the run exists."""
+
+    def test_a_late_failure_names_its_run(self) -> None:
+        """Both members are required and the id has the run id's shape."""
+        good = {"error": ERROR, "run_id": ID}
+        self.assertIsNone(check(RUN_FAILURE_SCHEMA, good), msg="a late failure conforms")
+        self.assertIsNotNone(check(RUN_FAILURE_SCHEMA, {"error": ERROR}), msg="run_id is required")
+        self.assertIsNotNone(check(RUN_FAILURE_SCHEMA, {"run_id": ID}), msg="error is required")
+        self.assertIsNotNone(
+            check(RUN_FAILURE_SCHEMA, {**good, "run_id": "zzz"}), msg="not a run id"
+        )
+        self.assertIsNotNone(
+            check(RUN_FAILURE_SCHEMA, {**good, "rejection": {}}), msg="no other member"
+        )
+
+    def test_the_failure_shape_of_the_tools_has_no_run_id(self) -> None:
+        """The shape every other failure uses stays closed."""
+        self.assertIsNotNone(check(FAILURE_SCHEMA, {"error": ERROR, "run_id": ID}), msg="unchanged")
+
+    def test_the_hook_accepts_the_run_id_for_run_only(self) -> None:
+        """`run` may name its run beside the error; `start` may not."""
+        late = json.dumps({"error": ERROR, "run_id": ID})
+        assert_conforms(["run", "--repo", "r", "--task", "t"], late)
+        with self.assertRaises(AssertionError, msg="start names no run beside an error"):
+            assert_conforms(["start", "--repo", "r", "--task", "t"], late)
 
 
 class HookTests(unittest.TestCase):
