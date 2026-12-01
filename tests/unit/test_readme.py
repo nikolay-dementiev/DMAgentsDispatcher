@@ -143,17 +143,20 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
-    def test_a_failure_of_run_after_the_run_exists_is_documented(self) -> None:
-        """The extra member and the commands that follow the run, in both places."""
+    def test_a_failure_that_leaves_a_run_behind_is_documented(self) -> None:
+        """The extra member, its commands and which failures have none, for both front ends."""
         for phrase in (
+            "When `start` or `run` fails after the run was recorded",
             "a `run_id` member beside `error`",
-            "`agentsd status <run id>` or `agentsd report <run id>`",
+            "`agentsd status <run id>` shows that run",
             "also carries `run_id`",
-            "fails while following the run it started",
-            "A failure raised by the start itself has no such member",
+            "A failure that recorded no run",
             "the line on standard error names the commands",
+            "A `route` or `start` call that fails after its run was recorded carries `run_id`",
+            "whether that call succeeded or failed",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
+        self.assertNotIn("has no such member, even when", self.text, msg="no longer true")
 
     def test_the_failure_codes_of_the_command_line_are_listed_beside_the_tool_codes(self) -> None:
         """The codes only the command line prints, and that it prints the object MCP returns."""
