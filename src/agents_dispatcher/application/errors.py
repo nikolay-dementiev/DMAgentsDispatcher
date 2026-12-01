@@ -70,6 +70,20 @@ class LaunchLostError(Exception):
         self.run_id = run_id
 
 
+class StartFailedAfterAcceptError(Exception):
+    """`start` failed after the run was stored; `cause` is that failure, unchanged.
+
+    The run exists, so a front end names it beside the failure instead of leaving the caller to
+    read it out of a message.
+    """
+
+    def __init__(self, run_id: RunId, cause: Exception) -> None:
+        """Keep the run id and the failure; the message is the failure's own."""
+        super().__init__(str(cause))
+        self.run_id = run_id
+        self.cause = cause
+
+
 class InvalidRouteRequestError(Exception):
     """The caller asked for a route the task cannot have; nothing was created (exit 2)."""
 

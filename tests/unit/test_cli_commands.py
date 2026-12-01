@@ -30,6 +30,7 @@ from tests.support.cli_book import (
     FakeStatus,
     FakeStop,
     FakeWait,
+    after_accept,
     ended,
     invoke,
     make_report,
@@ -72,14 +73,18 @@ class StartTests(unittest.TestCase):
 
     def test_a_supervisor_that_never_took_over_exits_seventeen_and_names_the_run(self) -> None:
         """The run id stays on stderr so the caller can still ask for the report."""
-        book = Book(start=FakeStart(error=LaunchLostError(RUN_ID, "no acknowledgement in 30 s")))
+        book = Book(
+            start=FakeStart(
+                error=after_accept(LaunchLostError(RUN_ID, "no acknowledgement in 30 s"))
+            )
+        )
         outcome = invoke(START, book)
         self.assertEqual(outcome.code, 17, msg="LAUNCH_LOST exits 17")
         self.assertIn(ID, outcome.stderr, msg="the run id is named")
         self.assertIn("no acknowledgement in 30 s", outcome.stderr, msg="the cause is shown")
-        self.assertEqual(
-            failure_of(outcome.stdout)["code"], "LAUNCH_LOST", msg="only the failure object"
-        )
+        document = json.loads(outcome.stdout)
+        self.assertEqual(document["error"]["code"], "LAUNCH_LOST", msg="the failure object")
+        self.assertEqual(document["run_id"], ID, msg="with the run beside it")
 
     def test_a_task_over_the_input_bound_exits_two_and_names_the_bound(self) -> None:
         """Invalid input: nothing was created."""

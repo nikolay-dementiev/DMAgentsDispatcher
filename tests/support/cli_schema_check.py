@@ -17,7 +17,8 @@ _TOOL_OF_COMMAND: dict[tuple[str, ...], tuple[str, ...]] = {
     ("wait",): ("wait",),
     ("stop",): ("stop",),
     ("report",): ("report",),
-    # `run` prints the stored report, or what a wait, a recommendation or a rejection prints.
+    # `run` prints the stored report, or what a wait, a recommendation or a rejection prints; the
+    # schema of `start` also covers the failure that names its run.
     ("run",): ("report", "wait", "start"),
 }
 

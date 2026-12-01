@@ -1,6 +1,6 @@
 """The command line as a real process: the shipped console entry point on a temporary account.
 
-Owner decision 2026-11-22 (KICKOFF-13): the commands are also checked as a child process, so that
+Owner decision 2026-11-22: the commands are also checked as a child process, so that
 exit codes, standard output and standard error are seen as a caller sees them. The account is a
 temporary folder; the worker is the fake `claude` of the other end-to-end tests.
 """

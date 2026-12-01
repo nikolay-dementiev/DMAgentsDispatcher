@@ -1,18 +1,20 @@
 """Tests of the MCP server core: dispatch to lanes, answers, cancellation, limits."""
 
+import functools
 import json
 import threading
 import unittest
 from collections.abc import Callable, Sequence
 
 from agents_dispatcher.application.lanes import Lane
-from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
 from agents_dispatcher.interfaces.mcp.framing import FrameError, FrameLimits
 from agents_dispatcher.interfaces.mcp.outbox import Outbox
+from agents_dispatcher.interfaces.mcp.ports import ToolEndpoint
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
 from agents_dispatcher.interfaces.mcp.server import McpServer, ServerLimits
 
-TOOLS: list[dict[str, object]] = [{"name": "status"}, {"name": "wait"}, {"name": "start"}]
+TOOLS: list[dict[str, object]] = [{"name": name} for name in ("status", "wait", "start", "route")]
 FRAME = FrameLimits(in_bytes=4096, depth=8, nodes=1000, numeric_token_bytes=32)
 LIMITS = ServerLimits(
     frame=FRAME, string_bytes=16, ids_maximum=8, aggregate_bytes=10_000, out_bytes=2_000
@@ -86,15 +88,17 @@ class SpyLog:
 class Rig:
     """A server over fakes, already initialized."""
 
-    def __init__(self, *, outbox_bytes: int = 1_000_000) -> None:
-        """Build and initialize."""
+    def __init__(
+        self, *, outbox_bytes: int = 1_000_000, served: ToolEndpoint | None = None
+    ) -> None:
+        """Build and initialize; `served` takes the fake endpoint's place."""
         self.endpoint = FakeEndpoint()
         self.lanes = ManualLanes()
         self.outbox = Outbox(max_bytes=outbox_bytes, priority_burst=8)
         self.log = SpyLog()
         self.shutdown = threading.Event()
         self.server = McpServer(
-            endpoint=self.endpoint,
+            endpoint=served or self.endpoint,
             lanes=self.lanes,
             outbox=self.outbox,
             log=self.log,
@@ -321,6 +325,26 @@ class CancellationTests(unittest.TestCase):
         rig.lanes.run_all()
         self.assertEqual(rig.take(), [], msg="no response")
         self.assertIn(("CANCELLED_AFTER_COMMIT", "tool=start run=run-9"), rig.log.lines)
+
+    def test_a_cancelled_submission_that_failed_after_its_commit_is_logged_too(self) -> None:
+        """A failure that names a run left one behind; the log says where it is."""
+        cancel: dict[str, object] = {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 1},
+        }
+        for tool in ("route", "start"):
+            rig = Rig()
+            rig.endpoint.outcome = error_outcome("RUN_STORE_ERROR", "gone", {"run_id": "run-9"})
+            rig.call(1, tool, {})
+            rig.endpoint.before_return = functools.partial(rig.send, cancel)
+            rig.lanes.run_all()
+            self.assertEqual(rig.take(), [], msg=f"{tool}: no response")
+            self.assertIn(
+                ("CANCELLED_AFTER_COMMIT", f"tool={tool} run=run-9"),
+                rig.log.lines,
+                msg=f"{tool}: the run is named",
+            )
 
     def test_a_cancelled_status_is_not_reported_as_a_committed_run(self) -> None:
         """Only route and start create runs; status merely names one."""

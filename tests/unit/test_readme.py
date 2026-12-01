@@ -132,6 +132,32 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_the_format_of_a_failure_and_of_a_usage_error_is_documented(self) -> None:
+        """Text with `--format text`; JSON for a command line that cannot be read."""
+        for phrase in (
+            "with `--format text` it is shown as text",
+            "A command line that cannot be read",
+            "an unknown format, `--format text` before the command) fails in JSON",
+            "Once it has been read, a refusal is shown in the chosen format, for example",
+            "a value the command refuses such as a blank `--task`",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+
+    def test_a_failure_that_leaves_a_run_behind_is_documented(self) -> None:
+        """The extra member, its commands and which failures have none, for both front ends."""
+        for phrase in (
+            "When `start` or `run` fails after the run was recorded",
+            "a `run_id` member beside `error`",
+            "`agentsd status <run id>` shows that run",
+            "also carries `run_id`",
+            "A failure that recorded no run",
+            "the line on standard error names the commands",
+            "A `route` or `start` call that fails after its run was recorded carries `run_id`",
+            "whether that call succeeded or failed",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+        self.assertNotIn("has no such member, even when", self.text, msg="no longer true")
+
     def test_the_failure_codes_of_the_command_line_are_listed_beside_the_tool_codes(self) -> None:
         """The codes only the command line prints, and that it prints the object MCP returns."""
         for phrase in (

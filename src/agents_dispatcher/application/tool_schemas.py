@@ -32,13 +32,8 @@ def _text(**bounds: object) -> Schema:
 _RUN_ID = _text(pattern=RUN_ID_PATTERN, description="the run id returned when the run started")
 _ANY_OBJECT: Schema = {"type": "object"}
 
-_ERROR = _object(
-    {
-        "error": _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"]),
-        "rejection": _ANY_OBJECT,
-    },
-    ["error"],
-)
+_ERROR_BODY = _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"])
+_ERROR = _object({"error": _ERROR_BODY, "rejection": _ANY_OBJECT}, ["error"])
 
 _STARTED = _object({"run_id": _text(), "state": _text()}, ["run_id", "state"])
 _RECOMMENDATION = _object(
@@ -108,9 +103,12 @@ _QUARANTINE_RESOLVE = _object(
     },
     ["run_id", "outcome", "survivors", "warnings"],
 )
-# Not tools: what the command line prints for `quarantine resolve`, and the shape of any failure.
+# Not tools: what the command line prints for `quarantine resolve` and the shape of any failure.
+# A failure that leaves a run behind also names it: `route` and `start` publish that shape, and
+# the command line prints it for `start` and `run`.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
+RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 
 def _submission_properties() -> dict[str, Schema]:
@@ -140,7 +138,7 @@ def tool_definitions(wait_max_s: float) -> list[dict[str, object]]:
         ["run_id"],
     )
     stop_input = _object({"run_id": _RUN_ID, "reason": _text(minLength=1)}, ["run_id", "reason"])
-    submission = _output(_STARTED, _RECOMMENDATION)
+    submission = _output(_STARTED, _RECOMMENDATION, RUN_FAILURE_SCHEMA)
     return [
         {
             "name": "route",

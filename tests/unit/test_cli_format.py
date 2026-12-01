@@ -1,6 +1,6 @@
 """`--format json|text` and `--json` on the seven commands that print an object.
 
-Owner decision 2026-11-22 (KICKOFF-13): JSON stays the default and is byte-identical with or
+Owner decision 2026-11-22: JSON stays the default and is byte-identical with or
 without a flag; `--format text` shows the same object for a person. The flag follows the command
 name only, the last of `--json` and `--format` wins, and a failure is shown in the chosen format
 once the arguments have parsed.
@@ -14,6 +14,7 @@ from agents_dispatcher.application.failures import describe
 from agents_dispatcher.application.run_queries import ReportResult
 from agents_dispatcher.domain.routing import Rejected
 from agents_dispatcher.domain.run import TerminalReason
+from agents_dispatcher.interfaces.cli.app import build_parser, command_parsers
 from agents_dispatcher.interfaces.cli.text_view import render_text
 from tests.support.cli_book import (
     Book,
@@ -125,6 +126,23 @@ class ConflictTests(unittest.TestCase):
         """`agentsd --format text status ID` is a usage error."""
         outcome = run_command(["--format", "text", "status", ID], Book())
         self.assertEqual(outcome.code, 2, msg="a usage error")
+
+
+class FormatHelpTests(unittest.TestCase):
+    """The help of `--format` says what the text form is for."""
+
+    def test_every_command_with_the_flag_says_the_text_form_is_not_a_parsing_contract(self) -> None:
+        """Seven commands carry the flag; each says the same about the text form."""
+        helps = {
+            " ".join(path): action.help or ""
+            for path, parser in command_parsers(build_parser()).items()
+            for action in parser._actions  # noqa: SLF001 - argparse has no public listing
+            if "--format" in action.option_strings
+        }
+        self.assertEqual(len(helps), len(COMMANDS), msg="seven commands carry the flag")
+        for command, text in helps.items():
+            with self.subTest(command=command):
+                self.assertIn("for a person, not a parsing contract", text, msg=command)
 
 
 class FailureFormatTests(unittest.TestCase):

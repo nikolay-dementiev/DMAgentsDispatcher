@@ -229,9 +229,12 @@ class McpServer:
             return self._log_failures
 
     def _note_commit(self, name: str, outcome: ToolOutcome) -> None:
-        """Tell the log where a run is when its answer was suppressed by a cancellation."""
+        """Tell the log where a run is when its answer was suppressed by a cancellation.
+
+        A submission that failed after storing its run names it too, so it is told as well.
+        """
         run_id = outcome.payload.get("run_id")
-        if name in _COMMITTING_TOOLS and not outcome.is_error and isinstance(run_id, str):
+        if name in _COMMITTING_TOOLS and isinstance(run_id, str):
             self._note("CANCELLED_AFTER_COMMIT", f"tool={name} run={run_id}")
 
     def _tool_message(self, request_id: MessageId, outcome: ToolOutcome) -> dict[str, object]:

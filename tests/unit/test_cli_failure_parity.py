@@ -18,6 +18,8 @@ from tests.support.cli_failure import failure_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_failure_object import RAISED
+from tests.unit.test_cli_start_after_accept import book_over
+from tests.unit.test_start_failure_after_accept import SITES
 from tests.unit.test_tool_endpoint import make_endpoint, never
 
 ID = RUN_ID.value
@@ -72,6 +74,34 @@ class RejectionParityTests(unittest.TestCase):
         outcome = make_endpoint(Book(start=FakeStart(error=error))).call("start", arguments, never)
         self.assertEqual(code, 20, msg="a rejected submission exits 20")
         self.assertEqual(json.loads(stdout.getvalue()), outcome.payload, msg="the same document")
+
+
+class StartAfterAcceptParityTests(unittest.TestCase):
+    """A start that fails after storing its run is the same document in both entry points.
+
+    A `ValueError` is the one exception and is not among the sites: the tools have always called
+    it an invalid argument and the command line a failure. Both name the run.
+    """
+
+    def test_every_site_prints_what_the_tool_carries(self) -> None:
+        """`start` beside the start tool, `run` (no provider) beside the route tool."""
+        task = ["--repo", "/work/example", "--task", "t"]
+        given: dict[str, object] = {"repo": "/work/example", "task": "t"}
+        pairs: tuple[tuple[list[str], str, dict[str, object]], ...] = (
+            (["start", "--provider", "codex", *task], "start", {**given, "provider": "codex"}),
+            (["run", *task], "route", given),
+        )
+        for argv, tool, arguments in pairs:
+            for site in SITES:
+                with self.subTest(command=argv[0], site=site.name):
+                    stdout, book = io.StringIO(), book_over(site.build())
+                    main(argv, stdout, io.StringIO(), FixedVersion(), book.services, book.scope)
+                    endpoint = make_endpoint(book_over(site.build()))
+                    carried = endpoint.call(tool, arguments, never).payload
+                    self.assertIn("run_id", carried, msg="the tool names the run")
+                    self.assertEqual(
+                        json.loads(stdout.getvalue()), carried, msg="the same document"
+                    )
 
 
 class ArgumentParityTests(unittest.TestCase):

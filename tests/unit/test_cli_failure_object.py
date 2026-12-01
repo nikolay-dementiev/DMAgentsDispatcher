@@ -280,13 +280,15 @@ class RaisedFailureTests(unittest.TestCase):
         book = Book(report=FakeReport(result=ReportResult(report_json=None, pending=None)))
         outcome = run_command(["run", "--repo", "r", "--task", "t"], book)
         self.assertEqual(outcome.code, 1, msg="a failure")
-        failure = failure_of(outcome.stdout)
-        self.assertEqual(failure["code"], "NO_STORED_REPORT", msg="the code")
-        self.assertIn(ID, failure["message"], msg="the run")
+        document = json.loads(outcome.stdout)
+        self.assertEqual(document["error"]["code"], "NO_STORED_REPORT", msg="the code")
+        self.assertIn(ID, document["error"]["message"], msg="the run in the text")
+        self.assertEqual(document["run_id"], ID, msg="and beside the error")
         self.assertEqual(
             outcome.stderr,
-            f"agentsd: error: run {ID} ended without a stored report\n",
-            msg="stderr as before",
+            f"agentsd: error: run {ID} ended without a stored report; follow it with "
+            f"'agentsd status {ID}' or 'agentsd report {ID}'\n",
+            msg="the line says how to follow the run",
         )
 
 

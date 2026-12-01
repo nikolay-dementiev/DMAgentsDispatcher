@@ -1,6 +1,6 @@
 """The text form of a payload: for a person, never a parsing contract.
 
-Owner decision 2026-11-22 (KICKOFF-13): `--format text` shows every member of the object the JSON
+Owner decision 2026-11-22: `--format text` shows every member of the object the JSON
 form carries, escaped, in the object's own order, under one headline chosen by the object's members.
 The expected texts below are literal.
 """

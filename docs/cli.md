@@ -2,7 +2,7 @@
 
 This file is generated from the command catalogue. Do not edit it by hand: run `python -m tests.support.cli_docs --write` from the repository root.
 
-`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
+`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`; with `--format text` it is shown as text. A command line that cannot be read (a missing argument, a malformed run id or number, an unknown format, `--format text` before the command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown in the chosen format, for example leftover unknown words, a rule between flags such as `--release` without `--confirm`, or a value the command refuses such as a blank `--task`. When `start` or `run` fails after the run was recorded, the object has a `run_id` member beside `error`, and `agentsd status <run id>` shows that run. A failure that recorded no run, such as a refused argument or a rejection, has no such member. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
 
 Every command answers `-h` and `--help` with its arguments, its output, its exit codes and an example; `agentsd --version` prints the version.
 
@@ -34,7 +34,7 @@ Usage: `agentsd start [--format FORMAT] [--json] --repo REPO --task TASK [--task
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `--repo REPO` (required) | path inside a local Git working tree |
 | `--task TASK` (required) | the task text; sent on standard input |
@@ -78,7 +78,7 @@ Usage: `agentsd run [--format FORMAT] [--json] --repo REPO --task TASK [--task-t
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `--repo REPO` (required) | path inside a local Git working tree |
 | `--task TASK` (required) | the task text; sent on standard input |
@@ -162,7 +162,7 @@ Usage: `agentsd status [--format FORMAT] [--json] RUN_ID`
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 
@@ -221,7 +221,7 @@ Usage: `agentsd wait [--format FORMAT] [--json] RUN_ID [--timeout-s TIMEOUT_S]`
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 | `--timeout-s TIMEOUT_S` | give up waiting after this long |
@@ -290,7 +290,7 @@ Usage: `agentsd stop [--format FORMAT] [--json] RUN_ID --reason REASON`
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 | `--reason REASON` (required) | why the run is stopped |
@@ -328,7 +328,7 @@ Usage: `agentsd report [--format FORMAT] [--json] RUN_ID`
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 
@@ -422,7 +422,7 @@ Usage: `agentsd quarantine resolve [--format FORMAT] [--json] RUN_ID [--release]
 
 | Argument | Meaning |
 |---|---|
-| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person); when several are given, the last one wins |
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 | `--release` | accept the risk of leftover processes and end the run (needs --confirm) |

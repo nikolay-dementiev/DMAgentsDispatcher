@@ -23,6 +23,7 @@ from agents_dispatcher.application.errors import (
     InputTooLargeError,
     LaunchLostError,
     RunStoreError,
+    StartFailedAfterAcceptError,
 )
 from agents_dispatcher.application.ports import AcceptedRun, ProcessIdentity
 from agents_dispatcher.application.services import Services
@@ -273,9 +274,10 @@ class StartWiringTests(CompositionCase):
         extra = '[watchdog]\nstartup_s = "0.4"\nscan_s = "0.05"\n'
         services = self.compose(self.settings(extra=extra), interpreter="/usr/bin/true")
         began = time.monotonic()
-        with self.assertRaises(LaunchLostError):
+        with self.assertRaises(StartFailedAfterAcceptError) as caught:
             services.start.start(TaskSpec(repo=repo, task="fix"))
         elapsed = time.monotonic() - began
+        self.assertIsInstance(caught.exception.cause, LaunchLostError, msg="lost")
         self.assertLess(elapsed, 3.0, msg="bounded by startup_s, not by a default")
 
     def test_the_scan_setting_sets_how_often_start_looks_for_a_claim(self) -> None:
@@ -321,9 +323,12 @@ class SweepWarningTests(CompositionCase):
                 side_effect=RunStoreError(message),
             ),
             contextlib.redirect_stderr(errors),
-            self.assertRaises(LaunchLostError, msg="the new run was started (and then lost)"),
+            self.assertRaises(
+                StartFailedAfterAcceptError, msg="the new run was started (and then lost)"
+            ) as caught,
         ):
             services.start.start(TaskSpec(repo=repo, task="fix"))
+        self.assertIsInstance(caught.exception.cause, LaunchLostError, msg="lost")
         self.assertIn(RUN_ID.value, errors.getvalue(), msg="the broken run is named")
         self.assertIn("disk is full", errors.getvalue(), msg="and the error")
         self.assertNotIn("\x1b", errors.getvalue(), msg="controls are escaped")

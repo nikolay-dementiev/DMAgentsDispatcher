@@ -10,9 +10,10 @@ from typing import Any, NoReturn, TextIO
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
+    StartFailedAfterAcceptError,
     StartInterruptedError,
 )
-from agents_dispatcher.application.failures import Failure, describe
+from agents_dispatcher.application.failures import Failure, FailureKind, describe
 from agents_dispatcher.application.public_views import (
     quarantine_payload,
     recommendation_payload,
@@ -55,7 +56,7 @@ from agents_dispatcher.interfaces.cli.failure_codes import (
 )
 from agents_dispatcher.interfaces.cli.failure_output import failure_object, write_failure
 from agents_dispatcher.interfaces.cli.output import FORMATS, JSON, TEXT, Output
-from agents_dispatcher.interfaces.cli.services import InterruptScope, VersionSource
+from agents_dispatcher.interfaces.cli.services import InterruptFlag, InterruptScope, VersionSource
 
 PROGRAM = "agentsd"
 _HELP_HELP = "show this help and exit"
@@ -150,8 +151,8 @@ def _add_format(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--format",
         choices=FORMATS,
         default=JSON,
-        help="how the answer is shown: json (the default, for programs) or text (for a person); "
-        "when several are given, the last one wins",
+        help="how the answer is shown: json (the default, for programs) or text (for a person, "
+        "not a parsing contract); when several are given, the last one wins",
     )
     command.add_argument(
         "--json", dest="format", action="store_const", const=JSON, help="same as --format json"
@@ -493,18 +494,42 @@ def _quarantine(services: Services, arguments: argparse.Namespace, stdout: Outpu
 
 
 def _submit(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) -> RunSummary | int:
-    """Start the task; a recommendation or a rejection is printed and becomes the exit code."""
+    """Start the task; anything but a started run is printed and becomes the exit code.
+
+    A recommendation, a rejection and a start that failed after storing its run are answered
+    here; a failure that stored nothing goes on to the command boundary.
+    """
     try:
         outcome = services.start.start(spec)
     except NoProviderEligibleError as error:
         failure = describe(error)
-        stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
-        stderr.write(f"{PROGRAM}: error: {failure.text}\n")
+        try:
+            stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
+        finally:  # the reason is told even when the object cannot be printed
+            stderr.write(f"{PROGRAM}: error: {failure.text}\n")
         return EXIT_REJECTED
+    except StartFailedAfterAcceptError as error:
+        return _refuse_start(stdout, stderr, error)
     if isinstance(outcome, Recommendation):
         stdout.emit(recommendation_payload(outcome))
         return EXIT_OK
     return outcome
+
+
+def _refuse_start(stdout: Output, stderr: TextIO, error: StartFailedAfterAcceptError) -> int:
+    """Print a start that failed after storing its run, with what to do about that run."""
+    run_id = error.run_id
+    failure = describe(error)
+    if failure.kind is FailureKind.ACCEPTED_PENDING:
+        line = failure.text  # names the run, `wait` and `stop` already
+    elif failure.kind is FailureKind.LAUNCH_LOST:  # the run is ended: nothing is left to stop
+        line = _after_failure(run_id, failure, _follow_commands(run_id))
+    else:
+        run = run_id.value
+        stop = f"agentsd stop {run} --reason abandoned"  # the command requires a reason
+        then = f"follow it with 'agentsd status {run}' or end it with '{stop}'"
+        line = _after_failure(run_id, failure, then)
+    return _refuse_run(stdout, stderr, run_id, failure, line)
 
 
 def _start(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) -> int:
@@ -579,37 +604,89 @@ def _run(
     stdout: Output,
     stderr: TextIO,
 ) -> int:
-    """Start, wait for the end without a limit, print the stored report."""
+    """Start, wait for the end without a limit, print the stored report.
+
+    Once the start has answered, a failure raised while the run is followed names it, so that the
+    caller can follow it. A start that fails is printed as `start` prints it, and names its run
+    when it had stored one.
+    """
     summary = _submit(services, spec, stdout, stderr)
     if isinstance(summary, int):
         return summary
     run_id = summary.run_id
+    interruption = _Interruption(interrupts)
     try:
-        return _follow(services, run_id, interrupts, stdout, stderr)
-    except KeyboardInterrupt as error:  # outside the interrupt scope: the run is live, name it
+        return _follow(services, run_id, interruption, stdout, stderr)
+    except KeyboardInterrupt:  # outside the interrupt scope: the run is live
         message = f"interrupted while following run {run_id.value}"
-        raise StartInterruptedError(run_id, message) from error
+        failure = describe(StartInterruptedError(run_id, message))
+        line = failure.text  # names the run and how to follow it already
+    except Exception as error:  # noqa: BLE001 - whatever failed, the caller must learn the run
+        failure = describe(error)
+        line = _after_failure(run_id, failure, _follow_hint(run_id, interruption))
+    return _refuse_run(stdout, stderr, run_id, failure, line)
+
+
+@dataclass(slots=True)
+class _Interruption:
+    """The interrupt of a followed run: its signal scope, its flag and the stop it led to."""
+
+    scope: InterruptScope
+    flag: InterruptFlag | None = None
+    stop_confirmed: bool = False
+
+    def stop_unmet(self) -> bool:
+        """Say whether the user interrupted and no stop request got through."""
+        return self.flag is not None and self.flag.raised() and not self.stop_confirmed
+
+
+def _follow_hint(run_id: RunId, interruption: _Interruption) -> str:
+    """Return the commands for a run the caller lost sight of, and may still want to end."""
+    stop = f"agentsd stop {run_id.value} --reason interrupted"  # the command requires a reason
+    end = f", or end it with '{stop}'" if interruption.stop_unmet() else ""
+    return _follow_commands(run_id) + end
+
+
+def _follow_commands(run_id: RunId) -> str:
+    """Return the commands that show a run."""
+    run = run_id.value
+    return f"follow it with 'agentsd status {run}' or 'agentsd report {run}'"
+
+
+def _after_failure(run_id: RunId, failure: Failure, then: str) -> str:
+    """Return the line of a failure that leaves a run: the run, named once, then what to do."""
+    prefix = "" if run_id.value in failure.text else f"run {run_id.value}: "
+    return f"{prefix}{failure.text}; {then}"
+
+
+def _refuse_run(stdout: Output, stderr: TextIO, run_id: RunId, failure: Failure, line: str) -> int:
+    """Print a failure of a run that exists: its id beside the error, `line` for a person."""
+    text = f"{PROGRAM}: error: {escape_controls(line)}\n"
+    return write_failure(stdout, stderr, failure, text, run_id=run_id)
 
 
 def _follow(
     services: Services,
     run_id: RunId,
-    interrupts: InterruptScope,
+    interruption: _Interruption,
     stdout: Output,
     stderr: TextIO,
 ) -> int:
-    """Wait for the started run inside the interrupt scope and print its stored report."""
-    stop_requested = False
-    with interrupts() as flag:
+    """Wait for the started run inside the interrupt scope and print its stored report.
+
+    `interruption` keeps what became of an interrupt, for the caller that reports a failure.
+    """
+    with interruption.scope() as flag:
+        interruption.flag = flag
         while True:
             result = services.wait.wait(run_id, WAIT_SLICE_S)
             if result.ready:
                 break
             if result.status.run.state is RunState.QUARANTINED:
                 return _held_back(result, stdout, stderr)
-            if flag.raised() and not stop_requested:
-                stop_requested = True
-                services.stop.stop(run_id, INTERRUPT_REASON)
+            if flag.raised() and not interruption.stop_confirmed:
+                services.stop.stop(run_id, INTERRUPT_REASON)  # a failure ends the loop
+                interruption.stop_confirmed = True
             if flag.count() >= SECOND_INTERRUPT:
                 stderr.write(
                     f"{PROGRAM}: run {run_id.value} keeps stopping in the background; "
@@ -620,7 +697,9 @@ def _follow(
     reason = result.status.run.reason
     stored = services.report.report(run_id)
     if stored.report_json is None or reason is None:
-        return _refuse(stdout, stderr, no_stored_report(run_id))
+        failure = no_stored_report(run_id)
+        line = f"{failure.text}; {_follow_hint(run_id, interruption)}"
+        return _refuse_run(stdout, stderr, run_id, failure, line)
     report = _stored_report(stored)
     stdout.stored(stored.report_json, report)
     if reason is not TerminalReason.COMPLETED:

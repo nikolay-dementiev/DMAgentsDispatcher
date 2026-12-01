@@ -9,6 +9,7 @@ from agents_dispatcher.application.errors import (
     LaunchLostError,
     NoProviderEligibleError,
     StartCancelledError,
+    StartFailedAfterAcceptError,
     StartInterruptedError,
 )
 from agents_dispatcher.application.ports import (
@@ -87,7 +88,7 @@ class StartRun:
         self._storage = storage
 
     def start(self, spec: TaskSpec, should_stop: Callable[[], bool] | None = None) -> StartOutcome:
-        """Decide the task and start its run; raise `LaunchLostError` when no supervisor took over.
+        """Decide the task and start its run; return once its supervisor took it over.
 
         The storage floor is checked first of all, so a full disk creates and logs nothing.
         Nothing else is created before the decision is made and logged: a task over the input
@@ -97,6 +98,9 @@ class StartRun:
         accepts and launches; abandoned runs are swept before the route counts the capacity.
         `should_stop` is asked after the decision is logged and before the run is accepted: when it
         says yes, `StartCancelledError` is raised and no run exists.
+        Whatever fails after the run was accepted is raised as `StartFailedAfterAcceptError`,
+        which carries the run id: `LaunchLostError` when no supervisor took over,
+        `StartInterruptedError` for an interrupt, any other failure as it is.
         """
         self._storage.require()
         size = len(spec.task.encode("utf-8"))
@@ -138,11 +142,23 @@ class StartRun:
                 contended.add(error.provider)
                 continue
             break
+        return self._take_over_naming_the_run(run_id, spec, limits, routing)
+
+    def _take_over_naming_the_run(
+        self, run_id: RunId, spec: TaskSpec, limits: Limits, routing: RunRouting
+    ) -> RunSummary:
+        """Take the accepted run over; whatever fails here is raised carrying its id."""
         try:
             return self._take_over(run_id, spec, limits, routing)
+        except StartFailedAfterAcceptError:
+            # `describe` looks through one carrier only, so a second one would hide the failure.
+            raise
         except KeyboardInterrupt as error:
             message = f"interrupted while the supervisor was taking over run {run_id.value}"
-            raise StartInterruptedError(run_id, message) from error
+            interrupted = StartInterruptedError(run_id, message)
+            raise StartFailedAfterAcceptError(run_id, interrupted) from error
+        except Exception as error:
+            raise StartFailedAfterAcceptError(run_id, error) from error
 
     def _take_over(
         self, run_id: RunId, spec: TaskSpec, limits: Limits, routing: RunRouting

@@ -18,17 +18,32 @@ class Output:
         """Keep the stream and whether objects are shown as text."""
         self._stream = stream
         self._text = text
+        self._answered = False
+
+    @property
+    def answered(self) -> bool:
+        """Return whether an object went out, whole or possibly in part."""
+        return self._answered
 
     def emit(self, value: Mapping[str, object]) -> None:
         """Print one object."""
         if self._text:
-            self._stream.write(render_text(value))
+            self._write(render_text(value))
         else:
-            self._stream.write(json.dumps(value, indent=2) + "\n")
+            self._write(json.dumps(value, indent=2) + "\n")
 
     def stored(self, raw_json: str, parsed: Mapping[str, object]) -> None:
         """Print a stored report: its own text as stored in JSON, the rendered object as text."""
         if self._text:
-            self._stream.write(render_text(parsed))
+            self._write(render_text(parsed))
         else:
-            self._stream.write(raw_json + "\n")
+            self._write(raw_json + "\n")
+
+    def _write(self, text: str) -> None:
+        """Mark the answer as begun, then write: a half-written object is never followed."""
+        self._answered = True
+        try:
+            self._stream.write(text)
+        except UnicodeEncodeError:  # the text is encoded whole, so nothing of it went out
+            self._answered = False
+            raise

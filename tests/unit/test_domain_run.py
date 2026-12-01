@@ -147,7 +147,7 @@ class ReportTests(unittest.TestCase):
     """The report is the JSON contract of `agentsd run` (M1-provisional)."""
 
     def test_the_dictionary_has_exactly_the_contract_fields(self) -> None:
-        """Field names and nesting follow KICKOFF-4 section 3."""
+        """A caller parses the report: these field names, in this order, with this nesting."""
         data = make_report().as_dict()
         self.assertEqual(
             list(data),
