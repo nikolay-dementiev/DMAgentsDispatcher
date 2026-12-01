@@ -169,8 +169,9 @@ def _refuse_brief(  # noqa: PLR0913 - the arguments are what the failure paths o
     """Refuse to run on a brief that is not the stored task; say so without quoting either.
 
     The hand-over can be cut short by a caller that was interrupted or killed, and the supervisor
-    then reads a prefix as end of input. Nothing is claimed and no worker starts, so the caller's
-    claim wait sees the fault and closes the run as lost. Only the sizes are named: a brief can
+    then reads a prefix as end of input. Nothing is claimed and no worker starts. A caller that is
+    still waiting sees the fault and closes the run as lost; otherwise the fault stays on the row
+    until a sweep closes the run. Only the sizes are named: a brief can
     hold sensitive text, and the sizes are enough to tell a cut brief from a changed one.
     """
     message = (
