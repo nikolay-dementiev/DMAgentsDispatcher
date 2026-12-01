@@ -40,8 +40,8 @@ HALF_WRITER = textwrap.dedent(
     """
     import json, subprocess, sys, time
     argv, env, half = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
-    child = subprocess.Popen(argv, stdin=subprocess.PIPE, env=env, cwd="/",
-                             start_new_session=True)
+    child = subprocess.Popen(argv, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                             cwd="/", start_new_session=True)
     child.stdin.write(half.encode("utf-8"))
     child.stdin.flush()
     print(child.pid, flush=True)
