@@ -11,7 +11,7 @@ Status: pre-release. A task runs on one worker, Codex or Claude Code, chosen by 
 an MCP client reaches the same operations through `agentsd mcp serve`.
 
 <!-- cli-section:start -->
-`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
+`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`. When `run` fails after it created the run, the object has a `run_id` member beside `error`, and `agentsd status <run id>` or `agentsd report <run id>` follows that run. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
 
 | Command | What it does | Example |
 |---|---|---|
@@ -245,8 +245,10 @@ message is a protocol error.
 
 When a command fails, the command line prints the same failure object on standard output
 that the tool returns (`{"error": {"code": ..., "message": ...}}`, in the chosen format) and keeps
-its message on standard error and its exit code. A command that already prints an object, such
-as a report of a run that did not complete, does not print a second one. Four codes belong to
+its message on standard error and its exit code. When `run` fails after it created the run, the
+object also carries `run_id`, and the message names the commands that follow the run. A command
+that already prints an object, such as a report of a run that did not complete, does not print a
+second one. Four codes belong to
 the command line alone: `VERSION_UNKNOWN` (the package metadata is not installed),
 `MCP_UNAVAILABLE`, `INTERRUPTED` and `NO_STORED_REPORT` (a run ended without a stored report).
 A refused argument is `INVALID_ARGUMENT`, as in a tool call. `agentsd mcp serve` keeps standard
