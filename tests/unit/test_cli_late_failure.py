@@ -45,6 +45,7 @@ RUN = ["run", *SUBMIT]
 START = ["start", "--provider", "codex", *SUBMIT]
 LOCKED = "database is locked"
 FOLLOW = f"follow it with 'agentsd status {ID}' or 'agentsd report {ID}'"
+END = f", or end it with 'agentsd stop {ID}'"
 
 
 def printed(code: str, message: str, **beside: object) -> str:
@@ -103,7 +104,10 @@ class RaisedAfterTheStartTests(unittest.TestCase):
         book = stop_fails()
         outcome = invoke(RUN, book)
         self.assertEqual(len(book.stop.calls), 1, msg="the stop was asked for")
-        self.assert_names_the_run(outcome, 1, "RUN_STORE_ERROR", LOCKED)
+        self.assertEqual(outcome.code, 1, msg="the exit code of the failure's kind")
+        self.assertEqual(
+            outcome.stdout, printed("RUN_STORE_ERROR", LOCKED, run_id=ID), msg="object with run"
+        )
 
     def test_a_failure_while_reading_the_report_names_the_run(self) -> None:
         """The report read raises after the run ended."""
@@ -175,6 +179,55 @@ class NamedPathsTests(unittest.TestCase):
             outcome.stdout, printed("NO_STORED_REPORT", message, run_id=ID), msg="object with run"
         )
         self.assertEqual(outcome.stderr, f"agentsd: error: {message}; {FOLLOW}\n", msg="named once")
+
+
+class StopHintTests(unittest.TestCase):
+    """A user who interrupted and got no confirmed stop is told how to end the run."""
+
+    def test_an_interrupt_without_a_confirmed_stop_names_the_stop_command(self) -> None:
+        """The stop failed, was never sent before a failure, or the report was missing."""
+        never_sent = Book()
+        no_report = stored(None)
+
+        def lost() -> WaitResult:
+            never_sent.scope.flag.value = True
+            raise RunStoreError(LOCKED)
+
+        def ended_while_interrupted() -> WaitResult:
+            no_report.scope.flag.value = True
+            return ended(TerminalReason.COMPLETED)
+
+        never_sent.wait.steps = [lost]
+        no_report.wait.steps = [ended_while_interrupted]
+        missing = f"run {ID} ended without a stored report"
+        cases = (
+            ("stop failed", stop_fails(), 1, "RUN_STORE_ERROR", LOCKED, late_line(LOCKED)),
+            ("stop never sent", never_sent, 0, "RUN_STORE_ERROR", LOCKED, late_line(LOCKED)),
+            ("no report", no_report, 0, "NO_STORED_REPORT", missing,
+             f"agentsd: error: {missing}; {FOLLOW}\n"),
+        )  # fmt: skip
+        for name, book, stops, code, message, line in cases:
+            with self.subTest(name):
+                outcome = invoke(RUN, book)
+                self.assertEqual(outcome.code, 1, msg="the exit code is unchanged")
+                self.assertEqual(
+                    outcome.stdout, printed(code, message, run_id=ID), msg="the object too"
+                )
+                self.assertEqual(outcome.stderr, line[:-1] + END + "\n", msg="how to end it")
+                self.assertEqual(len(book.stop.calls), stops, msg="the stop requests sent")
+
+    def test_a_confirmed_stop_needs_no_stop_command(self) -> None:
+        """The stop got through, then the wait failed: following the run is all that is left."""
+        book = Book()
+
+        def interrupted() -> WaitResult:
+            book.scope.flag.value = True
+            return PENDING
+
+        book.wait.steps = [interrupted, RunStoreError(LOCKED)]
+        outcome = invoke(RUN, book)
+        self.assertEqual(len(book.stop.calls), 1, msg="the stop was sent and answered")
+        self.assertEqual(outcome.stderr, late_line(LOCKED), msg="no stop command")
 
 
 class TextFormTests(unittest.TestCase):

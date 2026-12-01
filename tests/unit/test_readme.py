@@ -149,7 +149,7 @@ class ReadmeTests(unittest.TestCase):
             "a `run_id` member beside `error`",
             "`agentsd status <run id>` or `agentsd report <run id>`",
             "also carries `run_id`",
-            "has started a run and then fails while following it",
+            "fails while following the run it started",
             "A failure raised by the start itself has no such member",
             "the line on standard error names the commands",
         ):
