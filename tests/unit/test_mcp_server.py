@@ -13,7 +13,7 @@ from agents_dispatcher.interfaces.mcp.outbox import Outbox
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
 from agents_dispatcher.interfaces.mcp.server import McpServer, ServerLimits
 
-TOOLS: list[dict[str, object]] = [{"name": "status"}, {"name": "wait"}, {"name": "start"}]
+TOOLS: list[dict[str, object]] = [{"name": name} for name in ("status", "wait", "start", "route")]
 FRAME = FrameLimits(in_bytes=4096, depth=8, nodes=1000, numeric_token_bytes=32)
 LIMITS = ServerLimits(
     frame=FRAME, string_bytes=16, ids_maximum=8, aggregate_bytes=10_000, out_bytes=2_000

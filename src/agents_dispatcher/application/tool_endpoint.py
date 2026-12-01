@@ -2,7 +2,11 @@
 
 from collections.abc import Callable, Mapping
 
-from agents_dispatcher.application.errors import NoProviderEligibleError, ReportUnavailableError
+from agents_dispatcher.application.errors import (
+    NoProviderEligibleError,
+    ReportUnavailableError,
+    StartFailedAfterAcceptError,
+)
 from agents_dispatcher.application.failures import describe
 from agents_dispatcher.application.public_views import (
     recommendation_payload,
@@ -67,11 +71,10 @@ class ServicesToolEndpoint:
             failure = describe(error)
             rejection: dict[str, object] = {"rejection": rejection_payload(error.rejected)}
             return error_outcome(failure.code, failure.text, rejection)
-        except ValueError as error:
-            return error_outcome(INVALID_ARGUMENT, str(error))
+        except StartFailedAfterAcceptError as error:
+            return _failure_outcome(error.cause, {"run_id": error.run_id.value})
         except Exception as error:  # noqa: BLE001 - every failure becomes an error outcome
-            failure = describe(error)
-            return error_outcome(failure.code, failure.text)
+            return _failure_outcome(error)
 
     def _invalid(self, name: str, arguments: object) -> ToolOutcome | None:
         """Return the error for arguments that break the tool's input schema, else None."""
@@ -143,6 +146,14 @@ class ServicesToolEndpoint:
             message = f"the stored report cannot be read: {error}"
             raise ReportUnavailableError(message) from error
         return ToolOutcome(payload, is_error=False)
+
+
+def _failure_outcome(error: Exception, beside: dict[str, object] | None = None) -> ToolOutcome:
+    """Return the error outcome of a failure; `beside` names the run the failure left behind."""
+    if isinstance(error, ValueError):  # an argument a use case refused
+        return error_outcome(INVALID_ARGUMENT, str(error), beside)
+    failure = describe(error)
+    return error_outcome(failure.code, failure.text, beside)
 
 
 def _float(value: object) -> float | None:
