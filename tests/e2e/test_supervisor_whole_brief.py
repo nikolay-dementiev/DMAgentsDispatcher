@@ -87,6 +87,10 @@ class RefusalTests(SupervisorCase):
         self.assertEqual(len(other), len(TASK), msg="the test brief has the stored size")
         self.assert_refused(other)
 
+    def test_a_brief_that_differs_only_in_trailing_whitespace_is_refused(self) -> None:
+        """Equality is exact: no trimming, no normalising."""
+        self.assert_refused(TASK + "\n")
+
     def test_an_empty_brief_is_refused(self) -> None:
         """The shortest prefix of all."""
         self.assert_refused("")
