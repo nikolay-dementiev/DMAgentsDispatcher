@@ -122,7 +122,12 @@ class AfterTheAcceptTests(unittest.TestCase):
                 self.assertEqual(len(rig.book.accepted), 1, msg="the run was stored")
                 self.assertEqual(wrapper.run_id, RUN_ID, msg="the id is carried")
                 self.assertIs(type(wrapper.cause), site.cause, msg="the failure is kept")
-                self.assertIsNotNone(wrapper.__cause__, msg="the traceback is chained")
+                if site.cause is StartInterruptedError:
+                    self.assertIsInstance(
+                        wrapper.__cause__, KeyboardInterrupt, msg="chained to the interrupt"
+                    )
+                else:
+                    self.assertIs(wrapper.__cause__, wrapper.cause, msg="chained to the failure")
                 self.assertEqual(str(wrapper), str(wrapper.cause), msg="same message")
                 self.assertEqual(describe(wrapper), describe(wrapper.cause), msg="same failure")
 
