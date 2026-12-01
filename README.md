@@ -11,7 +11,7 @@ Status: pre-release. A task runs on one worker, Codex or Claude Code, chosen by 
 an MCP client reaches the same operations through `agentsd mcp serve`.
 
 <!-- cli-section:start -->
-`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`; with `--format text` it is shown as text. A command line that cannot be read (a missing argument, a malformed run id or number, an unknown format, `--format text` before the command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown in the chosen format, for example leftover unknown words, a rule between flags such as `--release` without `--confirm`, or a value the command refuses such as a blank `--task`. When `run` has started a run and then fails while following it, the object has a `run_id` member beside `error`, and `agentsd status <run id>` or `agentsd report <run id>` follows that run. A failure raised by the start itself has no such member, even when the run was already recorded. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
+`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`; with `--format text` it is shown as text. A command line that cannot be read (a missing argument, a malformed run id or number, an unknown format, `--format text` before the command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown in the chosen format, for example leftover unknown words, a rule between flags such as `--release` without `--confirm`, or a value the command refuses such as a blank `--task`. When `run` fails while following the run it started, the object has a `run_id` member beside `error`, and `agentsd status <run id>` or `agentsd report <run id>` follows that run. A failure raised by the start itself has no such member, even when the run was already recorded. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
 
 | Command | What it does | Example |
 |---|---|---|
@@ -245,8 +245,8 @@ message is a protocol error.
 
 When a command fails, the command line prints the same failure object on standard output
 that the tool returns (`{"error": {"code": ..., "message": ...}}`, in the chosen format) and keeps
-its message on standard error and its exit code. When `run` has started a run and then fails while
-following it, the object also carries `run_id`, and
+its message on standard error and its exit code. When `run` fails while following the run it
+started, the object also carries `run_id`, and
 the line on standard error names the commands that follow the run. A failure raised by the start
 itself has no such member, even when the run was already recorded. A command
 that already prints an object, such as a report of a run that did not complete, does not print a
