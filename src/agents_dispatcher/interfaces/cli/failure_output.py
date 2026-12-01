@@ -23,12 +23,17 @@ def write_failure(
 ) -> int:
     """Print the failure object, then the line for a person, and return the exit code.
 
-    The object is the only document on stdout; the exit code comes from the failure's kind, so
-    the code a caller reads and the code the process returns cannot name different failures.
-    `run_id` is given when the failed command had already created that run: it goes beside the
-    error, so the caller can follow the run without reading it out of the message.
+    The object is the only document on stdout, so nothing is added once an answer is out or was
+    being written. The line for a person is written even when stdout fails: it is then all the
+    caller gets. The exit code comes from the failure's kind, so the code a caller reads and the
+    code the process returns cannot name different failures. `run_id` is given when the failed
+    command had already created that run: it goes beside the error, so the caller can follow the
+    run without reading it out of the message.
     """
     beside = {} if run_id is None else {"run_id": run_id.value}
-    stdout.emit(failure_object(failure) | beside)
-    stderr.write(stderr_text)
+    try:
+        if not stdout.answered:
+            stdout.emit(failure_object(failure) | beside)
+    finally:
+        stderr.write(stderr_text)
     return EXIT_BY_KIND[failure.kind]

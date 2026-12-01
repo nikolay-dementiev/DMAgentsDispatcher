@@ -581,7 +581,8 @@ def _run(
 ) -> int:
     """Start, wait for the end without a limit, print the stored report.
 
-    Once the run exists, every failure names it, so that the caller can follow it.
+    Once the start has answered, a failure raised while the run is followed names it, so that the
+    caller can follow it. A failure raised by the start itself is printed as `start` prints it.
     """
     summary = _submit(services, spec, stdout, stderr)
     if isinstance(summary, int):
@@ -595,7 +596,9 @@ def _run(
         line = failure.text  # names the run and how to follow it already
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller must learn the run
         failure = describe(error)
-        line = f"run {run_id.value}: {failure.text}; {_follow_hint(run_id)}"
+        named = run_id.value in failure.text
+        prefix = "" if named else f"run {run_id.value}: "
+        line = f"{prefix}{failure.text}; {_follow_hint(run_id)}"
     return _refuse_run(stdout, stderr, run_id, failure, line)
 
 
