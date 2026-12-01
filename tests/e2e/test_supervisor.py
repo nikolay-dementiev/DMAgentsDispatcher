@@ -31,8 +31,10 @@ from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.routing import ROUTING
+from tests.support.supervisors import wait_for_supervisors
 
 SRC = Path(__file__).resolve().parents[2] / "src"
+SUPERVISOR_EXIT_S = 20.0
 BOOTSTRAP_RELATIVE = "agents_dispatcher/composition/supervisor_bootstrap.py"
 SPEC = SourceRef(
     kind="spec_excerpt",
@@ -60,6 +62,10 @@ class SupervisorCase(HardTimeoutCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
+        # Registered after the removal, so it runs first: a run is TERMINAL while its supervisor
+        # still has to retire the sandbox. A supervisor that loses the repository there records a
+        # fault, which creates the store again inside the folder that is being removed.
+        self.addCleanup(self.wait_until_supervisors_exit)
         self.home = self.root / "home"
         self.bin = self.root / "bin"
         for folder in (self.home / ".config" / "agents-dispatcher", self.bin):
@@ -84,6 +90,13 @@ class SupervisorCase(HardTimeoutCase):
         self.store.accept(
             AcceptedRun(self.run_id, str(self.repo), TASK, Limits(120.0, 2 * 1024**3), ROUTING)
         )
+
+    def wait_until_supervisors_exit(self) -> None:
+        """Wait for every supervisor the store names; one that stays alive fails the test."""
+        alive = wait_for_supervisors(
+            self.root / "state" / "runs.sqlite3", timeout_s=SUPERVISOR_EXIT_S
+        )
+        self.assertEqual(alive, [], msg="no supervisor is left when the account is removed")
 
     def supervisor_argv(self, tree: Path, bootstrap: Path) -> list[str]:
         """Return the command line `start` would use for this run."""
