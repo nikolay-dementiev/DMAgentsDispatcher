@@ -132,6 +132,17 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_the_format_of_a_failure_and_of_a_usage_error_is_documented(self) -> None:
+        """Text with `--format text`; JSON for a command line that cannot be read."""
+        for phrase in (
+            "with `--format text` it is shown as text",
+            "A command line that cannot be read",
+            "an unknown format, `--format` before the command) fails in JSON",
+            "Once it has been read, a refusal is shown in the chosen format, for example",
+            "a value the command refuses such as a blank `--task`",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+
     def test_a_failure_of_run_after_the_run_exists_is_documented(self) -> None:
         """The extra member and the commands that follow the run, in both places."""
         for phrase in (
