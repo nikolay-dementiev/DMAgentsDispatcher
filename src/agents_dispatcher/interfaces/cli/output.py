@@ -22,7 +22,7 @@ class Output:
 
     @property
     def answered(self) -> bool:
-        """Return whether an object was written, also when the stream failed while writing it."""
+        """Return whether an object went out, whole or possibly in part."""
         return self._answered
 
     def emit(self, value: Mapping[str, object]) -> None:
@@ -42,4 +42,8 @@ class Output:
     def _write(self, text: str) -> None:
         """Mark the answer as begun, then write: a half-written object is never followed."""
         self._answered = True
-        self._stream.write(text)
+        try:
+            self._stream.write(text)
+        except UnicodeEncodeError:  # the text is encoded whole, so nothing of it went out
+            self._answered = False
+            raise

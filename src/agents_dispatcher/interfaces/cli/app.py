@@ -498,8 +498,10 @@ def _submit(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) 
         outcome = services.start.start(spec)
     except NoProviderEligibleError as error:
         failure = describe(error)
-        stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
-        stderr.write(f"{PROGRAM}: error: {failure.text}\n")
+        try:
+            stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
+        finally:  # the reason is told even when the object cannot be printed
+            stderr.write(f"{PROGRAM}: error: {failure.text}\n")
         return EXIT_REJECTED
     if isinstance(outcome, Recommendation):
         stdout.emit(recommendation_payload(outcome))
@@ -620,7 +622,8 @@ def _follow_hint(run_id: RunId, interruption: _Interruption) -> str:
     """Return the commands for a run the caller lost sight of, and may still want to end."""
     run = run_id.value
     follow = f"follow it with 'agentsd status {run}' or 'agentsd report {run}'"
-    end = f", or end it with 'agentsd stop {run}'" if interruption.stop_unmet() else ""
+    stop = f"agentsd stop {run} --reason interrupted"  # the command requires a reason
+    end = f", or end it with '{stop}'" if interruption.stop_unmet() else ""
     return follow + end
 
 

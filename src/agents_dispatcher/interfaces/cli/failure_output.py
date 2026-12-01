@@ -24,11 +24,12 @@ def write_failure(
     """Print the failure object, then the line for a person, and return the exit code.
 
     The object is the only document on stdout, so nothing is added once an answer is out or was
-    being written. The line for a person is written even when stdout fails: it is then all the
-    caller gets. The exit code comes from the failure's kind, so the code a caller reads and the
-    code the process returns cannot name different failures. `run_id` is given when the failed
-    command had already created that run: it goes beside the error, so the caller can follow the
-    run without reading it out of the message.
+    being written. The line for a person is written even when stdout fails; the stream's error is
+    then raised, and the command ends as a failed write. Otherwise the exit code comes from the
+    failure's kind, so the code a caller reads and the code the process returns cannot name
+    different failures. `run_id` is given when the failed command had already created that run:
+    it goes beside the error, so the caller can follow the run without reading it out of the
+    message.
     """
     beside = {} if run_id is None else {"run_id": run_id.value}
     try:
