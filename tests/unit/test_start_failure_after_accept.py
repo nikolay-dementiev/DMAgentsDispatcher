@@ -26,8 +26,13 @@ from tests.unit.test_start_run import SPEC, Rig, make_rig
 STORE_GONE = "the store is gone"
 
 
-def _raise(error: BaseException) -> NoReturn:
-    raise error
+def _fail(fake: object, method: str, error: BaseException) -> None:
+    """Make one method of a fake raise this."""
+
+    def fail(*_args: object, **_kwargs: object) -> NoReturn:
+        raise error
+
+    setattr(fake, method, fail)
 
 
 def _break_find(rig: Rig, call: int, *, vanish: bool = False) -> None:
@@ -55,9 +60,7 @@ def _claim_wait_unreadable() -> Rig:
 def _unclaimed_run_cannot_be_closed() -> Rig:
     rig = make_rig()
     rig.launcher.error = LaunchError("cannot start the supervisor: no such file")
-    rig.book.finish_unclaimed = lambda _run, _record: _raise(  # type: ignore[method-assign]
-        RunStoreError(STORE_GONE)
-    )
+    _fail(rig.book, "finish_unclaimed", RunStoreError(STORE_GONE))
     return rig
 
 
@@ -77,9 +80,7 @@ def _claimed_run_vanished() -> Rig:
 
 def _launcher_breaks_unexpectedly() -> Rig:
     rig = make_rig()
-    rig.launcher.launch = lambda _run, _brief: _raise(  # type: ignore[method-assign]
-        OSError("too many open files")
-    )
+    _fail(rig.launcher, "launch", OSError("too many open files"))
     return rig
 
 
@@ -129,7 +130,7 @@ class AfterTheAcceptTests(unittest.TestCase):
         """`describe` unwraps one level only."""
         inner = StartFailedAfterAcceptError(RUN_ID, RunStoreError(STORE_GONE))
         rig = make_rig()
-        rig.launcher.launch = lambda _run, _brief: _raise(inner)  # type: ignore[method-assign]
+        _fail(rig.launcher, "launch", inner)
         with self.assertRaises(StartFailedAfterAcceptError) as caught:
             rig.start.start(SPEC)
         self.assertIs(caught.exception, inner, msg="passed on as it is")
@@ -138,9 +139,7 @@ class AfterTheAcceptTests(unittest.TestCase):
     def test_a_process_exit_is_not_wrapped(self) -> None:
         """Only failures and the interrupt name the run; an exit stays an exit."""
         rig = make_rig()
-        rig.launcher.launch = lambda _run, _brief: _raise(  # type: ignore[method-assign]
-            SystemExit(7)
-        )
+        _fail(rig.launcher, "launch", SystemExit(7))
         with self.assertRaises(SystemExit):
             rig.start.start(SPEC)
 
@@ -168,9 +167,7 @@ class BeforeTheAcceptTests(unittest.TestCase):
     def test_a_store_that_fails_to_accept_the_run_names_none(self) -> None:
         """The accept did not return, so the caller is not told that a run exists."""
         rig = make_rig()
-        rig.book.accept = lambda _run, **_: _raise(  # type: ignore[method-assign]
-            RunStoreError(STORE_GONE)
-        )
+        _fail(rig.book, "accept", RunStoreError(STORE_GONE))
         self.assert_unwrapped(rig, RunStoreError)
 
 
