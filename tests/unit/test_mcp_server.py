@@ -1,12 +1,13 @@
 """Tests of the MCP server core: dispatch to lanes, answers, cancellation, limits."""
 
+import functools
 import json
 import threading
 import unittest
 from collections.abc import Callable, Sequence
 
 from agents_dispatcher.application.lanes import Lane
-from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
 from agents_dispatcher.interfaces.mcp.framing import FrameError, FrameLimits
 from agents_dispatcher.interfaces.mcp.outbox import Outbox
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
@@ -321,6 +322,26 @@ class CancellationTests(unittest.TestCase):
         rig.lanes.run_all()
         self.assertEqual(rig.take(), [], msg="no response")
         self.assertIn(("CANCELLED_AFTER_COMMIT", "tool=start run=run-9"), rig.log.lines)
+
+    def test_a_cancelled_submission_that_failed_after_its_commit_is_logged_too(self) -> None:
+        """A failure that names a run left one behind; the log says where it is."""
+        cancel: dict[str, object] = {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 1},
+        }
+        for tool in ("route", "start"):
+            rig = Rig()
+            rig.endpoint.outcome = error_outcome("RUN_STORE_ERROR", "gone", {"run_id": "run-9"})
+            rig.call(1, tool, {})
+            rig.endpoint.before_return = functools.partial(rig.send, cancel)
+            rig.lanes.run_all()
+            self.assertEqual(rig.take(), [], msg=f"{tool}: no response")
+            self.assertIn(
+                ("CANCELLED_AFTER_COMMIT", f"tool={tool} run=run-9"),
+                rig.log.lines,
+                msg=f"{tool}: the run is named",
+            )
 
     def test_a_cancelled_status_is_not_reported_as_a_committed_run(self) -> None:
         """Only route and start create runs; status merely names one."""
