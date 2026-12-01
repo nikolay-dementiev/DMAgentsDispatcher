@@ -150,8 +150,8 @@ def _add_format(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--format",
         choices=FORMATS,
         default=JSON,
-        help="how the answer is shown: json (the default, for programs) or text (for a person); "
-        "when several are given, the last one wins",
+        help="how the answer is shown: json (the default, for programs) or text (for a person, "
+        "not a parsing contract); when several are given, the last one wins",
     )
     command.add_argument(
         "--json", dest="format", action="store_const", const=JSON, help="same as --format json"
