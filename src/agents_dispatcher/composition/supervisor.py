@@ -157,6 +157,33 @@ def _write_fault(
     store.record_fault(run_id, bounded_text(text, bound))
 
 
+def _refuse_brief(  # noqa: PLR0913 - the arguments are what the failure paths of this module share
+    arguments: argparse.Namespace,
+    run_id: RunId,
+    *,
+    brief: str,
+    task: str,
+    settings: Settings,
+    log: RunLog,
+) -> int:
+    """Refuse to run on a brief that is not the stored task; say so without quoting either.
+
+    The hand-over can be cut short by a caller that was interrupted or killed, and the supervisor
+    then reads a prefix as end of input. Nothing is claimed and no worker starts, so the caller's
+    claim wait sees the fault and closes the run as lost. Only the sizes are named: a brief can
+    hold sensitive text, and the sizes are enough to tell a cut brief from a changed one.
+    """
+    message = (
+        "the brief the supervisor received differs from the stored task "
+        f"({len(brief.encode('utf-8'))} bytes received, {len(task.encode('utf-8'))} bytes "
+        "stored); the run was not started"
+    )
+    sys.stderr.write(f"agentsd-supervisor: {message}\n")
+    log.write(message)
+    _record_fault(arguments, run_id, message, settings.public_summary_bytes, settings.sqlite_busy_s)
+    return EXIT_FAILED
+
+
 def _log_route(log: RunLog, routing: RunRouting) -> None:
     """Write the decision the run was accepted with: what runs, then every evaluated link."""
     log.write(
@@ -190,12 +217,16 @@ def _supervise(
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
     )
+    stored = store.get(run_id)
+    if brief != stored.task:
+        return _refuse_brief(
+            arguments, run_id, brief=brief, task=stored.task, settings=settings, log=log
+        )
     owners = build_owners(settings.store_path, log.write)
     environment = WorkerEnvironment(
         arguments.account_home, arguments.account_user, sys.executable, os.environ.get("PATH", "")
     )
     stops = SignalStops(store)
-    stored = store.get(run_id)
     parts = build_run_task(
         settings,
         environment,
