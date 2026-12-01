@@ -55,7 +55,7 @@ from agents_dispatcher.interfaces.cli.failure_codes import (
 )
 from agents_dispatcher.interfaces.cli.failure_output import failure_object, write_failure
 from agents_dispatcher.interfaces.cli.output import FORMATS, JSON, TEXT, Output
-from agents_dispatcher.interfaces.cli.services import InterruptScope, VersionSource
+from agents_dispatcher.interfaces.cli.services import InterruptFlag, InterruptScope, VersionSource
 
 PROGRAM = "agentsd"
 _HELP_HELP = "show this help and exit"
@@ -588,8 +588,9 @@ def _run(
     if isinstance(summary, int):
         return summary
     run_id = summary.run_id
+    interruption = _Interruption(interrupts)
     try:
-        return _follow(services, run_id, interrupts, stdout, stderr)
+        return _follow(services, run_id, interruption, stdout, stderr)
     except KeyboardInterrupt:  # outside the interrupt scope: the run is live
         message = f"interrupted while following run {run_id.value}"
         failure = describe(StartInterruptedError(run_id, message))
@@ -598,14 +599,29 @@ def _run(
         failure = describe(error)
         named = run_id.value in failure.text
         prefix = "" if named else f"run {run_id.value}: "
-        line = f"{prefix}{failure.text}; {_follow_hint(run_id)}"
+        line = f"{prefix}{failure.text}; {_follow_hint(run_id, interruption)}"
     return _refuse_run(stdout, stderr, run_id, failure, line)
 
 
-def _follow_hint(run_id: RunId) -> str:
-    """Return the commands that show a run the caller lost sight of."""
+@dataclass(slots=True)
+class _Interruption:
+    """The interrupt of a followed run: its signal scope, its flag and the stop it led to."""
+
+    scope: InterruptScope
+    flag: InterruptFlag | None = None
+    stop_confirmed: bool = False
+
+    def stop_unmet(self) -> bool:
+        """Say whether the user interrupted and no stop request got through."""
+        return self.flag is not None and self.flag.raised() and not self.stop_confirmed
+
+
+def _follow_hint(run_id: RunId, interruption: _Interruption) -> str:
+    """Return the commands for a run the caller lost sight of, and may still want to end."""
     run = run_id.value
-    return f"follow it with 'agentsd status {run}' or 'agentsd report {run}'"
+    follow = f"follow it with 'agentsd status {run}' or 'agentsd report {run}'"
+    end = f", or end it with 'agentsd stop {run}'" if interruption.stop_unmet() else ""
+    return follow + end
 
 
 def _refuse_run(stdout: Output, stderr: TextIO, run_id: RunId, failure: Failure, line: str) -> int:
@@ -617,22 +633,25 @@ def _refuse_run(stdout: Output, stderr: TextIO, run_id: RunId, failure: Failure,
 def _follow(
     services: Services,
     run_id: RunId,
-    interrupts: InterruptScope,
+    interruption: _Interruption,
     stdout: Output,
     stderr: TextIO,
 ) -> int:
-    """Wait for the started run inside the interrupt scope and print its stored report."""
-    stop_requested = False
-    with interrupts() as flag:
+    """Wait for the started run inside the interrupt scope and print its stored report.
+
+    `interruption` keeps what became of an interrupt, for the caller that reports a failure.
+    """
+    with interruption.scope() as flag:
+        interruption.flag = flag
         while True:
             result = services.wait.wait(run_id, WAIT_SLICE_S)
             if result.ready:
                 break
             if result.status.run.state is RunState.QUARANTINED:
                 return _held_back(result, stdout, stderr)
-            if flag.raised() and not stop_requested:
-                stop_requested = True
-                services.stop.stop(run_id, INTERRUPT_REASON)
+            if flag.raised() and not interruption.stop_confirmed:
+                services.stop.stop(run_id, INTERRUPT_REASON)  # a failure ends the loop
+                interruption.stop_confirmed = True
             if flag.count() >= SECOND_INTERRUPT:
                 stderr.write(
                     f"{PROGRAM}: run {run_id.value} keeps stopping in the background; "
@@ -644,7 +663,7 @@ def _follow(
     stored = services.report.report(run_id)
     if stored.report_json is None or reason is None:
         failure = no_stored_report(run_id)
-        line = f"{failure.text}; {_follow_hint(run_id)}"
+        line = f"{failure.text}; {_follow_hint(run_id, interruption)}"
         return _refuse_run(stdout, stderr, run_id, failure, line)
     report = _stored_report(stored)
     stdout.stored(stored.report_json, report)
