@@ -151,6 +151,7 @@ class StartRun:
         try:
             return self._take_over(run_id, spec, limits, routing)
         except StartFailedAfterAcceptError:
+            # `describe` looks through one carrier only, so a second one would hide the failure.
             raise
         except KeyboardInterrupt as error:
             message = f"interrupted while the supervisor was taking over run {run_id.value}"
