@@ -32,13 +32,8 @@ def _text(**bounds: object) -> Schema:
 _RUN_ID = _text(pattern=RUN_ID_PATTERN, description="the run id returned when the run started")
 _ANY_OBJECT: Schema = {"type": "object"}
 
-_ERROR = _object(
-    {
-        "error": _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"]),
-        "rejection": _ANY_OBJECT,
-    },
-    ["error"],
-)
+_ERROR_BODY = _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"])
+_ERROR = _object({"error": _ERROR_BODY, "rejection": _ANY_OBJECT}, ["error"])
 
 _STARTED = _object({"run_id": _text(), "state": _text()}, ["run_id", "state"])
 _RECOMMENDATION = _object(
@@ -108,9 +103,11 @@ _QUARANTINE_RESOLVE = _object(
     },
     ["run_id", "outcome", "survivors", "warnings"],
 )
-# Not tools: what the command line prints for `quarantine resolve`, and the shape of any failure.
+# Not tools: what the command line prints for `quarantine resolve`, the shape of any failure, and
+# the shape of a failure of `run` once the run exists.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
+RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 
 def _submission_properties() -> dict[str, Schema]:

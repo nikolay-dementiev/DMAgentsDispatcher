@@ -579,16 +579,36 @@ def _run(
     stdout: Output,
     stderr: TextIO,
 ) -> int:
-    """Start, wait for the end without a limit, print the stored report."""
+    """Start, wait for the end without a limit, print the stored report.
+
+    Once the run exists, every failure names it, so that the caller can follow it.
+    """
     summary = _submit(services, spec, stdout, stderr)
     if isinstance(summary, int):
         return summary
     run_id = summary.run_id
     try:
         return _follow(services, run_id, interrupts, stdout, stderr)
-    except KeyboardInterrupt as error:  # outside the interrupt scope: the run is live, name it
+    except KeyboardInterrupt:  # outside the interrupt scope: the run is live
         message = f"interrupted while following run {run_id.value}"
-        raise StartInterruptedError(run_id, message) from error
+        failure = describe(StartInterruptedError(run_id, message))
+        line = failure.text  # names the run and how to follow it already
+    except Exception as error:  # noqa: BLE001 - whatever failed, the caller must learn the run
+        failure = describe(error)
+        line = f"run {run_id.value}: {failure.text}; {_follow_hint(run_id)}"
+    return _refuse_run(stdout, stderr, run_id, failure, line)
+
+
+def _follow_hint(run_id: RunId) -> str:
+    """Return the commands that show a run the caller lost sight of."""
+    run = run_id.value
+    return f"follow it with 'agentsd status {run}' or 'agentsd report {run}'"
+
+
+def _refuse_run(stdout: Output, stderr: TextIO, run_id: RunId, failure: Failure, line: str) -> int:
+    """Print a failure of a run that exists: its id beside the error, `line` for a person."""
+    text = f"{PROGRAM}: error: {escape_controls(line)}\n"
+    return write_failure(stdout, stderr, failure, text, run_id=run_id)
 
 
 def _follow(
@@ -620,7 +640,9 @@ def _follow(
     reason = result.status.run.reason
     stored = services.report.report(run_id)
     if stored.report_json is None or reason is None:
-        return _refuse(stdout, stderr, no_stored_report(run_id))
+        failure = no_stored_report(run_id)
+        line = f"{failure.text}; {_follow_hint(run_id)}"
+        return _refuse_run(stdout, stderr, run_id, failure, line)
     report = _stored_report(stored)
     stdout.stored(stored.report_json, report)
     if reason is not TerminalReason.COMPLETED:
