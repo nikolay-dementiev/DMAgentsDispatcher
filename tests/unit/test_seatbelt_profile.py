@@ -150,7 +150,7 @@ class ProviderProfileTests(unittest.TestCase):
             self.assertIn(f'(global-name "{name}")', text, msg=f"{name} allowed for Codex")
 
     def test_the_codex_profile_ships_no_vendor_state_write_until_measured(self) -> None:
-        """KICKOFF-9: a guess is not shipped; the minimal set comes from the measurement."""
+        """A guessed write grant is not shipped; the minimal set comes from a measurement."""
         self.assertEqual(codex_profile().vendor_writes, (), msg="empty until measured")
 
     def test_vendor_writes_are_rendered_after_the_broad_deny(self) -> None:

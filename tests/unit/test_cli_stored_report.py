@@ -1,6 +1,6 @@
 """A stored report that is not a JSON object is a failure on the command line, as it is on MCP.
 
-Owner decision 2026-11-22 (KICKOFF-13 D5): `report` and `run` read the stored text through the
+Owner decision 2026-11-22: `report` and `run` read the stored text through the
 same check as the `report` tool. A damaged text is REPORT_UNAVAILABLE, exit 25; a valid text is
 printed exactly as stored.
 """

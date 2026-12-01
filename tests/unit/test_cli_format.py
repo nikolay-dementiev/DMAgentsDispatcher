@@ -1,6 +1,6 @@
 """`--format json|text` and `--json` on the seven commands that print an object.
 
-Owner decision 2026-11-22 (KICKOFF-13): JSON stays the default and is byte-identical with or
+Owner decision 2026-11-22: JSON stays the default and is byte-identical with or
 without a flag; `--format text` shows the same object for a person. The flag follows the command
 name only, the last of `--json` and `--format` wins, and a failure is shown in the chosen format
 once the arguments have parsed.

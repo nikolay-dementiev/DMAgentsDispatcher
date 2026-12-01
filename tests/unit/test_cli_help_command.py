@@ -1,6 +1,6 @@
 """`agentsd help [COMMAND ...]` prints what `agentsd COMMAND --help` prints.
 
-Owner decision 2026-11-22 (KICKOFF-13): an agent that reaches for `help` as a word finds the same
+Owner decision 2026-11-22: an agent that reaches for `help` as a word finds the same
 text as `--help`, on standard output, exit 0, before any service is built.
 """
 

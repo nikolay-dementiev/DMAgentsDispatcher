@@ -1,6 +1,6 @@
 """What a command prints conforms to the schema of the MCP tool that answers the same question.
 
-Owner decision 2026-11-22 (KICKOFF-13): the quarantine answer has a schema constant beside the
+Owner decision 2026-11-22: the quarantine answer has a schema constant beside the
 tool schemas, and every command-line unit scenario is checked against the schema of its command.
 An output that no schema names fails the check; nothing is skipped without a stated reason.
 """

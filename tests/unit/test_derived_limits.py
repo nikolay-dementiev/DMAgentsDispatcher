@@ -1,6 +1,6 @@
 """The tool schemas take their patterns and bounds from the domain, so the two cannot drift.
 
-Owner decision 2026-11-22 (KICKOFF-13 D1, D2, D3): the run id and name patterns have one owner,
+Owner decision 2026-11-22: the run id and name patterns have one owner,
 and the memory bound that the MCP schema enforces is also refused by the command line.
 """
 
