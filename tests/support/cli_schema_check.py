@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_schemas import (
+    CONFIG_INIT_SCHEMA,
     CONFIG_SHOW_SCHEMA,
     FAILURE_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
@@ -65,6 +66,8 @@ def _schemas_for(argv: Sequence[str]) -> list[dict[str, object]]:
         return [QUARANTINE_RESOLVE_SCHEMA]
     if path == ("config", "show"):
         return [CONFIG_SHOW_SCHEMA]
+    if path == ("config", "init"):
+        return [CONFIG_INIT_SCHEMA]
     names = _TOOL_OF_COMMAND.get(path)
     if names is None:
         return [FAILURE_SCHEMA]

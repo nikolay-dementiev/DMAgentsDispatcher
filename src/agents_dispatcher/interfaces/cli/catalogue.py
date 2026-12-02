@@ -268,13 +268,33 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             path=("config",),
             summary="show the settings of this account",
             description=(
-                "Work with the settings of this account. The subcommand `show` prints them, "
-                "with the source of each value."
+                "Work with the settings of this account. The subcommand `init` creates the "
+                "commented settings file; `show` prints the settings, with the source of "
+                "each value."
             ),
             output=_GROUP_OUTPUT,
             members=None,
             exit_codes=(0, 2),
             example="agentsd config show --effective --explain",
+        ),
+        CommandEntry(
+            path=("config", "init"),
+            summary="create the commented settings file of this account",
+            description=(
+                "Create the settings file of this account, with every setting written as a "
+                "commented-out line, so the file changes nothing until a line is edited. The "
+                "command never overwrites: when a file or a link is already at the place, it "
+                "fails and names the path, and that file is left as it is. The file and any "
+                "folder made for it are readable by the owner only. There is no flag that "
+                "overwrites."
+            ),
+            output="one JSON object with the members path and created",
+            members=("path", "created"),
+            exit_codes=(0, 1, 2),
+            example="agentsd config init",
+            sample=_json(
+                {"path": "/home/example/.config/agents-dispatcher/settings.toml", "created": True}
+            ),
         ),
         CommandEntry(
             path=("config", "show"),

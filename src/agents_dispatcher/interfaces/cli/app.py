@@ -15,6 +15,7 @@ from agents_dispatcher.application.errors import (
 )
 from agents_dispatcher.application.failures import Failure, FailureKind, describe
 from agents_dispatcher.application.public_views import (
+    config_init_payload,
     config_show_payload,
     quarantine_payload,
     recommendation_payload,
@@ -217,7 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
         "topic", nargs="*", metavar="COMMAND", help="the command to show, for example: quarantine"
     )
     config = _command(commands, ("config",))
-    config_commands = config.add_subparsers(dest="config_command", metavar="show")
+    config_commands = config.add_subparsers(dest="config_command", metavar="init|show")
+    _add_format(_command(config_commands, ("config", "init")))
     show = _add_format(_command(config_commands, ("config", "show")))
     show.add_argument(
         "--effective", action="store_true", help="show every setting, not only the file's own"
@@ -408,18 +410,23 @@ def _config(
     stderr: TextIO,
 ) -> int:
     """Show the account's settings; no run services are built, so a broken store cannot stop it."""
-    if arguments.config_command != "show":
-        return _refuse(stdout, stderr, refusal("config needs a subcommand: show"), usage=usage)
+    if arguments.config_command not in {"init", "show"}:
+        message = "config needs a subcommand: init or show"
+        return _refuse(stdout, stderr, refusal(message), usage=usage)
 
-    def show() -> int:
+    def run() -> int:
         if settings_admin is None:
             message = "settings: the settings commands are not available in this build"
             raise SettingsError(message)
-        view = settings_admin().show(effective=arguments.effective)
-        stdout.emit(config_show_payload(view, explain=arguments.explain))
+        admin = settings_admin()
+        if arguments.config_command == "init":
+            stdout.emit(config_init_payload(admin.init()))
+        else:
+            view = admin.show(effective=arguments.effective)
+            stdout.emit(config_show_payload(view, explain=arguments.explain))
         return EXIT_OK
 
-    return _guarded(show, stderr, stdout)
+    return _guarded(run, stderr, stdout)
 
 
 def _mcp(

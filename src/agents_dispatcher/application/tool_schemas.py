@@ -128,6 +128,9 @@ _CONFIG_SHOW = _object(
     ["settings_file", "effective", "values"],
 )
 CONFIG_SHOW_SCHEMA = _output(_CONFIG_SHOW)
+CONFIG_INIT_SCHEMA = _output(
+    _object({"path": _text(minLength=1), "created": {"type": "boolean"}}, ["path", "created"])
+)
 RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 

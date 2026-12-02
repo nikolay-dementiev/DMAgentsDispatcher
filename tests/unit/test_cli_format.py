@@ -132,14 +132,14 @@ class FormatHelpTests(unittest.TestCase):
     """The help of `--format` says what the text form is for."""
 
     def test_every_command_with_the_flag_says_the_text_form_is_not_a_parsing_contract(self) -> None:
-        """Eight commands carry the flag; each says the same about the text form."""
+        """Nine commands carry the flag; each says the same about the text form."""
         helps = {
             " ".join(path): action.help or ""
             for path, parser in command_parsers(build_parser()).items()
             for action in parser._actions  # noqa: SLF001 - argparse has no public listing
             if "--format" in action.option_strings
         }
-        self.assertEqual(len(helps), len(COMMANDS) + 1, msg="eight commands carry the flag")
+        self.assertEqual(len(helps), len(COMMANDS) + 2, msg="nine commands carry the flag")
         for command, text in helps.items():
             with self.subTest(command=command):
                 self.assertIn("for a person, not a parsing contract", text, msg=command)

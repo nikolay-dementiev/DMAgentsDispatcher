@@ -7,12 +7,15 @@ temporary folder; the worker is the fake `claude` of the other end-to-end tests.
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from agents_dispatcher.adapters.system.settings_loader import shipped_defaults_text
+from agents_dispatcher.adapters.system.settings_starter import starter_text
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import SLOW, BackgroundCase
 from tests.support import cli_real_child
@@ -178,6 +181,69 @@ class ConfigShowTests(RealCliCase):
         outcome = self.run_cli("config", "show", "--effective", "--format", "text")
         self.assertEqual(outcome.code, 0, msg="the exit code is the same")
         self.assertIn("watchdog.scan_s", outcome.stdout, msg="the key is shown")
+
+
+class ConfigInitTests(RealCliCase):
+    """`config init` on an account that has no `.config` yet, as a caller sees it."""
+
+    def setUp(self) -> None:
+        """Use a second, empty account: no `.config` and no settings file."""
+        super().setUp()
+        self.fresh = self.root / "fresh"
+        self.fresh.mkdir()
+        self.file = self.fresh / ".config" / "agents-dispatcher" / "settings.toml"
+
+    def init(self) -> skeleton.Outcome:
+        """Run `config init` against the fresh account."""
+        return child(str(self.fresh), "config", "init")
+
+    def test_it_creates_the_owner_only_commented_file_and_the_folders_it_needs(self) -> None:
+        """The file is the starter, readable by the owner only, in folders made 0700."""
+        outcome = self.init()
+        self.assertEqual(outcome.code, 0, msg=f"created: {outcome.stderr}")
+        self.assertEqual(
+            json.loads(outcome.stdout), {"path": str(self.file), "created": True}, msg="object"
+        )
+        self.assertEqual(
+            self.file.read_text(encoding="utf-8"), starter_text(shipped_defaults_text())
+        )
+        self.assertEqual(stat.S_IMODE(self.file.stat().st_mode), 0o600, msg="owner only")
+        for folder in (self.file.parent, self.file.parent.parent):
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700, msg=f"{folder.name} 0700")
+
+    def test_the_file_it_made_is_valid_settings_that_change_nothing(self) -> None:
+        """`config show` reads it and finds no value of the account's own."""
+        self.init()
+        shown = json.loads(child(str(self.fresh), "config", "show", "--effective").stdout)
+        self.assertEqual(shown["settings_file"]["exists"], True, msg="the file is there")
+        self.assertNotEqual(shown["values"], [], msg="the effective values are the defaults")
+        own = json.loads(child(str(self.fresh), "config", "show").stdout)
+        self.assertEqual(own["values"], [], msg="the file sets no value")
+
+    def test_a_second_run_fails_names_the_file_and_leaves_it_untouched(self) -> None:
+        """No overwrite: the bytes and the modification time are the same."""
+        self.init()
+        before = self.file.stat()
+        self.file.write_text(self.file.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+        edited = self.file.read_bytes()
+        mtime = self.file.stat().st_mtime_ns
+        outcome = self.init()
+        self.assertEqual(outcome.code, 1, msg="a failure")
+        self.assertEqual(failure_of(outcome.stdout)["code"], "SETTINGS_FILE_EXISTS", msg="code")
+        self.assertIn(str(self.file), outcome.stderr, msg="the path is named")
+        self.assertEqual(self.file.read_bytes(), edited, msg="the edited file is as it was")
+        self.assertEqual(self.file.stat().st_mtime_ns, mtime, msg="not touched")
+        self.assertEqual(before.st_ino, self.file.stat().st_ino, msg="the same file")
+
+    def test_a_file_that_exists_already_is_never_replaced(self) -> None:
+        """A file the person wrote first stays."""
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text('[watchdog]\nscan_s = "3"\n', encoding="utf-8")
+        outcome = self.init()
+        self.assertEqual(outcome.code, 1, msg="a failure")
+        self.assertEqual(
+            self.file.read_text(encoding="utf-8"), '[watchdog]\nscan_s = "3"\n', msg="kept"
+        )
 
 
 class ChildSafeguardTests(unittest.TestCase):

@@ -91,3 +91,8 @@ def config_show_payload(view: SettingsView, *, explain: bool) -> dict[str, objec
         "effective": view.effective,
         "values": values,
     }
+
+
+def config_init_payload(path: str) -> dict[str, object]:
+    """Return what `config init` shows: the file it created."""
+    return {"path": path, "created": True}

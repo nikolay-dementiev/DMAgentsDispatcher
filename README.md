@@ -27,6 +27,7 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd help` | Show the help of a command, the same text as `agentsd <command> --help`; without a command, the help of agentsd itself. | `agentsd help status` |
 | `agentsd mcp serve` | Serve the tools over standard input and output until the client closes the input. | `agentsd mcp serve` |
 | `agentsd config` | Work with the settings of this account. | `agentsd config show --effective --explain` |
+| `agentsd config init` | Create the settings file of this account, with every setting written as a commented-out line, so the file changes nothing until a line is edited. | `agentsd config init` |
 | `agentsd config show` | Show the settings the account's own file sets. | `agentsd config show --effective --explain` |
 
 Every command answers `--help`. The full reference, with the JSON each command prints and its exit codes, is [docs/cli.md](docs/cli.md).

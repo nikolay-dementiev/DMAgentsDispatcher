@@ -2,21 +2,29 @@
 
 from pathlib import Path
 
+from agents_dispatcher.adapters.system.exclusive_file import create_new_file
 from agents_dispatcher.adapters.system.settings_loader import (
     explain_settings,
     shipped_defaults_text,
     user_settings_path,
 )
+from agents_dispatcher.adapters.system.settings_starter import starter_text
 from agents_dispatcher.application.settings import SettingsError
 from agents_dispatcher.application.settings_admin import SettingsView
 
 
 class AccountSettings:
-    """Shows the account's settings; the file is read and never written."""
+    """Shows the account's settings, and creates its settings file when it is not there."""
 
     def __init__(self, account_home: str) -> None:
         """Remember the account's home, where the user's file lives."""
         self._home = account_home
+
+    def init(self) -> str:
+        """Create the commented starter file; refuse when anything is at its place."""
+        path = user_settings_path(self._home)
+        create_new_file(path, starter_text(shipped_defaults_text()), below=self._home)
+        return path
 
     def show(self, *, effective: bool) -> SettingsView:
         """Return the user's keys, or with `effective` every key of the merge, with sources."""

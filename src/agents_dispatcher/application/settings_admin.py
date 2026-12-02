@@ -28,10 +28,14 @@ class SettingsView:
 
 
 class SettingsAdmin(Protocol):
-    """Reads the account's settings without starting anything or changing a file."""
+    """Reads the account's settings, and creates its settings file when none exists."""
 
     def show(self, *, effective: bool) -> SettingsView:
         """Return the keys the user file sets, or with `effective` every key of the merge."""
+        ...
+
+    def init(self) -> str:
+        """Create the commented settings file if none exists; return its path."""
         ...
 
 

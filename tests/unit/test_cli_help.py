@@ -19,6 +19,7 @@ COMMANDS = (
     ("mcp",),
     ("mcp", "serve"),
     ("config",),
+    ("config", "init"),
     ("config", "show"),
     ("help",),
 )
