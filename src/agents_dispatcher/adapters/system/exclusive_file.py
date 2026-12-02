@@ -20,26 +20,40 @@ def create_new_file(path: str, text: str, *, below: str) -> None:
     """
     target = Path(path)
     root = Path(below)
-    if root not in target.parents:
+    if root not in target.parents or ".." in target.parts:
         message = f"cannot create {path}: it is not below {below}"
         raise SettingsFileWriteError(message)
-    try:
-        _make_folders(target.parent, root)
-    except OSError as error:
-        message = f"cannot create {path}: {error}"
-        raise SettingsFileWriteError(message) from error
     temporary = target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     try:
+        _publish(target, temporary, text, root)
+    except (SettingsFileExistsError, SettingsFileWriteError) as error:
+        leftover = _remove(temporary)
+        if leftover is None:
+            raise
+        message = f"{error}; {leftover}"
+        raise type(error)(message) from error
+    leftover = _remove(temporary)
+    if leftover is not None:
+        message = f"created {path} but {leftover}"
+        raise SettingsFileWriteError(message)
+
+
+def _publish(target: Path, temporary: Path, text: str, root: Path) -> None:
+    """Make the folders, write the temporary file and link it to the target's name."""
+    try:
+        _make_folders(target.parent, root)
         _write_temporary(temporary, text)
+    except OSError as error:
+        message = f"cannot create {target}: {error}"
+        raise SettingsFileWriteError(message) from error
+    try:
         os.link(temporary, target)
     except FileExistsError as error:
-        message = f"{path} already exists; it was left as it is"
+        message = f"{target} already exists; it was left as it is"
         raise SettingsFileExistsError(message) from error
     except OSError as error:
-        message = f"cannot create {path}: {error}"
+        message = f"cannot create {target}: {error}"
         raise SettingsFileWriteError(message) from error
-    finally:
-        _remove(temporary, path)
 
 
 def _make_folders(folder: Path, root: Path) -> None:
@@ -67,12 +81,12 @@ def _write_temporary(temporary: Path, text: str) -> None:
         os.fsync(handle.fileno())
 
 
-def _remove(temporary: Path, path: str) -> None:
-    """Remove the temporary file; one that cannot be removed is reported, not hidden."""
+def _remove(temporary: Path) -> str | None:
+    """Remove the temporary file; say what is left behind when it cannot be removed."""
     try:
         temporary.unlink()
     except FileNotFoundError:
-        return
+        return None
     except OSError as error:
-        message = f"created {path} but could not remove the temporary file {temporary}: {error}"
-        raise SettingsFileWriteError(message) from error
+        return f"the temporary file {temporary} could not be removed: {error}"
+    return None

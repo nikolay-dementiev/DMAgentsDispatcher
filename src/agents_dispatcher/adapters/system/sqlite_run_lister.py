@@ -4,9 +4,9 @@ The store file is opened read-only and only when it exists, so listing never cre
 folder or the file, and never changes a byte of either.
 """
 
+import os
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 from urllib.parse import quote
 
 from agents_dispatcher.adapters.system.sqlite_run_store import RUN_SELECT, shown_branch, stored_run
@@ -25,17 +25,29 @@ class SqliteRunLister:
 
     def recent(self, query: RunListQuery) -> tuple[ListedRun, ...]:
         """Return the matching runs, newest accepted first; no store file means no runs."""
-        if not Path(self._path).exists():
-            return ()
-        filters, values = _where(query)
-        statement = f"{RUN_SELECT}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
         try:
+            if not _store_exists(self._path):
+                return ()
+            filters, values = _where(query)
+            statement = f"{RUN_SELECT}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
             with closing(open_read_only(self._path, self._busy_s)) as connection:
                 rows = connection.execute(statement, (*values, query.limit)).fetchall()
-        except sqlite3.Error as error:
+            return tuple(_listed(row) for row in rows)
+        except (OSError, sqlite3.Error) as error:
             message = f"run store: cannot read {self._path}: {error}"
             raise RunStoreError(message) from error
-        return tuple(_listed(row) for row in rows)
+        except (KeyError, ValueError) as error:  # a state, reason or mode this version lacks
+            message = f"run store: {self._path} holds a run this version cannot read: {error!r}"
+            raise RunStoreError(message) from error
+
+
+def _store_exists(path: str) -> bool:
+    """Say whether the store file is there; a folder that cannot be searched is an error."""
+    try:
+        os.stat(path)  # noqa: PTH116 - `Path.exists` hides permission errors on newer Pythons
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def open_read_only(path: str, busy_s: float) -> sqlite3.Connection:
