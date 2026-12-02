@@ -60,7 +60,9 @@ def _list_rule(payload: Mapping[str, object]) -> str | None:
     runs = payload.get("runs")
     if "truncated" not in payload or not isinstance(runs, list):
         return None
-    more = "; more runs exist; raise --limit" if payload["truncated"] else ""
+    more = (
+        f"; more runs exist beyond the limit of {payload['limit']}" if payload["truncated"] else ""
+    )
     return f"{len(runs)} runs (newest first){more}"
 
 
