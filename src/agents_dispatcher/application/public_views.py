@@ -1,7 +1,6 @@
 """The payloads a front end shows for each operation: one source for the CLI and the MCP tools."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
@@ -100,18 +99,21 @@ def config_init_payload(path: str) -> dict[str, object]:
     return {"path": path, "created": True}
 
 
-def list_payload(listing: RunListing) -> dict[str, object]:
-    """Return what `list` shows: the runs newest first, how many, the limit and whether it cut."""
+def list_payload(listing: RunListing, format_time: Callable[[float], str]) -> dict[str, object]:
+    """Return what `list` shows: the runs newest first, how many, the limit and whether it cut.
+
+    The inner layers read no clock or calendar; the caller passes how an epoch time is written.
+    """
     return {
-        "runs": [_listed_run(run) for run in listing.runs],
+        "runs": [_listed_run(run, format_time) for run in listing.runs],
         "count": len(listing.runs),
         "limit": listing.limit,
         "truncated": listing.truncated,
     }
 
 
-def _listed_run(run: ListedRun) -> dict[str, object]:
-    """Return one listed run as plain values; times are whole seconds in UTC."""
+def _listed_run(run: ListedRun, format_time: Callable[[float], str]) -> dict[str, object]:
+    """Return one listed run as plain values, its times written by `format_time`."""
     return {
         "run_id": run.run_id.value,
         "task": run.task,
@@ -121,11 +123,6 @@ def _listed_run(run: ListedRun) -> dict[str, object]:
         "state": run.state.name,
         "reason": run.reason.name if run.reason else None,
         "branch": run.branch,
-        "accepted_at": _utc(run.accepted_at),
-        "finished_at": None if run.finished_at is None else _utc(run.finished_at),
+        "accepted_at": format_time(run.accepted_at),
+        "finished_at": None if run.finished_at is None else format_time(run.finished_at),
     }
-
-
-def _utc(epoch_s: float) -> str:
-    """Return an epoch time as whole seconds in UTC, e.g. 2026-12-02T09:30:00Z."""
-    return datetime.fromtimestamp(epoch_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

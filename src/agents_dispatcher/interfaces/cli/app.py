@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
 from agents_dispatcher.application.errors import (
@@ -150,6 +151,11 @@ def _positive_seconds(text: str) -> float:
         message = f"must be above zero, got {text}"
         raise argparse.ArgumentTypeError(message)
     return value
+
+
+def _utc(epoch_s: float) -> str:
+    """Return an epoch time as whole seconds in UTC, e.g. 2026-12-02T09:30:00Z."""
+    return datetime.fromtimestamp(epoch_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _run_state(text: str) -> RunState:
@@ -472,7 +478,7 @@ def _list(
             )
         except ListLimitError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
-        stdout.emit(list_payload(listing))
+        stdout.emit(list_payload(listing, _utc))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
