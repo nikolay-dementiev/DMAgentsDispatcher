@@ -197,10 +197,12 @@ class ListTextTests(unittest.TestCase):
         )
         self.assertIn("add a greeting file", outcome.stdout, msg="the task is shown")
 
-    def test_a_truncated_list_says_how_to_see_more(self) -> None:
-        """The person is told what to change."""
+    def test_a_truncated_list_names_the_bound_it_stopped_at(self) -> None:
+        """Only that more runs exist and where the list stopped: the bound may be the maximum."""
         outcome = invoke(["list", "--format", "text"], book_with(truncated=True))
-        self.assertIn("more runs exist; raise --limit", outcome.stdout.splitlines()[0], msg="hint")
+        headline = outcome.stdout.splitlines()[0]
+        self.assertIn("more runs exist beyond the limit of 20", headline, msg="the bound is named")
+        self.assertNotIn("raise", headline, msg="no advice that may be impossible to follow")
 
     def test_a_task_with_control_characters_cannot_move_the_cursor(self) -> None:
         """Text that came from a run is escaped."""
