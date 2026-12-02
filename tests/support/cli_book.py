@@ -11,6 +11,7 @@ from agents_dispatcher.application.errors import StartFailedAfterAcceptError
 from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
+from agents_dispatcher.application.settings_admin import SettingEntry, SettingsAdmin, SettingsView
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -291,6 +292,24 @@ class FakeReport:
 
 
 @dataclass
+class FakeSettingsAdmin:
+    """The settings of an account, answered from a script; records what was asked."""
+
+    entries: tuple[SettingEntry, ...] = ()
+    path: str = "/home/example/.config/agents-dispatcher/settings.toml"
+    exists: bool = False
+    error: Exception | None = None
+    asked: list[bool] = field(default_factory=list)
+
+    def show(self, *, effective: bool) -> SettingsView:
+        """Record the question, then raise or answer."""
+        self.asked.append(effective)
+        if self.error is not None:
+            raise self.error
+        return SettingsView(self.path, self.exists, effective, self.entries)
+
+
+@dataclass
 class Book:
     """All fakes of one command run, the services built from them and the scope."""
 
@@ -301,8 +320,18 @@ class Book:
     report: FakeReport = field(default_factory=FakeReport)
     quarantine: FakeQuarantine = field(default_factory=FakeQuarantine)
     scope: Scope = field(default_factory=Scope)
+    settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
     factory_error: Exception | None = None
     factory_calls: int = 0
+    admin_factory_error: Exception | None = None
+    admin_factory_calls: int = 0
+
+    def admin(self) -> SettingsAdmin:
+        """Build the settings reader; count the call and fail when the test says so."""
+        self.admin_factory_calls += 1
+        if self.admin_factory_error is not None:
+            raise self.admin_factory_error
+        return self.settings_admin
 
     def services(self) -> Services:
         """Build the services bundle; count the call and fail when the test says so."""
@@ -331,7 +360,9 @@ class Outcome:
 def invoke(argv: Sequence[str], book: Book) -> Outcome:
     """Run the command against the fakes of `book`."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+    code = main(
+        argv, stdout, stderr, FixedVersion(), book.services, book.scope, settings_admin=book.admin
+    )
     assert_listed(argv, code)
     assert_conforms(argv, stdout.getvalue())
     return Outcome(code, stdout.getvalue(), stderr.getvalue())
