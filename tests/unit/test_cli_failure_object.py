@@ -264,15 +264,15 @@ class RaisedFailureTests(unittest.TestCase):
         )
 
     def test_an_interrupt_outside_the_scope_is_reported_as_interrupted(self) -> None:
-        """The hint on stderr keeps its wording; stdout carries the code."""
+        """The hint on stderr names `list`, which needs no run id; stdout carries the code."""
         book = Book(start=FakeStart(error=KeyboardInterrupt()))
         outcome = run_command(["start", "--repo", "r", "--task", "t"], book)
         self.assertEqual(outcome.code, 1, msg="a failure")
         self.assertEqual(failure_of(outcome.stdout)["code"], "INTERRUPTED", msg="the code")
         self.assertEqual(
             outcome.stderr,
-            "agentsd: interrupted; if a run was created, find it with 'agentsd status'\n",
-            msg="the hint is unchanged",
+            "agentsd: interrupted; if a run was created, find it with 'agentsd list'\n",
+            msg="the hint names the command that finds runs without their ids",
         )
 
     def test_a_run_that_ended_without_a_stored_report_has_its_own_code(self) -> None:
