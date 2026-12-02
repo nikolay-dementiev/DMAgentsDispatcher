@@ -14,6 +14,7 @@ COMMANDS = (
     ("wait",),
     ("stop",),
     ("report",),
+    ("list",),
     ("quarantine",),
     ("quarantine", "resolve"),
     ("mcp",),

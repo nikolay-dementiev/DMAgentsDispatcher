@@ -8,6 +8,7 @@ from agents_dispatcher.application.tool_schemas import (
     CONFIG_INIT_SCHEMA,
     CONFIG_SHOW_SCHEMA,
     FAILURE_SCHEMA,
+    LIST_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
     tool_definitions,
 )
@@ -64,6 +65,8 @@ def _schemas_for(argv: Sequence[str]) -> list[dict[str, object]]:
     path = command_path(argv)
     if path == ("quarantine", "resolve"):
         return [QUARANTINE_RESOLVE_SCHEMA]
+    if path == ("list",):
+        return [LIST_SCHEMA]
     if path == ("config", "show"):
         return [CONFIG_SHOW_SCHEMA]
     if path == ("config", "init"):
