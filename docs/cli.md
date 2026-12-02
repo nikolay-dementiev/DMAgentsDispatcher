@@ -215,7 +215,7 @@ agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
 
 ### `agentsd list`
 
-List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it creates no file.
+List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads the run store at `store.path` (`config show` prints it) and creates no file; when that file does not exist yet, the list is empty and the exit code is 0.
 
 Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROVIDER] [--task TASK] [--limit LIMIT]`
 
