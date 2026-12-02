@@ -1,17 +1,18 @@
 """Listing stored runs: newest first, filtered, bounded, and without ever touching the store."""
 
+import sqlite3
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
-from agents_dispatcher.application.run_listing import RunListQuery
-
+from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister, open_read_only
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord
+from agents_dispatcher.application.run_listing import RunListQuery
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import Limits, RunId, RunState, TerminalReason
 from tests.support.routing import ROUTING
@@ -196,6 +197,15 @@ class ReadOnlyTests(ListerCase):
             sorted(item.name for item in file.parent.iterdir()),
         )
         self.assertEqual(after, before, msg="a read wrote nothing")
+
+    def test_the_connection_it_reads_with_refuses_every_write(self) -> None:
+        """Not a promise of the code around it: the connection itself cannot write."""
+        self.accept(self.store())
+        with (
+            closing(open_read_only(self.path, BUSY_S)) as connection,
+            self.assertRaises(sqlite3.OperationalError, msg="a write is refused"),
+        ):
+            connection.execute("CREATE TABLE intruder (x)")
 
     def test_a_file_that_is_not_a_store_is_a_store_error_naming_the_path(self) -> None:
         """Garbage is reported, not hidden as an empty list."""

@@ -4,7 +4,6 @@ import unittest
 from dataclasses import dataclass, field
 
 from agents_dispatcher.application.run_listing import ListedRun, ListRuns, RunListQuery
-
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunId, RunState
 
