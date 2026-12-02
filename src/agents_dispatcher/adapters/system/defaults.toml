@@ -74,6 +74,10 @@ cleanup_rounds = 8
 reason_bytes = 512
 # The longest task text, fault or note shown in a run's public views, in UTF-8 bytes.
 summary_bytes = 1024
+# How many runs `agentsd list` shows when no limit is given.
+list_default_items = 20
+# The most runs `agentsd list` shows; a larger limit is refused.
+list_max_items = 200
 
 # The longest task text `start` and `run` accept, in UTF-8 bytes (ARCH L3573).
 [security]

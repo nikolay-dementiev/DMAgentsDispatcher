@@ -126,6 +126,7 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
     if missing:
         raise _error(missing[0], "missing from the defaults")
     checked = {key: check(key, values[key]) for key, check in _VALIDATORS.items()}
+    _check_list_bounds(checked)
     store = _resolve(account_home, None, "store.path", str(checked["store.path"]))
     tasks = _tasks(values, declared)
     providers = _providers(values, declared)
@@ -148,6 +149,8 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         watchdog_startup_s=float(str(checked["watchdog.startup_s"])),
         public_reason_bytes=int(str(checked["public.reason_bytes"])),
         public_summary_bytes=int(str(checked["public.summary_bytes"])),
+        public_list_default_items=int(str(checked["public.list_default_items"])),
+        public_list_max_items=int(str(checked["public.list_max_items"])),
         logging_directory=_resolve(
             account_home, store, "logging.directory", str(checked["logging.directory"])
         ),
@@ -251,6 +254,14 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
         wait_max_s=float(str(checked["mcp.wait_max_s"])),
         aggregate_bytes=int(str(checked["mcp.input.aggregate_bytes"])),
     )
+
+
+def _check_list_bounds(checked: dict[str, object]) -> None:
+    """Refuse a default number of listed runs that is above the most a list may show."""
+    key = "public.list_default_items"
+    if int(str(checked[key])) > int(str(checked["public.list_max_items"])):
+        problem = "must not be above public.list_max_items"
+        raise _error(key, problem)
 
 
 def _error(key: str, problem: str) -> InvalidSettingsError:
@@ -684,6 +695,8 @@ _VALIDATORS: Mapping[str, Validator] = {
     "watchdog.startup_s": _seconds,
     "public.reason_bytes": _positive_int,
     "public.summary_bytes": _positive_int,
+    "public.list_default_items": _positive_int,
+    "public.list_max_items": _positive_int,
     "security.input_bytes": _positive_int,
     "logging.directory": _path,
     "proxy.ports": _ports,

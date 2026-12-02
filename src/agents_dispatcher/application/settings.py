@@ -118,6 +118,8 @@ class Settings:
     watchdog_startup_s: float
     public_reason_bytes: int
     public_summary_bytes: int
+    public_list_default_items: int
+    public_list_max_items: int
     logging_directory: str
     provider_hosts: Mapping[str, tuple[str, ...]]
     proxy_ports: tuple[int, ...]
