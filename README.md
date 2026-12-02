@@ -45,6 +45,9 @@ agentsd status <run id>
 agentsd wait   <run id> [--timeout-s <seconds>]
 agentsd stop   <run id> --reason "<text>"
 agentsd report <run id>
+agentsd list   [--state <state>] [--provider <id>] [--task <task type>] [--limit <n>]
+agentsd config init
+agentsd config show [--effective] [--explain]
 agentsd quarantine resolve <run id> [--release --confirm <run id>]
 agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <id>]
                [--hard-s <seconds>] [--memory-bytes <bytes>]
@@ -57,6 +60,18 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
   `{"result": "PENDING", ...}` with exit code 3 when `--timeout-s` runs out.
 - `stop` asks the supervisor to end the run and prints a receipt. The run then ends as STOPPED.
 - `report` prints the stored JSON report of a finished run; an unfinished run exits with 3.
+- `list` prints the runs of the account, the newest first, so a run id that was lost can be found
+  again. `--state`, `--provider` and `--task` (a task type) narrow it and combine; `--limit` is
+  `public.list_default_items` (20) when absent and at most `public.list_max_items` (200).
+  `truncated` in the object says that older runs exist. It only reads the store: it creates no
+  file and works on an account that has never run anything.
+- `config init` writes the optional settings file of the account, `settings.toml`, with every
+  setting present as a commented-out line, so the file changes nothing until a line is edited.
+  It never overwrites: when a file exists the command fails and names it. The file and the
+  folders it creates are private to the account.
+- `config show` prints the settings the account's own file sets; `--effective` prints every
+  setting, and `--explain` names the source of each value, `default` or `user`. It reads no
+  store and never prints a credential.
 - `quarantine resolve` looks again at a run that is held back for leftover processes (see
   Quarantine below).
 - `run` is `start` followed by `wait`: it prints exactly what `report` prints for that run.
