@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import uuid
@@ -175,6 +176,62 @@ class DetachedLauncherTests(HardTimeoutCase):
         with self.assertRaises(LaunchError):
             DetachedSupervisorLauncher(config).launch(self.run_id, "x" * 2_000_000)
         time.sleep(4.0)
+        self.assertFalse(self.out.exists(), msg="the child read a partial brief instead of dying")
+
+    def test_an_interrupt_during_the_hand_over_kills_the_supervisor_before_its_input_ends(
+        self,
+    ) -> None:
+        """An interrupt must not end the brief early: the child dies and the interrupt stays."""
+        late = self.root / "late.py"
+        late.write_text(
+            "import os, sys, time\n"
+            "open(sys.argv[1] + '.pid', 'w').write(str(os.getpid()))\n"
+            "time.sleep(1.5)\n"
+            "open(sys.argv[1], 'w').write(str(len(sys.stdin.buffer.read())))\n",
+            encoding="utf-8",
+        )
+        config = DetachedLauncherConfig(
+            interpreter=sys.executable,
+            bootstrap=str(late),
+            leading_args=(str(self.out),),
+            account_home="/home/example",
+            account_user="example",
+            path="/usr/bin:/bin",
+            store_path="/state/example",
+            user_settings="",
+            write_timeout_s=30.0,
+        )
+        # A runner started as a background job may ignore SIGINT; the test needs Python's handler.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        main = threading.get_ident()
+        pid_file = Path(str(self.out) + ".pid")
+
+        def interrupt_once_the_child_runs() -> None:
+            # The interrupt must land in the hand-over, not before the child exists, however
+            # slowly an interpreter starts on a busy machine.
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline:
+                if pid_file.exists() and pid_file.read_text(encoding="utf-8"):
+                    break
+                time.sleep(0.02)
+            signal.pthread_kill(main, signal.SIGINT)
+
+        interrupter = threading.Thread(target=interrupt_once_the_child_runs, daemon=True)
+        interrupter.start()
+        with self.assertRaises(KeyboardInterrupt, msg="the interrupt reaches the caller as is"):
+            DetachedSupervisorLauncher(config).launch(self.run_id, "x" * 1_000_000)
+        pid = int(pid_file.read_text(encoding="utf-8"))
+        gone_by = time.monotonic() + 10.0
+        while time.monotonic() < gone_by:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the supervisor is still alive after the interrupt")
+        time.sleep(2.0)
         self.assertFalse(self.out.exists(), msg="the child read a partial brief instead of dying")
 
     def test_the_supervisor_survives_the_death_of_the_calling_process_group(self) -> None:
