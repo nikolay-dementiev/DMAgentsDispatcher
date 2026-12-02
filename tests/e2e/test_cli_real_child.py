@@ -183,8 +183,18 @@ class ConfigShowTests(RealCliCase):
         self.assertIn("watchdog.scan_s", outcome.stdout, msg="the key is shown")
 
 
+# A worker that runs until it is stopped: a test that stops the run must not race a worker that
+# would end by itself while the test spawns other child processes.
+UNTIL_STOPPED = "sleep 600\n" + skeleton.success_json("never reached")
+
+
 class ListTests(RealCliCase):
     """`list` as a caller sees it: the account's runs, read without touching the store."""
+
+    def setUp(self) -> None:
+        """Replace the short-lived worker by one that lives until the test stops it."""
+        super().setUp()
+        self.install(UNTIL_STOPPED)
 
     def store_file(self) -> Path:
         """Return the run store's file of the temporary account."""
@@ -218,6 +228,8 @@ class ListTests(RealCliCase):
         both = self.run_cli("list", "--provider", "anthropic", "--task", "implement")
         matching = json.loads(both.stdout)
         self.assertEqual(matching["count"], 1, msg="both filters match the run")
+        still = json.loads(self.run_cli("list").stdout)["runs"][0]["state"]
+        self.assertEqual(still, "RUNNING", msg="the worker has not ended on its own before stop")
         self.run_cli("stop", run_id, "--reason", "done with the test")
         self.supervisor_gone(run_id)
         ended = json.loads(self.run_cli("list", "--state", "TERMINAL").stdout)
