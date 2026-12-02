@@ -1,5 +1,6 @@
 """Listing stored runs: newest first, filtered, bounded, and without ever touching the store."""
 
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -206,6 +207,28 @@ class ReadOnlyTests(ListerCase):
             self.assertRaises(sqlite3.OperationalError, msg="a write is refused"),
         ):
             connection.execute("CREATE TABLE intruder (x)")
+
+    def test_a_row_the_code_cannot_read_is_a_store_error_naming_the_path(self) -> None:
+        """A state name from a newer or damaged store is reported, not a bare KeyError."""
+        self.accept(self.store())
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("UPDATE runs SET state = 'NOT_A_STATE'")
+            connection.commit()
+        with self.assertRaises(RunStoreError, msg="reported as a store error") as caught:
+            self.lister().recent(RunListQuery(limit=5))
+        self.assertIn(self.path, str(caught.exception), msg="the path is named")
+
+    def test_a_state_folder_that_cannot_be_searched_is_a_store_error(self) -> None:
+        """A permission problem is told as one, not as an unexpected error."""
+        self.accept(self.store())
+        folder = Path(self.path).parent
+        folder.chmod(0o000)
+        self.addCleanup(folder.chmod, 0o700)
+        if os.access(self.path, os.R_OK):
+            self.skipTest("this account can read through a folder without permission")
+        with self.assertRaises(RunStoreError, msg="reported as a store error") as caught:
+            self.lister().recent(RunListQuery(limit=5))
+        self.assertIn(self.path, str(caught.exception), msg="the path is named")
 
     def test_a_file_that_is_not_a_store_is_a_store_error_naming_the_path(self) -> None:
         """Garbage is reported, not hidden as an empty list."""

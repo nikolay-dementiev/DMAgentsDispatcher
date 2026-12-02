@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agents_dispatcher.adapters.system.exclusive_file import create_new_file
 from agents_dispatcher.application.settings import SettingsFileExistsError, SettingsFileWriteError
@@ -112,6 +113,34 @@ class ExclusiveFileTests(unittest.TestCase):
             create_new_file(str(outside), TEXT, below=str(self.home))
         self.assertFalse(outside.parent.exists(), msg="no folder was made outside")
 
+    def test_a_target_with_a_parent_step_is_refused(self) -> None:
+        """`..` could lead out of the root although the root is lexically a parent."""
+        sneaky = self.home / "sub" / ".." / ".." / "outside" / "settings.toml"
+        with self.assertRaises(SettingsFileWriteError, msg="refused"):
+            create_new_file(str(sneaky), TEXT, below=str(self.home))
+        self.assertFalse((self.home.parent / "outside").exists(), msg="nothing was made outside")
+
+    def test_a_failed_cleanup_does_not_hide_that_the_file_exists(self) -> None:
+        """The caller is told the file exists, and also that the temporary file stayed."""
+        self.target.parent.mkdir(parents=True)
+        self.target.write_text("mine\n", encoding="utf-8")
+        with (
+            mock.patch.object(Path, "unlink", side_effect=OSError("denied")),
+            self.assertRaises(SettingsFileExistsError, msg="still the exists failure") as caught,
+        ):
+            self.create()
+        self.assertIn("denied", str(caught.exception), msg="the cleanup problem is told too")
+
+    def test_a_failed_cleanup_after_success_is_reported_and_the_file_exists(self) -> None:
+        """The file was made, and the message says only the temporary file is left."""
+        with (
+            mock.patch.object(Path, "unlink", side_effect=OSError("denied")),
+            self.assertRaises(SettingsFileWriteError, msg="reported") as caught,
+        ):
+            self.create()
+        self.assertTrue(self.target.exists(), msg="the settings file was created")
+        self.assertIn("temporary file", str(caught.exception), msg="the leftover is named")
+
     def test_exactly_one_of_many_simultaneous_creators_wins_with_a_whole_file(self) -> None:
         """The loser is told the file exists; the file is complete whoever wins."""
         results: list[str] = []
@@ -123,6 +152,8 @@ class ExclusiveFileTests(unittest.TestCase):
                 self.create()
             except SettingsFileExistsError:
                 results.append("exists")
+            except Exception as error:  # noqa: BLE001 - recorded so the test can name it
+                results.append(f"crashed: {error!r}")
             else:
                 results.append("created")
 
@@ -130,7 +161,7 @@ class ExclusiveFileTests(unittest.TestCase):
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join()
+            thread.join(timeout=30)
         self.assertEqual(results.count("created"), 1, msg="one creator wins")
         self.assertEqual(results.count("exists"), 7, msg="the others are told it exists")
         self.assertEqual(self.target.read_bytes(), TEXT.encode("utf-8"), msg="a whole file")
