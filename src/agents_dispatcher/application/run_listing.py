@@ -9,6 +9,10 @@ from agents_dispatcher.domain.run import RunId, RunState, TerminalReason
 from agents_dispatcher.domain.views import bounded_text
 
 
+class ListLimitError(ValueError):
+    """The limit asked for is outside what the settings allow."""
+
+
 @dataclass(frozen=True, slots=True)
 class ListedRun:
     """One stored run as a list shows it: what it was asked, where it stands, and when."""
@@ -72,11 +76,11 @@ class ListRuns:
         task_type: str | None = None,
         limit: int | None = None,
     ) -> RunListing:
-        """Return the newest runs that match; raise `ValueError` for a limit out of bounds."""
+        """Return the newest runs that match; raise `ListLimitError` for a limit out of bounds."""
         used = self._default_items if limit is None else limit
         if not 1 <= used <= self._max_items:
             message = f"limit must be between 1 and {self._max_items}, got {used}"
-            raise ValueError(message)
+            raise ListLimitError(message)
         query = RunListQuery(limit=used + 1, state=state, provider=provider, task_type=task_type)
         found = self._lister.recent(query)
         shown = tuple(self._bounded(run) for run in found[:used])

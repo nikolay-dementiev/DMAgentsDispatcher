@@ -128,6 +128,44 @@ _CONFIG_SHOW = _object(
     ["settings_file", "effective", "values"],
 )
 CONFIG_SHOW_SCHEMA = _output(_CONFIG_SHOW)
+_NULLABLE_TEXT: Schema = {"oneOf": [{"type": "string"}, {"type": "null"}]}
+_LISTED_RUN = _object(
+    {
+        "run_id": _text(pattern=RUN_ID_PATTERN),
+        "task": _text(),
+        "task_type": _NULLABLE_TEXT,
+        "mode": {"type": "string", "enum": ["read", "write"]},
+        "provider": _text(minLength=1),
+        "state": _text(minLength=1),
+        "reason": _NULLABLE_TEXT,
+        "branch": _NULLABLE_TEXT,
+        "accepted_at": _text(minLength=1),
+        "finished_at": _NULLABLE_TEXT,
+    },
+    [
+        "run_id",
+        "task",
+        "task_type",
+        "mode",
+        "provider",
+        "state",
+        "reason",
+        "branch",
+        "accepted_at",
+        "finished_at",
+    ],
+)
+LIST_SCHEMA = _output(
+    _object(
+        {
+            "runs": {"type": "array", "items": _LISTED_RUN},
+            "count": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1},
+            "truncated": {"type": "boolean"},
+        },
+        ["runs", "count", "limit", "truncated"],
+    )
+)
 CONFIG_INIT_SCHEMA = _output(
     _object({"path": _text(minLength=1), "created": {"type": "boolean"}}, ["path", "created"])
 )
