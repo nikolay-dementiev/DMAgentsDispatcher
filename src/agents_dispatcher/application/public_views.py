@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
+from agents_dispatcher.application.settings_admin import SettingsView
 from agents_dispatcher.domain.routing import Recommendation, Rejected
 from agents_dispatcher.domain.views import RunSummary, StatusView, StopReceipt
 
@@ -71,3 +72,22 @@ def report_payload(result: ReportResult, parse_json: Callable[[str], object]) ->
         message = "the stored report is not a JSON object"
         raise TypeError(message)
     return stored
+
+
+def config_show_payload(view: SettingsView, *, explain: bool) -> dict[str, object]:
+    """Return what `config show` shows: the user's file, and each key with its value.
+
+    A value is shown as configured, before any location token is expanded, so the answer does not
+    depend on the account. The source of a value is named only when it is asked for.
+    """
+    values: list[dict[str, object]] = []
+    for entry in view.entries:
+        item: dict[str, object] = {"key": entry.key, "value": entry.value}
+        if explain:
+            item["source"] = entry.source
+        values.append(item)
+    return {
+        "settings_file": {"path": view.path, "exists": view.exists},
+        "effective": view.effective,
+        "values": values,
+    }

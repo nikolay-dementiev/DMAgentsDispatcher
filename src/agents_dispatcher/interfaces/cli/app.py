@@ -15,6 +15,7 @@ from agents_dispatcher.application.errors import (
 )
 from agents_dispatcher.application.failures import Failure, FailureKind, describe
 from agents_dispatcher.application.public_views import (
+    config_show_payload,
     quarantine_payload,
     recommendation_payload,
     rejection_payload,
@@ -27,6 +28,8 @@ from agents_dispatcher.application.public_views import (
 from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
+from agents_dispatcher.application.settings import SettingsError
+from agents_dispatcher.application.settings_admin import SettingsAdminFactory
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import (
     LIMIT_HIT_MEMBER,
@@ -213,6 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
     help_command.add_argument(
         "topic", nargs="*", metavar="COMMAND", help="the command to show, for example: quarantine"
     )
+    config = _command(commands, ("config",))
+    config_commands = config.add_subparsers(dest="config_command", metavar="show")
+    show = _add_format(_command(config_commands, ("config", "show")))
+    show.add_argument(
+        "--effective", action="store_true", help="show every setting, not only the file's own"
+    )
+    show.add_argument(
+        "--explain", action="store_true", help="name the source of each value: default or user"
+    )
     mcp = _command(commands, ("mcp",))
     mcp_commands = mcp.add_subparsers(dest="mcp_command", metavar="serve")
     _command(mcp_commands, ("mcp", "serve"))
@@ -302,6 +314,7 @@ def _usage_of(root: argparse.ArgumentParser, arguments: argparse.Namespace) -> s
         getattr(arguments, "command", None),
         getattr(arguments, "quarantine_command", None),
         getattr(arguments, "mcp_command", None),
+        getattr(arguments, "config_command", None),
     )
     path = tuple(name for name in names if name)
     return command_parsers(root)[path].format_usage()
@@ -316,6 +329,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     interrupts: InterruptScope,
     *,
     serve_mcp: Callable[[], int] | None = None,
+    settings_admin: SettingsAdminFactory | None = None,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -331,8 +345,13 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if early is not None:
         return early
     out = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
-    if arguments.command == "mcp":
-        return _mcp(arguments, _usage_of(parser, arguments), serve_mcp, stdout, stderr)
+    if arguments.command in {"mcp", "config"}:
+        usage = _usage_of(parser, arguments)
+        return (
+            _mcp(arguments, usage, serve_mcp, stdout, stderr)
+            if arguments.command == "mcp"
+            else _config(arguments, usage, settings_admin, out, stderr)
+        )
     if arguments.command == "quarantine":
         refused = _quarantine_refusal(arguments)
         if refused is not None:
@@ -379,6 +398,28 @@ def _quarantine_refusal(arguments: argparse.Namespace) -> _Refused | None:
         message = "--confirm is only meaningful together with --release"
         return _Refused(refusal(message), show_usage=False)
     return None
+
+
+def _config(
+    arguments: argparse.Namespace,
+    usage: str,
+    settings_admin: SettingsAdminFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """Show the account's settings; no run services are built, so a broken store cannot stop it."""
+    if arguments.config_command != "show":
+        return _refuse(stdout, stderr, refusal("config needs a subcommand: show"), usage=usage)
+
+    def show() -> int:
+        if settings_admin is None:
+            message = "settings: the settings commands are not available in this build"
+            raise SettingsError(message)
+        view = settings_admin().show(effective=arguments.effective)
+        stdout.emit(config_show_payload(view, explain=arguments.explain))
+        return EXIT_OK
+
+    return _guarded(show, stderr, stdout)
 
 
 def _mcp(

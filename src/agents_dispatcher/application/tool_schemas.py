@@ -108,6 +108,26 @@ _QUARANTINE_RESOLVE = _object(
 # the command line prints it for `start` and `run`.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
+
+_SETTING = _object(
+    {
+        "key": _text(minLength=1),
+        "value": {},
+        "source": {"type": "string", "enum": ["default", "user"]},
+    },
+    ["key", "value"],
+)
+_CONFIG_SHOW = _object(
+    {
+        "settings_file": _object(
+            {"path": _text(), "exists": {"type": "boolean"}}, ["path", "exists"]
+        ),
+        "effective": {"type": "boolean"},
+        "values": {"type": "array", "items": _SETTING},
+    },
+    ["settings_file", "effective", "values"],
+)
+CONFIG_SHOW_SCHEMA = _output(_CONFIG_SHOW)
 RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 

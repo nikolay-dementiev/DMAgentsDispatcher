@@ -264,5 +264,49 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             exit_codes=(0, 1, 2),
             example="agentsd mcp serve",
         ),
+        CommandEntry(
+            path=("config",),
+            summary="show the settings of this account",
+            description=(
+                "Work with the settings of this account. The subcommand `show` prints them, "
+                "with the source of each value."
+            ),
+            output=_GROUP_OUTPUT,
+            members=None,
+            exit_codes=(0, 2),
+            example="agentsd config show --effective --explain",
+        ),
+        CommandEntry(
+            path=("config", "show"),
+            summary="show the settings of this account and where each value comes from",
+            description=(
+                "Show the settings the account's own file sets. With --effective, show every "
+                "setting after the file is merged over the shipped defaults; with --explain, "
+                "name the source of each value, `default` or `user`. A value is shown as it is "
+                "written, so a location keeps its leading token. The command reads the file and "
+                "changes nothing; a file that a run would refuse is refused here too."
+            ),
+            output="one JSON object with the members settings_file, effective and values",
+            members=("settings_file", "effective", "values"),
+            exit_codes=(0, 1, 2),
+            example="agentsd config show --effective --explain",
+            sample=_json(
+                {
+                    "settings_file": {
+                        "path": "/home/example/.config/agents-dispatcher/settings.toml",
+                        "exists": True,
+                    },
+                    "effective": True,
+                    "values": [
+                        {
+                            "key": "store.path",
+                            "value": "@account-state/agents-dispatcher",
+                            "source": "default",
+                        },
+                        {"key": "watchdog.startup_s", "value": "45", "source": "user"},
+                    ],
+                }
+            ),
+        ),
     )
 }

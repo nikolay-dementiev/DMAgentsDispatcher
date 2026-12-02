@@ -3,6 +3,7 @@
 import sys
 import time
 
+from agents_dispatcher.adapters.system.account_settings import AccountSettings
 from agents_dispatcher.adapters.system.claude_provider import ClaudeCodeProvider
 from agents_dispatcher.adapters.system.claude_worker import DEFAULT_PATH
 from agents_dispatcher.adapters.system.codex_provider import CodexProvider
@@ -69,6 +70,7 @@ def main() -> int:
         build_account_services,
         SignalInterrupts(),
         serve_mcp=lambda: serve_account(build_account_services),
+        settings_admin=lambda: AccountSettings(account_home_dir()),
     )
 
 

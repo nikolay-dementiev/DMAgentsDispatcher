@@ -128,6 +128,58 @@ class FailureTests(RealCliCase):
         self.assertIn("WORKSPACE_NOT_GIT", outcome.stderr, msg="the stderr line names it")
 
 
+class ConfigShowTests(RealCliCase):
+    """`config show` as a caller sees it: the account's own file, merged over the defaults."""
+
+    def tree(self) -> set[str]:
+        """Return every path of the temporary account, so a test can see what a command made."""
+        return {str(path) for path in self.root.rglob("*") if "runs.sqlite3" not in path.name}
+
+    def test_every_value_names_its_source(self) -> None:
+        """The account's keys are the user's, every other key is a default."""
+        outcome = self.run_cli("config", "show", "--effective", "--explain")
+        self.assertEqual(outcome.code, 0, msg=f"a read succeeds: {outcome.stderr}")
+        shown = json.loads(outcome.stdout)
+        sources = {item["key"]: item["source"] for item in shown["values"]}
+        self.assertEqual(sources["watchdog.scan_s"], "user", msg="written in the account's file")
+        self.assertEqual(sources["watchdog.hard_s"], "default", msg="never written")
+        self.assertEqual(
+            shown["settings_file"],
+            {"path": str(self.settings_file), "exists": True},
+            msg="the file that was read",
+        )
+
+    def test_it_changes_nothing_on_disk_and_starts_nothing(self) -> None:
+        """The account's tree is the same before and after, with no state folder made."""
+        before = self.tree()
+        self.run_cli("config", "show", "--effective", "--explain")
+        self.assertEqual(self.tree(), before, msg="no file or folder was created")
+        self.assertFalse((self.root / "state").exists(), msg="no run store was opened")
+
+    def test_an_account_without_a_file_has_no_user_values(self) -> None:
+        """Absent is not an error; the object says so."""
+        self.settings_file.unlink()
+        outcome = self.run_cli("config", "show")
+        shown = json.loads(outcome.stdout)
+        self.assertEqual(outcome.code, 0, msg="nothing is wrong")
+        self.assertEqual(shown["values"], [], msg="no user values")
+        self.assertFalse(shown["settings_file"]["exists"], msg="the file is absent")
+
+    def test_a_file_a_run_would_refuse_is_refused_with_its_code(self) -> None:
+        """A typo in a key is named, and the exit code is 2."""
+        self.settings_file.write_text("[watchdog]\nscan_typo = 1\n", encoding="utf-8")
+        outcome = self.run_cli("config", "show")
+        self.assertEqual(outcome.code, EXIT_REFUSED_ARGUMENT, msg="invalid input")
+        self.assertEqual(failure_of(outcome.stdout)["code"], "INVALID_SETTINGS", msg="the code")
+        self.assertIn("scan_typo", outcome.stderr, msg="the key is named")
+
+    def test_text_format_keeps_the_exit_code(self) -> None:
+        """The same answer for a person."""
+        outcome = self.run_cli("config", "show", "--effective", "--format", "text")
+        self.assertEqual(outcome.code, 0, msg="the exit code is the same")
+        self.assertIn("watchdog.scan_s", outcome.stdout, msg="the key is shown")
+
+
 class ChildSafeguardTests(unittest.TestCase):
     """The child cannot reach the real account."""
 

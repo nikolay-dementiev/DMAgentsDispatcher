@@ -522,3 +522,75 @@ Example:
 ```bash
 agentsd mcp serve
 ```
+
+### `agentsd config`
+
+Work with the settings of this account. The subcommand `show` prints them, with the source of each value.
+
+Usage: `agentsd config`
+
+Output: nothing; the command needs a subcommand.
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd config show --effective --explain
+```
+
+### `agentsd config show`
+
+Show the settings the account's own file sets. With --effective, show every setting after the file is merged over the shipped defaults; with --explain, name the source of each value, `default` or `user`. A value is shown as it is written, so a location keeps its leading token. The command reads the file and changes nothing; a file that a run would refuse is refused here too.
+
+Usage: `agentsd config show [--format FORMAT] [--json] [--effective] [--explain]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--effective` | show every setting, not only the file's own |
+| `--explain` | name the source of each value: default or user |
+
+Output: one JSON object with the members settings_file, effective and values.
+
+```json
+{
+  "settings_file": {
+    "path": "/home/example/.config/agents-dispatcher/settings.toml",
+    "exists": true
+  },
+  "effective": true,
+  "values": [
+    {
+      "key": "store.path",
+      "value": "@account-state/agents-dispatcher",
+      "source": "default"
+    },
+    {
+      "key": "watchdog.startup_s",
+      "value": "45",
+      "source": "user"
+    }
+  ]
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd config show --effective --explain
+```
