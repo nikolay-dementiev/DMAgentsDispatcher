@@ -213,6 +213,59 @@ Example:
 agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
 ```
 
+### `agentsd list`
+
+List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it creates no file.
+
+Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROVIDER] [--task TASK] [--limit LIMIT]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--state STATE` | only runs in this state |
+| `--provider PROVIDER` | only runs on this provider |
+| `--task TASK` | only runs of this task type |
+| `--limit LIMIT` | show at most this many runs |
+
+Output: one JSON object with the members runs, count, limit and truncated; truncated is true when older runs exist.
+
+```json
+{
+  "runs": [
+    {
+      "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "task": "add a greeting file",
+      "task_type": "implement",
+      "mode": "write",
+      "provider": "anthropic",
+      "state": "TERMINAL",
+      "reason": "COMPLETED",
+      "branch": "agentsd-run-0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "accepted_at": "2026-12-02T09:30:00Z",
+      "finished_at": "2026-12-02T09:31:12Z"
+    }
+  ],
+  "count": 1,
+  "limit": 20,
+  "truncated": false
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd list --state RUNNING --limit 5
+```
+
 ### `agentsd wait`
 
 Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. The exit code is the one of the run's end state.

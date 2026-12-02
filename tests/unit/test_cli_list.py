@@ -4,6 +4,7 @@ import json
 import unittest
 
 from agents_dispatcher.application.errors import RunStoreError
+from agents_dispatcher.application.run_listing import ListLimitError
 from agents_dispatcher.application.settings import SettingsError
 from agents_dispatcher.domain.run import RunState
 from tests.support.cli_book import Book, invoke, listed_run
@@ -141,7 +142,7 @@ class ListArgumentTests(unittest.TestCase):
     def test_a_limit_the_settings_do_not_allow_is_invalid_argument_and_exit_2(self) -> None:
         """The use case refuses, the command words it as an argument problem."""
         book = book_with()
-        book.run_listing.error = ValueError("limit must be between 1 and 200, got 999")
+        book.run_listing.error = ListLimitError("limit must be between 1 and 200, got 999")
         outcome = invoke(["list", "--limit", "999"], book)
         self.assertEqual(outcome.code, 2, msg="invalid input")
         self.assertEqual(failure_of(outcome.stdout)["code"], "INVALID_ARGUMENT", msg="the code")

@@ -30,6 +30,7 @@ from agents_dispatcher.adapters.system.settings_loader import (
     user_settings_path,
 )
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
+from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore, write_warning
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
@@ -38,6 +39,7 @@ from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
+from agents_dispatcher.application.run_listing import ListRuns, RunListingService
 from agents_dispatcher.application.run_queries import ReadReport, RunStatus, StopRun, WaitRun
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
@@ -71,6 +73,7 @@ def main() -> int:
         SignalInterrupts(),
         serve_mcp=lambda: serve_account(build_account_services),
         settings_admin=lambda: AccountSettings(account_home_dir()),
+        run_listing=build_account_run_listing,
     )
 
 
@@ -84,6 +87,19 @@ def build_account_services() -> Services:
         interpreter=sys.executable,
         path=DEFAULT_PATH,
         user_settings=user_settings_path(account_home),
+    )
+
+
+def build_account_run_listing() -> RunListingService:
+    """Load the settings and build the reader that lists runs; it opens no store for writing."""
+    settings = load_account_settings(account_home_dir())
+    return ListRuns(
+        lister=SqliteRunLister(
+            f"{settings.store_path}/{STORE_FILE}", busy_s=settings.sqlite_busy_s
+        ),
+        summary_bytes=settings.public_summary_bytes,
+        default_items=settings.public_list_default_items,
+        max_items=settings.public_list_max_items,
     )
 
 

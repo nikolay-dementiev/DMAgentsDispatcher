@@ -183,6 +183,68 @@ class ConfigShowTests(RealCliCase):
         self.assertIn("watchdog.scan_s", outcome.stdout, msg="the key is shown")
 
 
+class ListTests(RealCliCase):
+    """`list` as a caller sees it: the account's runs, read without touching the store."""
+
+    def store_file(self) -> Path:
+        """Return the run store's file of the temporary account."""
+        return self.root / "state" / "runs.sqlite3"
+
+    def test_an_account_that_never_ran_anything_lists_nothing_and_creates_nothing(self) -> None:
+        """No state folder is made by asking what runs exist."""
+        before = {str(path) for path in self.root.rglob("*")}
+        outcome = self.run_cli("list")
+        self.assertEqual(outcome.code, 0, msg=f"an empty list is not a failure: {outcome.stderr}")
+        shown = json.loads(outcome.stdout)
+        self.assertEqual((shown["runs"], shown["count"]), ([], 0), msg="no runs")
+        self.assertEqual(
+            {str(path) for path in self.root.rglob("*")}, before, msg="no file or folder was made"
+        )
+
+    def test_a_started_run_is_listed_and_the_filters_narrow_the_list(self) -> None:
+        """The id `start` printed is found again; a filter that does not match hides it."""
+        run_id = self.start_run()
+        self.running(run_id)
+        listed = json.loads(self.run_cli("list").stdout)
+        self.assertEqual(
+            [run["run_id"] for run in listed["runs"]], [run_id], msg="the run is in the list"
+        )
+        self.assertEqual(listed["runs"][0]["provider"], "anthropic", msg="its provider")
+        self.assertEqual(listed["limit"], 20, msg="the shipped default limit")
+        for narrowing in (["--state", "TERMINAL"], ["--provider", "openai"], ["--task", "review"]):
+            with self.subTest(filter=narrowing):
+                shown = json.loads(self.run_cli("list", *narrowing).stdout)
+                self.assertEqual(shown["runs"], [], msg="nothing matches")
+        both = self.run_cli("list", "--provider", "anthropic", "--task", "implement")
+        matching = json.loads(both.stdout)
+        self.assertEqual(matching["count"], 1, msg="both filters match the run")
+        self.run_cli("stop", run_id, "--reason", "done with the test")
+        self.supervisor_gone(run_id)
+        ended = json.loads(self.run_cli("list", "--state", "TERMINAL").stdout)
+        self.assertEqual(ended["runs"][0]["reason"], "STOPPED", msg="the end is listed")
+
+    def test_listing_leaves_the_store_file_as_it_was(self) -> None:
+        """Same bytes and modification time after a list."""
+        run_id = self.start_run()
+        self.running(run_id)
+        self.run_cli("stop", run_id, "--reason", "done with the test")
+        self.supervisor_gone(run_id)
+        file = self.store_file()
+        before = (file.read_bytes(), file.stat().st_mtime_ns)
+        self.run_cli("list")
+        self.assertEqual((file.read_bytes(), file.stat().st_mtime_ns), before, msg="read only")
+
+    def test_a_limit_outside_the_settings_is_refused_with_exit_2(self) -> None:
+        """Zero and one above the shipped maximum."""
+        for limit in ("0", "201"):
+            with self.subTest(limit=limit):
+                outcome = self.run_cli("list", "--limit", limit)
+                self.assertEqual(outcome.code, EXIT_REFUSED_ARGUMENT, msg="invalid input")
+                self.assertEqual(
+                    failure_of(outcome.stdout)["code"], "INVALID_ARGUMENT", msg="the code"
+                )
+
+
 class ConfigInitTests(RealCliCase):
     """`config init` on an account that has no `.config` yet, as a caller sees it."""
 

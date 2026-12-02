@@ -166,6 +166,44 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             sample=_json(_STATUS),
         ),
         CommandEntry(
+            path=("list",),
+            summary="list the newest runs, with their state",
+            description=(
+                "List the runs this account has started, the newest first, one entry per run. "
+                "Use it to find a run id again. `--state`, `--provider` and `--task` (a task "
+                "type) narrow the list and combine; `--limit` bounds it, by default and at most "
+                "as the `public` settings say. It only reads: it creates no file."
+            ),
+            output=(
+                "one JSON object with the members runs, count, limit and truncated; "
+                "truncated is true when older runs exist"
+            ),
+            members=("runs", "count", "limit", "truncated"),
+            exit_codes=(0, 1, 2),
+            example="agentsd list --state RUNNING --limit 5",
+            sample=_json(
+                {
+                    "runs": [
+                        {
+                            "run_id": RUN_ID_SAMPLE,
+                            "task": "add a greeting file",
+                            "task_type": "implement",
+                            "mode": "write",
+                            "provider": "anthropic",
+                            "state": "TERMINAL",
+                            "reason": "COMPLETED",
+                            "branch": f"agentsd-run-{RUN_ID_SAMPLE}",
+                            "accepted_at": "2026-12-02T09:30:00Z",
+                            "finished_at": "2026-12-02T09:31:12Z",
+                        }
+                    ],
+                    "count": 1,
+                    "limit": 20,
+                    "truncated": False,
+                }
+            ),
+        ),
+        CommandEntry(
             path=("wait",),
             summary="wait for a run to end",
             description=(

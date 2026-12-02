@@ -10,6 +10,7 @@ from typing import Any, NoReturn, TextIO
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
+    RunStoreError,
     StartFailedAfterAcceptError,
     StartInterruptedError,
 )
@@ -17,6 +18,7 @@ from agents_dispatcher.application.failures import Failure, FailureKind, describ
 from agents_dispatcher.application.public_views import (
     config_init_payload,
     config_show_payload,
+    list_payload,
     quarantine_payload,
     recommendation_payload,
     rejection_payload,
@@ -27,6 +29,7 @@ from agents_dispatcher.application.public_views import (
     wait_payload,
 )
 from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
+from agents_dispatcher.application.run_listing import ListLimitError, RunListingFactory
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
 from agents_dispatcher.application.settings import SettingsError
@@ -149,6 +152,16 @@ def _positive_seconds(text: str) -> float:
     return value
 
 
+def _run_state(text: str) -> RunState:
+    """Parse a run state by its name; the message lists the names that exist."""
+    try:
+        return RunState[text]
+    except KeyError as error:
+        names = ", ".join(state.name for state in RunState)
+        message = f"not a run state: {text!r}; use one of {names}"
+        raise argparse.ArgumentTypeError(message) from error
+
+
 def _add_format(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Give a command `--format json|text` and `--json`; the last one given wins."""
     command.add_argument(
@@ -203,6 +216,11 @@ def build_parser() -> argparse.ArgumentParser:
     stop.add_argument("--reason", required=True, help="why the run is stopped")
     report = _add_format(_command(commands, ("report",)))
     report.add_argument("run_id", type=_run_id, help=_RUN_ID_HELP)
+    listing = _add_format(_command(commands, ("list",)))
+    listing.add_argument("--state", type=_run_state, help="only runs in this state")
+    listing.add_argument("--provider", help="only runs on this provider")
+    listing.add_argument("--task", help="only runs of this task type")
+    listing.add_argument("--limit", type=int, help="show at most this many runs")
     quarantine = _command(commands, ("quarantine",))
     quarantine_commands = quarantine.add_subparsers(dest="quarantine_command", metavar="resolve")
     resolve = _add_format(_command(quarantine_commands, ("quarantine", "resolve")))
@@ -332,6 +350,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     *,
     serve_mcp: Callable[[], int] | None = None,
     settings_admin: SettingsAdminFactory | None = None,
+    run_listing: RunListingFactory | None = None,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -347,13 +366,15 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if early is not None:
         return early
     out = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
-    if arguments.command in {"mcp", "config"}:
-        usage = _usage_of(parser, arguments)
-        return (
-            _mcp(arguments, usage, serve_mcp, stdout, stderr)
-            if arguments.command == "mcp"
-            else _config(arguments, usage, settings_admin, out, stderr)
-        )
+    without_services = {
+        "mcp": lambda: _mcp(arguments, _usage_of(parser, arguments), serve_mcp, stdout, stderr),
+        "config": lambda: _config(
+            arguments, _usage_of(parser, arguments), settings_admin, out, stderr
+        ),
+        "list": lambda: _list(arguments, run_listing, out, stderr),
+    }
+    if arguments.command in without_services:
+        return without_services[arguments.command]()
     if arguments.command == "quarantine":
         refused = _quarantine_refusal(arguments)
         if refused is not None:
@@ -424,6 +445,34 @@ def _config(
         else:
             view = admin.show(effective=arguments.effective)
             stdout.emit(config_show_payload(view, explain=arguments.explain))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _list(
+    arguments: argparse.Namespace,
+    run_listing: RunListingFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """List the stored runs; no run services are built, so a broken store cannot hide the cause."""
+
+    def run() -> int:
+        if run_listing is None:
+            message = "run store: listing is not available in this build"
+            raise RunStoreError(message)
+        lister = run_listing()
+        try:
+            listing = lister.recent(
+                state=arguments.state,
+                provider=arguments.provider,
+                task_type=arguments.task,
+                limit=arguments.limit,
+            )
+        except ListLimitError as error:
+            return _refuse(stdout, stderr, refusal(str(error)))
+        stdout.emit(list_payload(listing))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)

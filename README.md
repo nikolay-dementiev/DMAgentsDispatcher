@@ -18,6 +18,7 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd start` | Start one coding task in a supervised background run and return at once with its run id; follow it with `status`, `wait` or `report`. | `agentsd start --repo ./project --task "explain what main() does"` |
 | `agentsd run` | Start one coding task, wait for the run to end and print its stored report. | `agentsd run --repo ./project --task "explain what main() does"` |
 | `agentsd status` | Show where a run stands now; the exit code is 0 for every run state. | `agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
+| `agentsd list` | List the runs this account has started, the newest first, one entry per run. | `agentsd list --state RUNNING --limit 5` |
 | `agentsd wait` | Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. | `agentsd wait 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --timeout-s 60` |
 | `agentsd stop` | Ask a run to stop and say why; the answer says what the request did. | `agentsd stop 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --reason "no longer needed"` |
 | `agentsd report` | Print the stored report of a run that has ended. | `agentsd report 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
