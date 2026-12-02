@@ -54,6 +54,15 @@ class ExclusiveFileTests(unittest.TestCase):
         self.create()
         self.assertEqual(mode_of(config), 0o750, msg="the existing folder was not changed")
 
+    def test_when_no_folder_is_missing_none_of_them_changes_its_mode(self) -> None:
+        """Both the settings folder and `.config` exist at 0755: init leaves them at 0755."""
+        self.target.parent.mkdir(parents=True)
+        self.home.joinpath(".config").chmod(0o755)
+        self.target.parent.chmod(0o755)
+        self.create()
+        self.assertEqual(mode_of(self.home / ".config"), 0o755, msg=".config keeps its mode")
+        self.assertEqual(mode_of(self.target.parent), 0o755, msg="the folder keeps its mode")
+
     def test_an_existing_file_is_refused_by_name_and_left_untouched(self) -> None:
         """No overwrite: same bytes, same inode, same modification time."""
         self.target.parent.mkdir(parents=True)
