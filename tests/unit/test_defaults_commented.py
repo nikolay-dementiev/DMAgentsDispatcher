@@ -25,14 +25,14 @@ class DefaultsCommentTests(unittest.TestCase):
         ]
         self.assertEqual(bare, [], msg="keys with no comment line directly above them")
 
-    def test_prose_is_a_hash_and_a_space_so_a_commented_out_key_stays_distinct(self) -> None:
-        """The starter marks a commented-out line with `#` and no space; prose never does."""
-        glued = [
+    def test_prose_is_a_hash_and_one_space_so_a_commented_out_line_stays_distinct(self) -> None:
+        """The starter marks a commented-out line with `#` and no single space; prose never does."""
+        odd = [
             line
             for line in self.lines()
-            if line.startswith("#") and line != "#" and not line.startswith("# ")
+            if line.startswith("#") and line != "#" and (line[1:2] != " " or line[2:3] == " ")
         ]
-        self.assertEqual(glued, [], msg="comment lines that do not start with '# '")
+        self.assertEqual(odd, [], msg="comment lines that are not '# ' and then text")
 
 
 if __name__ == "__main__":

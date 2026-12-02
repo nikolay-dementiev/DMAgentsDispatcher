@@ -3,19 +3,23 @@
 import tomllib
 import unittest
 
-from agents_dispatcher.adapters.system.settings_starter import starter_text
-
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
+from agents_dispatcher.adapters.system.settings_starter import starter_text
 
 HOME = "/home/example"
 
 
+def is_prose(line: str) -> bool:
+    """Return whether a comment line is prose: `# ` and then text, never more spaces."""
+    return line == "#" or (line.startswith("# ") and line[2:3] != " ")
+
+
 def uncommented(text: str) -> str:
     """Return the text with every commented-out line restored; prose comments stay comments."""
-    restored = []
-    for line in text.splitlines():
-        glued = line.startswith("#") and line[1:2] not in ("", " ")
-        restored.append(line[1:] if glued else line)
+    restored = [
+        line[1:] if line.startswith("#") and not is_prose(line) else line
+        for line in text.splitlines()
+    ]
     return "\n".join(restored) + "\n"
 
 
@@ -61,7 +65,7 @@ class StarterTests(unittest.TestCase):
     def test_the_header_says_what_the_file_is_and_that_every_line_is_optional(self) -> None:
         """The first lines tell the reader how to use it."""
         head = "\n".join(self.starter.splitlines()[:6])
-        self.assertIn("optional", head, msg="the file says its lines are optional")
+        self.assertIn("optional", head.lower(), msg="the file says its lines are optional")
         self.assertIn("settings.toml", head, msg="the file names itself")
 
     def test_the_text_is_deterministic_and_ends_with_a_newline(self) -> None:
