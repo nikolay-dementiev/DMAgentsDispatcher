@@ -27,7 +27,12 @@ from agents_dispatcher.application.errors import (
     WorkspaceNotGitError,
     WriteTaskNotAllowedError,
 )
-from agents_dispatcher.application.settings import InvalidSettingsError, SettingsError
+from agents_dispatcher.application.settings import (
+    InvalidSettingsError,
+    SettingsError,
+    SettingsFileExistsError,
+    SettingsFileWriteError,
+)
 
 
 class FailureKind(Enum):
@@ -77,6 +82,8 @@ _ROWS: tuple[tuple[type[Exception], FailureKind, str, str], ...] = (
     (UnknownRunError, FailureKind.UNKNOWN_RUN, "UNKNOWN_RUN", ""),
     (ReportUnavailableError, FailureKind.REPORT_UNAVAILABLE, "REPORT_UNAVAILABLE", ""),
     (InvalidSettingsError, FailureKind.INVALID_INPUT, "INVALID_SETTINGS", ""),
+    (SettingsFileExistsError, FailureKind.FAILURE, "SETTINGS_FILE_EXISTS", ""),
+    (SettingsFileWriteError, FailureKind.FAILURE, "SETTINGS_FILE_NOT_WRITTEN", ""),
     (SettingsError, FailureKind.FAILURE, "SETTINGS_ERROR", ""),
     (WorkspaceError, FailureKind.FAILURE, "WORKSPACE_ERROR", ""),
     (RunStoreError, FailureKind.FAILURE, "RUN_STORE_ERROR", ""),

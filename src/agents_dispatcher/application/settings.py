@@ -18,6 +18,14 @@ class InvalidSettingsError(SettingsError):
     """A settings source is malformed or holds an invalid value; the message names the key."""
 
 
+class SettingsFileExistsError(SettingsError):
+    """The settings file to create is already there; it was left as it was."""
+
+
+class SettingsFileWriteError(SettingsError):
+    """The settings file could not be created; the message names the path and the cause."""
+
+
 @dataclass(frozen=True)
 class TaskDefinition:
     """A task type as the settings declare it: its mode and its own chain, if it has one."""

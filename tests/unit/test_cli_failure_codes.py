@@ -37,6 +37,8 @@ SHARED = frozenset(
         "REPORT_UNAVAILABLE",
         "INVALID_SETTINGS",
         "SETTINGS_ERROR",
+        "SETTINGS_FILE_EXISTS",
+        "SETTINGS_FILE_NOT_WRITTEN",
         "WORKSPACE_ERROR",
         "RUN_STORE_ERROR",
         "CANCELLED",

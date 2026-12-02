@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.exclusive_file import create_new_file
-
 from agents_dispatcher.application.settings import SettingsFileExistsError, SettingsFileWriteError
 
 TEXT = "# synthetic settings\n#key = 1\n"
@@ -50,10 +49,9 @@ class ExclusiveFileTests(unittest.TestCase):
     def test_a_folder_that_exists_keeps_its_mode(self) -> None:
         """Only folders it makes get 0700; an existing one is never changed."""
         config = self.home / ".config"
-        config.mkdir()
-        config.chmod(0o755)
+        config.mkdir(mode=0o750)
         self.create()
-        self.assertEqual(mode_of(config), 0o755, msg="the existing folder was not changed")
+        self.assertEqual(mode_of(config), 0o750, msg="the existing folder was not changed")
 
     def test_an_existing_file_is_refused_by_name_and_left_untouched(self) -> None:
         """No overwrite: same bytes, same inode, same modification time."""

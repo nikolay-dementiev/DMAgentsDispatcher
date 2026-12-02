@@ -23,7 +23,12 @@ from agents_dispatcher.application.errors import (
     WriteTaskNotAllowedError,
 )
 from agents_dispatcher.application.failures import FAILURE_CODES, FailureKind, describe
-from agents_dispatcher.application.settings import InvalidSettingsError, SettingsError
+from agents_dispatcher.application.settings import (
+    InvalidSettingsError,
+    SettingsError,
+    SettingsFileExistsError,
+    SettingsFileWriteError,
+)
 from agents_dispatcher.domain.routing import Rejected
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
@@ -50,6 +55,8 @@ TABLE: tuple[tuple[Exception, FailureKind, str, str], ...] = (
     (ReportUnavailableError("x"), FailureKind.REPORT_UNAVAILABLE, "REPORT_UNAVAILABLE", "x"),
     (InvalidSettingsError("x"), FailureKind.INVALID_INPUT, "INVALID_SETTINGS", "x"),
     (SettingsError("x"), FailureKind.FAILURE, "SETTINGS_ERROR", "x"),
+    (SettingsFileExistsError("x"), FailureKind.FAILURE, "SETTINGS_FILE_EXISTS", "x"),
+    (SettingsFileWriteError("x"), FailureKind.FAILURE, "SETTINGS_FILE_NOT_WRITTEN", "x"),
     (WorkspaceError("x"), FailureKind.FAILURE, "WORKSPACE_ERROR", "x"),
     (RunStoreError("x"), FailureKind.FAILURE, "RUN_STORE_ERROR", "x"),
     (
