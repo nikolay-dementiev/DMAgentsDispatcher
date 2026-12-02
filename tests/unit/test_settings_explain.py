@@ -52,17 +52,18 @@ class EffectiveTests(unittest.TestCase):
 
     def test_a_list_value_is_shown_whole_and_replaced_whole(self) -> None:
         """A list is one value, as the loader treats it."""
-        found = explain('[security]\nallow_write_tasks = ["implement", "refactor"]\n')
+        user = '[tasks.fix]\nmode = "write"\n[security]\nallow_write_tasks = ["implement", "fix"]\n'
+        found = explain(user)
         self.assertEqual(
             found["security.allow_write_tasks"],
-            (["implement", "refactor"], "user"),
+            (["implement", "fix"], "user"),
             msg="the user's list, whole",
         )
 
     def test_an_open_key_the_defaults_lack_is_listed_as_the_users(self) -> None:
         """A task the user defines is a user value although no default names it."""
-        found = explain('[tasks.audit]\nmode = "read"\nchain = ["anthropic"]\n')
-        self.assertEqual(found["tasks.audit.mode"], ("read", "user"), msg="the new task's mode")
+        found = explain('[tasks.docs]\nmode = "read"\n')
+        self.assertEqual(found["tasks.docs.mode"], ("read", "user"), msg="the new task's mode")
 
     def test_values_are_shown_as_written_not_expanded(self) -> None:
         """A location keeps its `@` token, so the output does not depend on the account."""

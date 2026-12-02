@@ -22,6 +22,11 @@ from agents_dispatcher.application.settings import (
     TaskDefinition,
     WalkSettings,
 )
+from agents_dispatcher.application.settings_admin import (
+    DEFAULT_SOURCE,
+    USER_SOURCE,
+    SettingEntry,
+)
 from agents_dispatcher.domain.routing import (
     Chain,
     HandoffLink,
@@ -82,6 +87,30 @@ def account_user_name() -> str:
 def user_settings_path(account_home: str) -> str:
     """Return where the optional user settings file lives (ARCH section 3.1)."""
     return f"{account_home}/.config/agents-dispatcher/settings.toml"
+
+
+def explain_settings(
+    *, defaults_text: str, user_text: str | None, account_home: str, effective: bool
+) -> tuple[SettingEntry, ...]:
+    """Return the settings as written with the source of each: the user's keys, or every key.
+
+    The texts are checked exactly as a run checks them, so a file that would stop a run is
+    refused here with the same error. A value comes from the user when the user file names its
+    key, whatever the value is.
+    """
+    load_settings(defaults_text=defaults_text, user_text=user_text, account_home=account_home)
+    defaults = _flatten(_parse(defaults_text, "defaults"))
+    user = _flatten(_parse(user_text, "user file")) if user_text is not None else {}
+    entries = [SettingEntry(key, value, USER_SOURCE) for key, value in user.items()]
+    if not effective:
+        return tuple(entries)
+    ordered = [
+        SettingEntry(key, user[key], USER_SOURCE)
+        if key in user
+        else SettingEntry(key, value, DEFAULT_SOURCE)
+        for key, value in defaults.items()
+    ]
+    return tuple(ordered + [entry for entry in entries if entry.key not in defaults])
 
 
 def load_settings(*, defaults_text: str, user_text: str | None, account_home: str) -> Settings:
