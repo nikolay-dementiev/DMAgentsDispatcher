@@ -300,6 +300,15 @@ class FakeSettingsAdmin:
     exists: bool = False
     error: Exception | None = None
     asked: list[bool] = field(default_factory=list)
+    init_error: Exception | None = None
+    init_calls: int = 0
+
+    def init(self) -> str:
+        """Record the call, then raise or answer with the path the file was made at."""
+        self.init_calls += 1
+        if self.init_error is not None:
+            raise self.init_error
+        return self.path
 
     def show(self, *, effective: bool) -> SettingsView:
         """Record the question, then raise or answer."""
