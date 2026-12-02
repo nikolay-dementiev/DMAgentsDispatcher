@@ -1,5 +1,6 @@
 """Creating a file that must not exist yet: never an overwrite, never a half-written file."""
 
+import os
 import stat
 import tempfile
 import threading
@@ -56,11 +57,12 @@ class ExclusiveFileTests(unittest.TestCase):
 
     def test_when_no_folder_is_missing_none_of_them_changes_its_mode(self) -> None:
         """Both the settings folder and `.config` exist at 0755: init leaves them at 0755."""
-        self.target.parent.mkdir(parents=True)
-        self.home.joinpath(".config").chmod(0o755)
-        self.target.parent.chmod(0o755)
+        self.addCleanup(os.umask, os.umask(0))
+        config = self.home / ".config"
+        config.mkdir(mode=0o755)
+        self.target.parent.mkdir(mode=0o755)
         self.create()
-        self.assertEqual(mode_of(self.home / ".config"), 0o755, msg=".config keeps its mode")
+        self.assertEqual(mode_of(config), 0o755, msg=".config keeps its mode")
         self.assertEqual(mode_of(self.target.parent), 0o755, msg="the folder keeps its mode")
 
     def test_an_existing_file_is_refused_by_name_and_left_untouched(self) -> None:
