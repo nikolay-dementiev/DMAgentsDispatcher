@@ -133,6 +133,18 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="logging.directory resolves @state",
         )
 
+    def test_the_list_bounds_are_settings_with_their_defaults_and_can_be_changed(self) -> None:
+        """`list` shows 20 runs unless told otherwise and never more than 200."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.public_list_default_items, 20, msg="public.list_default_items")
+        self.assertEqual(shipped.public_list_max_items, 200, msg="public.list_max_items")
+        changed = load_shipped("[public]\nlist_default_items = 5\nlist_max_items = 50\n")
+        self.assertEqual(
+            (changed.public_list_default_items, changed.public_list_max_items),
+            (5, 50),
+            msg="the user file sets both",
+        )
+
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
@@ -266,6 +278,18 @@ class ValidationTests(unittest.TestCase):
         for key, text in cases.items():
             with self.subTest(key=key):
                 self.assertIn(key, self.refused(text), msg="the error names the key")
+
+    def test_invalid_list_bounds_are_refused_by_key(self) -> None:
+        """Zero is refused, and a default above the maximum is refused naming the default."""
+        cases = {
+            "public.list_default_items": "[public]\nlist_default_items = 0\n",
+            "public.list_max_items": "[public]\nlist_max_items = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+        above = self.refused("[public]\nlist_default_items = 30\nlist_max_items = 10\n")
+        self.assertIn("public.list_default_items", above, msg="the default above the maximum")
 
     def test_a_non_positive_scan_interval_is_refused(self) -> None:
         """Zero would make the watchdog spin."""

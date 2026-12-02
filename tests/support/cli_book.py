@@ -9,9 +9,11 @@ from types import TracebackType
 
 from agents_dispatcher.application.errors import StartFailedAfterAcceptError
 from agents_dispatcher.application.quarantine_resolution import Resolution
+from agents_dispatcher.application.run_listing import ListedRun, RunListing, RunListingService
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
-from agents_dispatcher.domain.routing import Recommendation
+from agents_dispatcher.application.settings_admin import SettingEntry, SettingsAdmin, SettingsView
+from agents_dispatcher.domain.routing import Recommendation, TaskMode
 from agents_dispatcher.domain.run import (
     LimitKind,
     Limits,
@@ -291,6 +293,83 @@ class FakeReport:
 
 
 @dataclass
+class FakeSettingsAdmin:
+    """The settings of an account, answered from a script; records what was asked."""
+
+    entries: tuple[SettingEntry, ...] = ()
+    path: str = "/home/example/.config/agents-dispatcher/settings.toml"
+    exists: bool = False
+    error: Exception | None = None
+    asked: list[bool] = field(default_factory=list)
+    init_error: Exception | None = None
+    init_calls: int = 0
+
+    def init(self) -> str:
+        """Record the call, then raise or answer with the path the file was made at."""
+        self.init_calls += 1
+        if self.init_error is not None:
+            raise self.init_error
+        return self.path
+
+    def show(self, *, effective: bool) -> SettingsView:
+        """Record the question, then raise or answer."""
+        self.asked.append(effective)
+        if self.error is not None:
+            raise self.error
+        return SettingsView(self.path, self.exists, effective, self.entries)
+
+
+@dataclass
+class FakeRunListing:
+    """The stored runs of an account, answered from a script; records every question."""
+
+    runs: tuple[ListedRun, ...] = ()
+    truncated: bool = False
+    error: Exception | None = None
+    asked: list[dict[str, object]] = field(default_factory=list)
+
+    def recent(
+        self,
+        *,
+        state: RunState | None = None,
+        provider: str | None = None,
+        task_type: str | None = None,
+        limit: int | None = None,
+    ) -> RunListing:
+        """Record the question, then raise or answer with the scripted runs."""
+        self.asked.append(
+            {"state": state, "provider": provider, "task_type": task_type, "limit": limit}
+        )
+        if self.error is not None:
+            raise self.error
+        used = 20 if limit is None else limit
+        return RunListing(self.runs, used, self.truncated)
+
+
+def listed_run(
+    *,
+    run_id: str = RUN_ID.value,
+    task: str = "add a greeting file",
+    state: RunState = RunState.TERMINAL,
+    reason: TerminalReason | None = TerminalReason.COMPLETED,
+    finished_at: float | None = 1_700_000_072.0,
+) -> ListedRun:
+    """Return one run as a list shows it; the times are 2023-11-14 UTC."""
+    return ListedRun(
+        run_id=RunId(run_id),
+        task=task,
+        task_type="implement",
+        mode=TaskMode.WRITE,
+        provider="anthropic",
+        state=state,
+        reason=reason,
+        branch=RunId(run_id).branch_name,
+        accepted_at=1_700_000_000.0,
+        finished_at=finished_at,
+    )
+
+
+@dataclass
 class Book:
     """All fakes of one command run, the services built from them and the scope."""
 
@@ -301,8 +380,28 @@ class Book:
     report: FakeReport = field(default_factory=FakeReport)
     quarantine: FakeQuarantine = field(default_factory=FakeQuarantine)
     scope: Scope = field(default_factory=Scope)
+    settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
+    run_listing: FakeRunListing = field(default_factory=FakeRunListing)
     factory_error: Exception | None = None
     factory_calls: int = 0
+    admin_factory_error: Exception | None = None
+    admin_factory_calls: int = 0
+    listing_factory_error: Exception | None = None
+    listing_factory_calls: int = 0
+
+    def admin(self) -> SettingsAdmin:
+        """Build the settings reader; count the call and fail when the test says so."""
+        self.admin_factory_calls += 1
+        if self.admin_factory_error is not None:
+            raise self.admin_factory_error
+        return self.settings_admin
+
+    def listing(self) -> RunListingService:
+        """Build the run lister; count the call and fail when the test says so."""
+        self.listing_factory_calls += 1
+        if self.listing_factory_error is not None:
+            raise self.listing_factory_error
+        return self.run_listing
 
     def services(self) -> Services:
         """Build the services bundle; count the call and fail when the test says so."""
@@ -331,7 +430,16 @@ class Outcome:
 def invoke(argv: Sequence[str], book: Book) -> Outcome:
     """Run the command against the fakes of `book`."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FixedVersion(),
+        book.services,
+        book.scope,
+        settings_admin=book.admin,
+        run_listing=book.listing,
+    )
     assert_listed(argv, code)
     assert_conforms(argv, stdout.getvalue())
     return Outcome(code, stdout.getvalue(), stderr.getvalue())

@@ -108,6 +108,67 @@ _QUARANTINE_RESOLVE = _object(
 # the command line prints it for `start` and `run`.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
+
+_SETTING = _object(
+    {
+        "key": _text(minLength=1),
+        "value": {},
+        "source": {"type": "string", "enum": ["default", "user"]},
+    },
+    ["key", "value"],
+)
+_CONFIG_SHOW = _object(
+    {
+        "settings_file": _object(
+            {"path": _text(), "exists": {"type": "boolean"}}, ["path", "exists"]
+        ),
+        "effective": {"type": "boolean"},
+        "values": {"type": "array", "items": _SETTING},
+    },
+    ["settings_file", "effective", "values"],
+)
+CONFIG_SHOW_SCHEMA = _output(_CONFIG_SHOW)
+_NULLABLE_TEXT: Schema = {"oneOf": [{"type": "string"}, {"type": "null"}]}
+_LISTED_RUN = _object(
+    {
+        "run_id": _text(pattern=RUN_ID_PATTERN),
+        "task": _text(),
+        "task_type": _NULLABLE_TEXT,
+        "mode": {"type": "string", "enum": ["read", "write"]},
+        "provider": _text(minLength=1),
+        "state": _text(minLength=1),
+        "reason": _NULLABLE_TEXT,
+        "branch": _NULLABLE_TEXT,
+        "accepted_at": _text(minLength=1),
+        "finished_at": _NULLABLE_TEXT,
+    },
+    [
+        "run_id",
+        "task",
+        "task_type",
+        "mode",
+        "provider",
+        "state",
+        "reason",
+        "branch",
+        "accepted_at",
+        "finished_at",
+    ],
+)
+LIST_SCHEMA = _output(
+    _object(
+        {
+            "runs": {"type": "array", "items": _LISTED_RUN},
+            "count": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1},
+            "truncated": {"type": "boolean"},
+        },
+        ["runs", "count", "limit", "truncated"],
+    )
+)
+CONFIG_INIT_SCHEMA = _output(
+    _object({"path": _text(minLength=1), "created": {"type": "boolean"}}, ["path", "created"])
+)
 RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 

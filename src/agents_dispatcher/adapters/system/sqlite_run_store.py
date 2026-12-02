@@ -173,11 +173,11 @@ _COLUMNS = (
     " revision, fault, task_type, mode, provider, model, effort, route_json,"
     " quarantined_at, released_at, absence_verified_at, release_note, path_until"
 )
-_SELECT = f"SELECT {_COLUMNS} FROM runs"  # noqa: S608 - constant column list
+RUN_SELECT = f"SELECT {_COLUMNS} FROM runs"  # noqa: S608 - constant column list
 
 
-def _stored_run(row: tuple[Any, ...]) -> StoredRun:
-    """Build a `StoredRun` from a row of `_SELECT`."""
+def stored_run(row: tuple[Any, ...]) -> StoredRun:
+    """Build a `StoredRun` from a row of `RUN_SELECT`."""
     return StoredRun(
         run_id=RunId(row[0]),
         repo=row[1],
@@ -219,7 +219,7 @@ def _stored_run(row: tuple[Any, ...]) -> StoredRun:
     )
 
 
-def _shown_branch(stored: StoredRun, *, terminal: bool) -> str | None:
+def shown_branch(stored: StoredRun, *, terminal: bool) -> str | None:
     """Return the branch to show: the result once ended, else the planned one of a write run."""
     if terminal:
         return stored.result_branch
@@ -534,10 +534,10 @@ class SqliteRunStore:
     def held(self, run_id: RunId) -> HeldRun | None:
         """Return the run as the quarantine commands see it, or None when it is unknown."""
         with self._read() as connection:
-            row = connection.execute(_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
+            row = connection.execute(RUN_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
         if row is None:
             return None
-        stored = _stored_run(row)
+        stored = stored_run(row)
         return HeldRun(
             run_id=stored.run_id,
             state=stored.state,
@@ -663,10 +663,10 @@ class SqliteRunStore:
     def find(self, run_id: RunId) -> RunSnapshot | None:
         """Return the run as the read side sees it, or None when it is unknown."""
         with self._read() as connection:
-            row = connection.execute(_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
+            row = connection.execute(RUN_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
             if row is None:
                 return None
-            stored = _stored_run(row)
+            stored = stored_run(row)
             held = (
                 _survivors_of(connection, run_id) if stored.state is RunState.QUARANTINED else None
             )
@@ -676,7 +676,7 @@ class SqliteRunStore:
             task=stored.task,
             state=stored.state,
             terminal_reason=stored.terminal_reason,
-            branch=_shown_branch(stored, terminal=terminal),
+            branch=shown_branch(stored, terminal=terminal),
             revision=stored.revision,
             stop=stored.stop,
             report_json=stored.report_json,
@@ -692,19 +692,19 @@ class SqliteRunStore:
     def get(self, run_id: RunId) -> StoredRun:
         """Return the stored run, or raise when it is unknown."""
         with self._read() as connection:
-            row = connection.execute(_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
+            row = connection.execute(RUN_SELECT + " WHERE run_id = ?", (run_id.value,)).fetchone()
         if row is None:
             message = f"run store: run {run_id.value} is unknown"
             raise RunStoreError(message)
-        return _stored_run(row)
+        return stored_run(row)
 
     def unfinished(self) -> list[StoredRun]:
         """Return every run that has not reached TERMINAL, oldest first."""
         with self._read() as connection:
             rows = connection.execute(
-                _SELECT + " WHERE state != ? ORDER BY started_at", (RunState.TERMINAL.name,)
+                RUN_SELECT + " WHERE state != ? ORDER BY started_at", (RunState.TERMINAL.name,)
             ).fetchall()
-        return [_stored_run(row) for row in rows]
+        return [stored_run(row) for row in rows]
 
     def _update(self, run_id: RunId, assignments: str, values: tuple[object, ...]) -> None:
         """Update one unfinished run; an unknown or finished run is an error."""

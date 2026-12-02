@@ -56,6 +56,16 @@ def _started_rule(payload: Mapping[str, object]) -> str | None:
     return None
 
 
+def _list_rule(payload: Mapping[str, object]) -> str | None:
+    runs = payload.get("runs")
+    if "truncated" not in payload or not isinstance(runs, list):
+        return None
+    more = (
+        f"; more runs exist beyond the limit of {payload['limit']}" if payload["truncated"] else ""
+    )
+    return f"{len(runs)} runs (newest first){more}"
+
+
 def _result_rule(payload: Mapping[str, object]) -> str | None:
     if "result" in payload and "status" in payload:
         return f"result {payload['result']}"
@@ -90,6 +100,7 @@ _RULES = (
     _error_rule,
     _status_rule,
     _started_rule,
+    _list_rule,
     _result_rule,
     _stop_rule,
     _report_rule,

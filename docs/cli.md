@@ -213,6 +213,59 @@ Example:
 agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
 ```
 
+### `agentsd list`
+
+List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads the run store at `store.path` (`config show` prints it) and creates no file; when that file does not exist yet, the list is empty and the exit code is 0.
+
+Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROVIDER] [--task TASK] [--limit LIMIT]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--state STATE` | only runs in this state |
+| `--provider PROVIDER` | only runs on this provider |
+| `--task TASK` | only runs of this task type |
+| `--limit LIMIT` | show at most this many runs |
+
+Output: one JSON object with the members runs, count, limit and truncated; truncated is true when older runs exist.
+
+```json
+{
+  "runs": [
+    {
+      "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "task": "add a greeting file",
+      "task_type": "implement",
+      "mode": "write",
+      "provider": "anthropic",
+      "state": "TERMINAL",
+      "reason": "COMPLETED",
+      "branch": "agentsd-run-0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "accepted_at": "2026-12-02T09:30:00Z",
+      "finished_at": "2026-12-02T09:31:12Z"
+    }
+  ],
+  "count": 1,
+  "limit": 20,
+  "truncated": false
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd list --state RUNNING --limit 5
+```
+
 ### `agentsd wait`
 
 Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. The exit code is the one of the run's end state.
@@ -521,4 +574,110 @@ Example:
 
 ```bash
 agentsd mcp serve
+```
+
+### `agentsd config`
+
+Work with the settings of this account. The subcommand `init` creates the commented settings file; `show` prints the settings, with the source of each value.
+
+Usage: `agentsd config`
+
+Output: nothing; the command needs a subcommand.
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd config show --effective --explain
+```
+
+### `agentsd config init`
+
+Create the settings file of this account, with every setting written as a commented-out line, so the file changes nothing until a line is edited. The command never overwrites: when a file or a link is already at the place, it fails and names the path, and that file is left as it is. The file and any folder made for it are readable by the owner only. There is no flag that overwrites.
+
+Usage: `agentsd config init [--format FORMAT] [--json]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+
+Output: one JSON object with the members path and created.
+
+```json
+{
+  "path": "/home/example/.config/agents-dispatcher/settings.toml",
+  "created": true
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd config init
+```
+
+### `agentsd config show`
+
+Show the settings the account's own file sets. With --effective, show every setting after the file is merged over the shipped defaults; with --explain, name the source of each value, `default` or `user`. A value is shown as it is written, so a location keeps its leading token. The command reads the file and changes nothing; a file that a run would refuse is refused here too.
+
+Usage: `agentsd config show [--format FORMAT] [--json] [--effective] [--explain]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--effective` | show every setting, not only the file's own |
+| `--explain` | name the source of each value: default or user |
+
+Output: one JSON object with the members settings_file, effective and values.
+
+```json
+{
+  "settings_file": {
+    "path": "/home/example/.config/agents-dispatcher/settings.toml",
+    "exists": true
+  },
+  "effective": true,
+  "values": [
+    {
+      "key": "store.path",
+      "value": "@account-state/agents-dispatcher",
+      "source": "default"
+    },
+    {
+      "key": "watchdog.startup_s",
+      "value": "45",
+      "source": "user"
+    }
+  ]
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd config show --effective --explain
 ```

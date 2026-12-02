@@ -7,12 +7,15 @@ temporary folder; the worker is the fake `claude` of the other end-to-end tests.
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from agents_dispatcher.adapters.system.settings_loader import shipped_defaults_text
+from agents_dispatcher.adapters.system.settings_starter import starter_text
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import SLOW, BackgroundCase
 from tests.support import cli_real_child
@@ -126,6 +129,195 @@ class FailureTests(RealCliCase):
         self.assertEqual(outcome.code, EXIT_REFUSED_ARGUMENT, msg="invalid input")
         self.assertEqual(failure_of(outcome.stdout)["code"], "WORKSPACE_NOT_GIT", msg="the code")
         self.assertIn("WORKSPACE_NOT_GIT", outcome.stderr, msg="the stderr line names it")
+
+
+class ConfigShowTests(RealCliCase):
+    """`config show` as a caller sees it: the account's own file, merged over the defaults."""
+
+    def tree(self) -> set[str]:
+        """Return every path of the temporary account, so a test can see what a command made."""
+        return {str(path) for path in self.root.rglob("*") if "runs.sqlite3" not in path.name}
+
+    def test_every_value_names_its_source(self) -> None:
+        """The account's keys are the user's, every other key is a default."""
+        outcome = self.run_cli("config", "show", "--effective", "--explain")
+        self.assertEqual(outcome.code, 0, msg=f"a read succeeds: {outcome.stderr}")
+        shown = json.loads(outcome.stdout)
+        sources = {item["key"]: item["source"] for item in shown["values"]}
+        self.assertEqual(sources["watchdog.scan_s"], "user", msg="written in the account's file")
+        self.assertEqual(sources["watchdog.hard_s"], "default", msg="never written")
+        self.assertEqual(
+            shown["settings_file"],
+            {"path": str(self.settings_file), "exists": True},
+            msg="the file that was read",
+        )
+
+    def test_it_changes_nothing_on_disk_and_starts_nothing(self) -> None:
+        """The account's tree is the same before and after, with no state folder made."""
+        before = self.tree()
+        self.run_cli("config", "show", "--effective", "--explain")
+        self.assertEqual(self.tree(), before, msg="no file or folder was created")
+        self.assertFalse((self.root / "state").exists(), msg="no run store was opened")
+
+    def test_an_account_without_a_file_has_no_user_values(self) -> None:
+        """Absent is not an error; the object says so."""
+        self.settings_file.unlink()
+        outcome = self.run_cli("config", "show")
+        shown = json.loads(outcome.stdout)
+        self.assertEqual(outcome.code, 0, msg="nothing is wrong")
+        self.assertEqual(shown["values"], [], msg="no user values")
+        self.assertFalse(shown["settings_file"]["exists"], msg="the file is absent")
+
+    def test_a_file_a_run_would_refuse_is_refused_with_its_code(self) -> None:
+        """A typo in a key is named, and the exit code is 2."""
+        self.settings_file.write_text("[watchdog]\nscan_typo = 1\n", encoding="utf-8")
+        outcome = self.run_cli("config", "show")
+        self.assertEqual(outcome.code, EXIT_REFUSED_ARGUMENT, msg="invalid input")
+        self.assertEqual(failure_of(outcome.stdout)["code"], "INVALID_SETTINGS", msg="the code")
+        self.assertIn("scan_typo", outcome.stderr, msg="the key is named")
+
+    def test_text_format_keeps_the_exit_code(self) -> None:
+        """The same answer for a person."""
+        outcome = self.run_cli("config", "show", "--effective", "--format", "text")
+        self.assertEqual(outcome.code, 0, msg="the exit code is the same")
+        self.assertIn("watchdog.scan_s", outcome.stdout, msg="the key is shown")
+
+
+# A worker that runs until it is stopped: a test that stops the run must not race a worker that
+# would end by itself while the test spawns other child processes.
+UNTIL_STOPPED = "sleep 600\n" + skeleton.success_json("never reached")
+
+
+class ListTests(RealCliCase):
+    """`list` as a caller sees it: the account's runs, read without touching the store."""
+
+    def setUp(self) -> None:
+        """Replace the short-lived worker by one that lives until the test stops it."""
+        super().setUp()
+        self.install(UNTIL_STOPPED)
+
+    def store_file(self) -> Path:
+        """Return the run store's file of the temporary account."""
+        return self.root / "state" / "runs.sqlite3"
+
+    def test_an_account_that_never_ran_anything_lists_nothing_and_creates_nothing(self) -> None:
+        """No state folder is made by asking what runs exist."""
+        before = {str(path) for path in self.root.rglob("*")}
+        outcome = self.run_cli("list")
+        self.assertEqual(outcome.code, 0, msg=f"an empty list is not a failure: {outcome.stderr}")
+        shown = json.loads(outcome.stdout)
+        self.assertEqual((shown["runs"], shown["count"]), ([], 0), msg="no runs")
+        self.assertEqual(
+            {str(path) for path in self.root.rglob("*")}, before, msg="no file or folder was made"
+        )
+
+    def test_a_started_run_is_listed_and_the_filters_narrow_the_list(self) -> None:
+        """The id `start` printed is found again; a filter that does not match hides it."""
+        run_id = self.start_run()
+        self.running(run_id)
+        listed = json.loads(self.run_cli("list").stdout)
+        self.assertEqual(
+            [run["run_id"] for run in listed["runs"]], [run_id], msg="the run is in the list"
+        )
+        self.assertEqual(listed["runs"][0]["provider"], "anthropic", msg="its provider")
+        self.assertEqual(listed["limit"], 20, msg="the shipped default limit")
+        for narrowing in (["--state", "TERMINAL"], ["--provider", "openai"], ["--task", "review"]):
+            with self.subTest(filter=narrowing):
+                shown = json.loads(self.run_cli("list", *narrowing).stdout)
+                self.assertEqual(shown["runs"], [], msg="nothing matches")
+        both = self.run_cli("list", "--provider", "anthropic", "--task", "implement")
+        matching = json.loads(both.stdout)
+        self.assertEqual(matching["count"], 1, msg="both filters match the run")
+        still = json.loads(self.run_cli("list").stdout)["runs"][0]["state"]
+        self.assertEqual(still, "RUNNING", msg="the worker has not ended on its own before stop")
+        self.run_cli("stop", run_id, "--reason", "done with the test")
+        self.supervisor_gone(run_id)
+        ended = json.loads(self.run_cli("list", "--state", "TERMINAL").stdout)
+        self.assertEqual(ended["runs"][0]["reason"], "STOPPED", msg="the end is listed")
+
+    def test_listing_leaves_the_store_file_as_it_was(self) -> None:
+        """Same bytes and modification time after a list."""
+        run_id = self.start_run()
+        self.running(run_id)
+        self.run_cli("stop", run_id, "--reason", "done with the test")
+        self.supervisor_gone(run_id)
+        file = self.store_file()
+        before = (file.read_bytes(), file.stat().st_mtime_ns)
+        self.run_cli("list")
+        self.assertEqual((file.read_bytes(), file.stat().st_mtime_ns), before, msg="read only")
+
+    def test_a_limit_outside_the_settings_is_refused_with_exit_2(self) -> None:
+        """Zero and one above the shipped maximum."""
+        for limit in ("0", "201"):
+            with self.subTest(limit=limit):
+                outcome = self.run_cli("list", "--limit", limit)
+                self.assertEqual(outcome.code, EXIT_REFUSED_ARGUMENT, msg="invalid input")
+                self.assertEqual(
+                    failure_of(outcome.stdout)["code"], "INVALID_ARGUMENT", msg="the code"
+                )
+
+
+class ConfigInitTests(RealCliCase):
+    """`config init` on an account that has no `.config` yet, as a caller sees it."""
+
+    def setUp(self) -> None:
+        """Use a second, empty account: no `.config` and no settings file."""
+        super().setUp()
+        self.fresh = self.root / "fresh"
+        self.fresh.mkdir()
+        self.file = self.fresh / ".config" / "agents-dispatcher" / "settings.toml"
+
+    def init(self) -> skeleton.Outcome:
+        """Run `config init` against the fresh account."""
+        return child(str(self.fresh), "config", "init")
+
+    def test_it_creates_the_owner_only_commented_file_and_the_folders_it_needs(self) -> None:
+        """The file is the starter, readable by the owner only, in folders made 0700."""
+        outcome = self.init()
+        self.assertEqual(outcome.code, 0, msg=f"created: {outcome.stderr}")
+        self.assertEqual(
+            json.loads(outcome.stdout), {"path": str(self.file), "created": True}, msg="object"
+        )
+        self.assertEqual(
+            self.file.read_text(encoding="utf-8"), starter_text(shipped_defaults_text())
+        )
+        self.assertEqual(stat.S_IMODE(self.file.stat().st_mode), 0o600, msg="owner only")
+        for folder in (self.file.parent, self.file.parent.parent):
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700, msg=f"{folder.name} 0700")
+
+    def test_the_file_it_made_is_valid_settings_that_change_nothing(self) -> None:
+        """`config show` reads it and finds no value of the account's own."""
+        self.init()
+        shown = json.loads(child(str(self.fresh), "config", "show", "--effective").stdout)
+        self.assertEqual(shown["settings_file"]["exists"], True, msg="the file is there")
+        self.assertNotEqual(shown["values"], [], msg="the effective values are the defaults")
+        own = json.loads(child(str(self.fresh), "config", "show").stdout)
+        self.assertEqual(own["values"], [], msg="the file sets no value")
+
+    def test_a_second_run_fails_names_the_file_and_leaves_it_untouched(self) -> None:
+        """No overwrite: the bytes and the modification time are the same."""
+        self.init()
+        before = self.file.stat()
+        self.file.write_text(self.file.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+        edited = self.file.read_bytes()
+        mtime = self.file.stat().st_mtime_ns
+        outcome = self.init()
+        self.assertEqual(outcome.code, 1, msg="a failure")
+        self.assertEqual(failure_of(outcome.stdout)["code"], "SETTINGS_FILE_EXISTS", msg="code")
+        self.assertIn(str(self.file), outcome.stderr, msg="the path is named")
+        self.assertEqual(self.file.read_bytes(), edited, msg="the edited file is as it was")
+        self.assertEqual(self.file.stat().st_mtime_ns, mtime, msg="not touched")
+        self.assertEqual(before.st_ino, self.file.stat().st_ino, msg="the same file")
+
+    def test_a_file_that_exists_already_is_never_replaced(self) -> None:
+        """A file the person wrote first stays."""
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text('[watchdog]\nscan_s = "3"\n', encoding="utf-8")
+        outcome = self.init()
+        self.assertEqual(outcome.code, 1, msg="a failure")
+        self.assertEqual(
+            self.file.read_text(encoding="utf-8"), '[watchdog]\nscan_s = "3"\n', msg="kept"
+        )
 
 
 class ChildSafeguardTests(unittest.TestCase):

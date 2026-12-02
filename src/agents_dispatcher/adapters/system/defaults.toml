@@ -1,38 +1,54 @@
-# Shipped defaults of the M1 settings subset (architecture draft 4, section 3.2).
-# This file is the single place where a default value is written. A user file at
+# Settings of agentsd and their shipped defaults (architecture draft 4, section 3.2).
+# The defaults are written once, in the package; a user file at
 # <account home>/.config/agents-dispatcher/settings.toml overrides single keys.
 # Location values are absolute paths or start with one of the tokens @account-home,
 # @account-config, @account-state or @state (the resolved store.path).
 
+# The version of this settings format.
 schema_version = 1
 
 [store]
+# The folder that holds the run store and the run-ownership locks.
 path = "@account-state/agents-dispatcher"
 
 [run_area]
+# The folder where each run gets its own sandbox and worktree.
 path = "@state/runs"
 
 [resources.run]
+# The default memory limit of one run, in bytes, when the task names none.
 memory_bytes = 2147483648
+# The largest file a worker process may write, in bytes.
 file_bytes = 10737418240
+# The most open file descriptors one worker process may hold.
 descriptors_per_process = 256
+# The most open file descriptors all processes of one run may hold together.
 aggregate_descriptors = 2048
+# The most disk space a run's sandbox may use, in bytes.
 sandbox_bytes = 10737418240
+# The most files and folders a run's sandbox may hold.
 sandbox_inodes = 100000
 
 [resources.capture]
+# The most worker output kept for one run, in bytes; a run that passes it ends as RESOURCE_LIMIT.
 output_bytes = 67108864
 
 # The run area is walked on its own thread; the watch loop rejects a walk older than the maximum.
 [resources.walk]
+# How often the run area is walked to measure it, in seconds.
 interval_s = "2"
+# How old a walk may be when a limit decision relies on it, in seconds.
 maximum_age_s = "6"
 
 # The hard deadline is generous on purpose: no probe measured the duration of long review runs.
 [watchdog]
+# The longest a run may take, in seconds, when the task names no limit.
 hard_s = "14400"
+# How long a worker is given to end after the first stop signal, in seconds, before it is killed.
 term_grace_s = "10"
+# How long to wait for a killed process to be gone, in seconds.
 kill_wait_s = "2"
+# How often the watchdog loop wakes to check a run, in seconds.
 scan_s = "1"
 # How long `start` waits for the supervisor to take over a run before it ends it as LAUNCH_LOST.
 startup_s = "30"
@@ -40,89 +56,139 @@ startup_s = "30"
 # Process observation of a run (O1 layer 3). `watchdog.scan_s` is how often the watchdog loop
 # wakes; the process look below runs on its own clock and only when the loop is awake.
 [process.observation]
+# How often the process table is read, in seconds.
 process_interval_s = "1"
+# How old a process look may be when a decision relies on it, in seconds.
 process_max_age_s = "2"
+# How often working directories and open files are read, in seconds; this look costs more.
 path_interval_s = "2"
+# How old a path look may be when a decision relies on it, in seconds.
 path_max_age_s = "5"
+# How many complete looks in a row must find no process of the run before it counts as empty.
 empty_rounds = 2
+# The most cleanup rounds made to end a run's leftover processes; if they are spent with processes still there, the cleanup is uncertain.
 cleanup_rounds = 8
 
 [public]
+# The longest stop reason kept, in UTF-8 bytes.
 reason_bytes = 512
+# The longest task text, fault or note shown in a run's public views, in UTF-8 bytes.
 summary_bytes = 1024
+# How many runs `agentsd list` shows when no limit is given.
+list_default_items = 20
+# The most runs `agentsd list` shows; a larger limit is refused.
+list_max_items = 200
 
 # The longest task text `start` and `run` accept, in UTF-8 bytes (ARCH L3573).
 [security]
+# The task text bound.
 input_bytes = 1048576
 # Write task types that may run (ARCH L3565); any other write task type is refused before a run.
 allow_write_tasks = ["implement"]
 
 [logging]
+# The folder of the run logs and the SDK log.
 directory = "@state/logs"
 
 # free_floor_bytes: runs are refused while the run area's filesystem has less free space than this.
 [storage]
+# How long a store operation waits for a locked database, in seconds.
 sqlite_busy_s = "2"
+# The free space the run area's filesystem must keep, in bytes.
 free_floor_bytes = 2147483648
 
 # The confined account inspector (login status commands): how long and how much it may use.
 [inspector]
+# The longest an inspector command may run, in seconds.
 timeout_s = "20"
+# The most memory an inspector command may use, in bytes.
 memory_bytes = 1073741824
 
 # The MCP server (`agentsd mcp serve`): read once when the server starts.
 [mcp]
+# Which transport implementation serves the protocol: own or sdk.
 transport = "own"
+# How long a client may take to send `initialize`, in seconds.
 initialize_timeout_s = "10"
+# How long a frame may stay half received, in seconds.
 partial_frame_timeout_s = "5"
+# How long a write to the client may block, in seconds.
 write_timeout_s = "2"
+# How long the server keeps answering after the input closes, in seconds.
 shutdown_drain_s = "2"
+# The longest the whole shutdown may take, in seconds.
 shutdown_total_s = "5"
+# How many priority answers in a row go out before one normal answer, so normal ones are not starved.
 priority_burst = 8
+# The longest a `wait` tool call may block, in seconds.
 wait_max_s = "20"
 
 [mcp.frame]
+# The largest frame accepted from the client, in bytes.
 in_bytes = 8388608
+# The largest frame sent to the client, in bytes.
 out_bytes = 4194304
+# The deepest JSON nesting accepted.
 depth = 32
+# The most JSON values in one frame.
 nodes = 100000
+# The longest number, in bytes, accepted in a frame.
 numeric_token_bytes = 128
 
 [mcp.ids]
+# The most request ids in flight at once.
 maximum = 65536
+# The longest string request id, in bytes.
 string_bytes = 128
 
 [mcp.normal]
+# The workers that serve the normal tool calls.
 workers = 6
+# The calls that may wait for a normal worker.
 queue = 12
 
 [mcp.control]
+# The workers that serve the control calls (`status` and `stop`).
 workers = 1
+# The calls that may wait for a control worker.
 queue = 4
 
 [mcp.input]
+# The most request bytes held at once, over all requests in flight.
 aggregate_bytes = 33554432
 
 [proxy]
+# The destination ports a worker may reach through the proxy.
 ports = [443]
+# Whether the proxy may connect to addresses that are not public.
 allow_nonpublic = false
+# The largest request header the proxy reads, in bytes.
 header_bytes = 16384
+# The most connections the proxy serves at once.
 connections = 32
+# The size of one relay read, in bytes.
 buffer_bytes = 1048576
+# How long a tunnel may stay silent before it is closed, in seconds.
 idle_s = "60"
+# The longest a tunnel may last, in seconds.
 lifetime_s = "1800"
+# How long the proxy waits to connect to a destination, in seconds.
 connect_s = "10"
 
 [proxy.providers.anthropic]
+# The hosts a worker of this provider may reach.
 hosts = ["api.anthropic.com"]
 
 [proxy.providers.openai]
+# The hosts a worker of this provider may reach.
 hosts = ["chatgpt.com"]
 
 # Selectors expand to the inventories below and to the run-specific areas of the SDK.
 [sandbox]
+# What a worker may not read: selectors that name the inventories and areas below.
 read_deny = ["@sensitive-user-data", "@other-vendor-state", "@sdk-control", "@other-runs"]
 # ~/Library/Keychains is deliberately absent: denying it breaks the worker's own login.
+# Personal data folders and files that no worker may read.
 sensitive_user_data = [
     "@account-home/.ssh",
     "@account-home/.aws",
@@ -149,50 +215,69 @@ other_vendor_state = [
 
 # Login state of each provider's own tool: denied to every other provider's worker, readable by its own.
 [sandbox.vendor_state]
+# The login state paths of anthropic's tool.
 anthropic = ["@account-home/.claude", "@account-home/.claude.json"]
+# The login state paths of openai's tool.
 openai = ["@account-home/.codex"]
 
 # What a task is when no task type is named, and the advice a handoff carries (ARCH L3532-L3535).
 [defaults]
+# The mode of a task that names no task type.
 mode = "read"
 # Providers in order, at most one link each; a terminal handoff hands the task back as advice.
 chain = [{ provider = "openai" }, { provider = "anthropic" }, { handoff = true }]
+# The model a handoff advises.
 recommendation_model = "gpt-6.1-sol"
+# The effort a handoff advises.
 recommendation_effort = "medium"
 # Quota admission (ARCH L3542-L3544): best_effort admits when the evidence is missing, required does not.
 quota_mode = "best_effort"
+# The share of a quota window, in percent, that is kept free: a provider with less left is refused.
 quota_reserve_percent = 15
+# How old a quota reading may be, in seconds, before it counts as missing evidence.
 quota_max_age_s = "30"
 
 # Task types (ARCH L3546-L3547). A user file may add more; each needs a mode.
 [tasks.audit]
+# A task of this type may only read.
 mode = "read"
 
 [tasks.implement]
+# A task of this type may change the repository.
 mode = "write"
 
 [profiles._template]
+# The tool a profile runs: "auto" finds it by name on the search path, or give an absolute path.
 executable = "auto"
 # Only the registered "auto" template exists in this version (ARCH L3558).
+# How the tool is invoked for a read task.
 invocation_read = "auto"
+# How the tool is invoked for a write task.
 invocation_write = "auto"
 
 # The quota bucket a profile reads (ARCH L3562).
 [profiles.openai.main]
+# The bucket of the provider's account quota that is checked.
 bound_bucket = "codex"
 
 # Providers (ARCH L3549-L3556). The model of anthropic is the owner's choice of 2026-11-13; effort is
 # one of the levels `claude --help` documents. A provider that is not declared here cannot be added.
 [providers._template]
+# Whether a provider is used when the settings do not say.
 enabled = true
+# The effort a provider runs with when the settings do not say.
 effort = "medium"
 # Non-terminal runs one provider may hold at once (owner decision O2).
 capacity = 5
 
 [providers.openai]
+# The built-in implementation that runs this provider.
 implementation = "builtin.codex"
+# The model this provider runs.
 model = "gpt-6.1-sol"
 
 [providers.anthropic]
+# The built-in implementation that runs this provider.
 implementation = "builtin.claude"
+# The model this provider runs.
 model = "claude-sonnet-5-5"

@@ -243,7 +243,7 @@ class InterruptTests(unittest.TestCase):
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 1, msg="a failure exit")
         self.assertIn("interrupted", outcome.stderr, msg="says what happened")
-        self.assertIn("agentsd status", outcome.stderr, msg="and where to look for a run")
+        self.assertIn("agentsd list", outcome.stderr, msg="and where to look for a run")
 
     def test_no_interrupt_means_no_stop_request(self) -> None:
         """A quiet run is never stopped."""

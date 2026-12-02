@@ -18,6 +18,7 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd start` | Start one coding task in a supervised background run and return at once with its run id; follow it with `status`, `wait` or `report`. | `agentsd start --repo ./project --task "explain what main() does"` |
 | `agentsd run` | Start one coding task, wait for the run to end and print its stored report. | `agentsd run --repo ./project --task "explain what main() does"` |
 | `agentsd status` | Show where a run stands now; the exit code is 0 for every run state. | `agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
+| `agentsd list` | List the runs this account has started, the newest first, one entry per run. | `agentsd list --state RUNNING --limit 5` |
 | `agentsd wait` | Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. | `agentsd wait 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --timeout-s 60` |
 | `agentsd stop` | Ask a run to stop and say why; the answer says what the request did. | `agentsd stop 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --reason "no longer needed"` |
 | `agentsd report` | Print the stored report of a run that has ended. | `agentsd report 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
@@ -26,6 +27,9 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd mcp` | Serve the agentsd tools to an MCP client; the subcommand is `serve`. | `agentsd mcp serve` |
 | `agentsd help` | Show the help of a command, the same text as `agentsd <command> --help`; without a command, the help of agentsd itself. | `agentsd help status` |
 | `agentsd mcp serve` | Serve the tools over standard input and output until the client closes the input. | `agentsd mcp serve` |
+| `agentsd config` | Work with the settings of this account. | `agentsd config show --effective --explain` |
+| `agentsd config init` | Create the settings file of this account, with every setting written as a commented-out line, so the file changes nothing until a line is edited. | `agentsd config init` |
+| `agentsd config show` | Show the settings the account's own file sets. | `agentsd config show --effective --explain` |
 
 Every command answers `--help`. The full reference, with the JSON each command prints and its exit codes, is [docs/cli.md](docs/cli.md).
 <!-- cli-section:end -->
@@ -41,6 +45,9 @@ agentsd status <run id>
 agentsd wait   <run id> [--timeout-s <seconds>]
 agentsd stop   <run id> --reason "<text>"
 agentsd report <run id>
+agentsd list   [--state <state>] [--provider <id>] [--task <task type>] [--limit <n>]
+agentsd config init
+agentsd config show [--effective] [--explain]
 agentsd quarantine resolve <run id> [--release --confirm <run id>]
 agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <id>]
                [--hard-s <seconds>] [--memory-bytes <bytes>]
@@ -53,6 +60,18 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
   `{"result": "PENDING", ...}` with exit code 3 when `--timeout-s` runs out.
 - `stop` asks the supervisor to end the run and prints a receipt. The run then ends as STOPPED.
 - `report` prints the stored JSON report of a finished run; an unfinished run exits with 3.
+- `list` prints the runs of the account, the newest first, so a run id that was lost can be found
+  again. `--state`, `--provider` and `--task` (a task type) narrow it and combine; `--limit` is
+  `public.list_default_items` (20) when absent and at most `public.list_max_items` (200).
+  `truncated` in the object says that older runs exist. It only reads the store: it creates no
+  file and works on an account that has never run anything.
+- `config init` writes the optional settings file of the account, `settings.toml`, with every
+  setting present as a commented-out line, so the file changes nothing until a line is edited.
+  It never overwrites: when a file exists the command fails and names it. The file and the
+  folders it creates are private to the account.
+- `config show` prints the settings the account's own file sets; `--effective` prints every
+  setting, and `--explain` names the source of each value, `default` or `user`. It reads no
+  store and never prints a credential.
 - `quarantine resolve` looks again at a run that is held back for leftover processes (see
   Quarantine below).
 - `run` is `start` followed by `wait`: it prints exactly what `report` prints for that run.

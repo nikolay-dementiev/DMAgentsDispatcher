@@ -5,16 +5,21 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
+    RunStoreError,
     StartFailedAfterAcceptError,
     StartInterruptedError,
 )
 from agents_dispatcher.application.failures import Failure, FailureKind, describe
 from agents_dispatcher.application.public_views import (
+    config_init_payload,
+    config_show_payload,
+    list_payload,
     quarantine_payload,
     recommendation_payload,
     rejection_payload,
@@ -25,8 +30,11 @@ from agents_dispatcher.application.public_views import (
     wait_payload,
 )
 from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
+from agents_dispatcher.application.run_listing import ListLimitError, RunListingFactory
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
+from agents_dispatcher.application.settings import SettingsError
+from agents_dispatcher.application.settings_admin import SettingsAdminFactory
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import (
     LIMIT_HIT_MEMBER,
@@ -145,6 +153,21 @@ def _positive_seconds(text: str) -> float:
     return value
 
 
+def _utc(epoch_s: float) -> str:
+    """Return an epoch time as whole seconds in UTC, e.g. 2026-12-02T09:30:00Z."""
+    return datetime.fromtimestamp(epoch_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _run_state(text: str) -> RunState:
+    """Parse a run state by its name; the message lists the names that exist."""
+    try:
+        return RunState[text]
+    except KeyError as error:
+        names = ", ".join(state.name for state in RunState)
+        message = f"not a run state: {text!r}; use one of {names}"
+        raise argparse.ArgumentTypeError(message) from error
+
+
 def _add_format(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Give a command `--format json|text` and `--json`; the last one given wins."""
     command.add_argument(
@@ -199,6 +222,11 @@ def build_parser() -> argparse.ArgumentParser:
     stop.add_argument("--reason", required=True, help="why the run is stopped")
     report = _add_format(_command(commands, ("report",)))
     report.add_argument("run_id", type=_run_id, help=_RUN_ID_HELP)
+    listing = _add_format(_command(commands, ("list",)))
+    listing.add_argument("--state", type=_run_state, help="only runs in this state")
+    listing.add_argument("--provider", help="only runs on this provider")
+    listing.add_argument("--task", help="only runs of this task type")
+    listing.add_argument("--limit", type=int, help="show at most this many runs")
     quarantine = _command(commands, ("quarantine",))
     quarantine_commands = quarantine.add_subparsers(dest="quarantine_command", metavar="resolve")
     resolve = _add_format(_command(quarantine_commands, ("quarantine", "resolve")))
@@ -212,6 +240,16 @@ def build_parser() -> argparse.ArgumentParser:
     help_command = _command(commands, ("help",))
     help_command.add_argument(
         "topic", nargs="*", metavar="COMMAND", help="the command to show, for example: quarantine"
+    )
+    config = _command(commands, ("config",))
+    config_commands = config.add_subparsers(dest="config_command", metavar="init|show")
+    _add_format(_command(config_commands, ("config", "init")))
+    show = _add_format(_command(config_commands, ("config", "show")))
+    show.add_argument(
+        "--effective", action="store_true", help="show every setting, not only the file's own"
+    )
+    show.add_argument(
+        "--explain", action="store_true", help="name the source of each value: default or user"
     )
     mcp = _command(commands, ("mcp",))
     mcp_commands = mcp.add_subparsers(dest="mcp_command", metavar="serve")
@@ -302,6 +340,7 @@ def _usage_of(root: argparse.ArgumentParser, arguments: argparse.Namespace) -> s
         getattr(arguments, "command", None),
         getattr(arguments, "quarantine_command", None),
         getattr(arguments, "mcp_command", None),
+        getattr(arguments, "config_command", None),
     )
     path = tuple(name for name in names if name)
     return command_parsers(root)[path].format_usage()
@@ -316,6 +355,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     interrupts: InterruptScope,
     *,
     serve_mcp: Callable[[], int] | None = None,
+    settings_admin: SettingsAdminFactory | None = None,
+    run_listing: RunListingFactory | None = None,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -331,8 +372,15 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if early is not None:
         return early
     out = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
-    if arguments.command == "mcp":
-        return _mcp(arguments, _usage_of(parser, arguments), serve_mcp, stdout, stderr)
+    without_services = {
+        "mcp": lambda: _mcp(arguments, _usage_of(parser, arguments), serve_mcp, stdout, stderr),
+        "config": lambda: _config(
+            arguments, _usage_of(parser, arguments), settings_admin, out, stderr
+        ),
+        "list": lambda: _list(arguments, run_listing, out, stderr),
+    }
+    if arguments.command in without_services:
+        return without_services[arguments.command]()
     if arguments.command == "quarantine":
         refused = _quarantine_refusal(arguments)
         if refused is not None:
@@ -379,6 +427,61 @@ def _quarantine_refusal(arguments: argparse.Namespace) -> _Refused | None:
         message = "--confirm is only meaningful together with --release"
         return _Refused(refusal(message), show_usage=False)
     return None
+
+
+def _config(
+    arguments: argparse.Namespace,
+    usage: str,
+    settings_admin: SettingsAdminFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """Show the account's settings; no run services are built, so a broken store cannot stop it."""
+    if arguments.config_command not in {"init", "show"}:
+        message = "config needs a subcommand: init or show"
+        return _refuse(stdout, stderr, refusal(message), usage=usage)
+
+    def run() -> int:
+        if settings_admin is None:
+            message = "settings: the settings commands are not available in this build"
+            raise SettingsError(message)
+        admin = settings_admin()
+        if arguments.config_command == "init":
+            stdout.emit(config_init_payload(admin.init()))
+        else:
+            view = admin.show(effective=arguments.effective)
+            stdout.emit(config_show_payload(view, explain=arguments.explain))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _list(
+    arguments: argparse.Namespace,
+    run_listing: RunListingFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """List the stored runs; no run services are built, so a broken store cannot hide the cause."""
+
+    def run() -> int:
+        if run_listing is None:
+            message = "run store: listing is not available in this build"
+            raise RunStoreError(message)
+        lister = run_listing()
+        try:
+            listing = lister.recent(
+                state=arguments.state,
+                provider=arguments.provider,
+                task_type=arguments.task,
+                limit=arguments.limit,
+            )
+        except ListLimitError as error:
+            return _refuse(stdout, stderr, refusal(str(error)))
+        stdout.emit(list_payload(listing, _utc))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
 
 
 def _mcp(

@@ -21,7 +21,7 @@ MCP_UNAVAILABLE = Failure(
 INTERRUPTED = Failure(
     FailureKind.FAILURE,
     "INTERRUPTED",
-    "interrupted; if a run was created, find it with 'agentsd status'",
+    "interrupted; if a run was created, find it with 'agentsd list'",
 )
 
 CLI_CODES = frozenset({"VERSION_UNKNOWN", "MCP_UNAVAILABLE", "INTERRUPTED", "NO_STORED_REPORT"})

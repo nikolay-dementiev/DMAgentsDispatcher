@@ -73,6 +73,21 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_the_commands_that_read_the_account_are_documented_in_the_usage_section(self) -> None:
+        """`list`, `config init` and `config show`, with the settings that bound `list`."""
+        usage = self.text.split("## Usage", 1)[1]
+        for phrase in (
+            "agentsd list ",
+            "agentsd config init",
+            "agentsd config show",
+            "--effective",
+            "--explain",
+            "public.list_default_items",
+            "public.list_max_items",
+            "never overwrites",
+        ):
+            self.assertIn(phrase, usage, msg=phrase)
+
     def test_the_limits_of_the_account_checks_are_stated(self) -> None:
         """What the login and quota looks cannot promise is written down."""
         for phrase in (
