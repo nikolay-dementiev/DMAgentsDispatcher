@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from agents_dispatcher.application.errors import DecisionLogError
+from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
 from agents_dispatcher.application.settings import SettingsError
 from tests.support.cli_book import Book, invoke
 from tests.support.run_spies import RUN_ID
@@ -71,8 +71,18 @@ class CommandActionTests(unittest.TestCase):
         book.actions.error = DecisionLogError("cannot write the work log /x: disk full")
         outcome = invoke(["status", ID], book)
         self.assertIn("disk full", outcome.stderr, msg="the cause is shown")
-        self.assertIn("not logged", outcome.stderr, msg="said plainly")
+        self.assertIn("work log could not be updated", outcome.stderr, msg="said plainly")
         self.assertEqual(outcome.code, 0, msg="the command's own exit code stands")
+
+    def test_any_failure_of_the_log_is_told_and_never_a_traceback(self) -> None:
+        """An error of a kind nobody listed still leaves the answer standing."""
+        for error in (OSError("no such zone file"), ValueError("bad"), WorkLogError("full")):
+            with self.subTest(error=type(error).__name__):
+                book = Book()
+                book.actions.error = error
+                outcome = invoke(["status", ID], book)
+                self.assertEqual(outcome.code, 0, msg="the answer stands")
+                self.assertIn("work log could not be updated", outcome.stderr, msg="told")
 
 
 if __name__ == "__main__":

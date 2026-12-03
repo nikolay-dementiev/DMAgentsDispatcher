@@ -202,6 +202,19 @@ class SupervisorRunTests(SupervisorCase):
 class FaultRecordingTests(SupervisorCase):
     """A supervisor that gives up says why in the run row before it exits."""
 
+    def test_a_work_log_that_cannot_be_written_is_the_recorded_fault_not_a_traceback(self) -> None:
+        """A link planted in place of the run's folder: the run fails cleanly and says why."""
+        runs = self.root / "state" / "logs" / "runs"
+        runs.mkdir(parents=True, mode=0o700)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (runs / self.run_id.value).symlink_to(elsewhere)
+        done = self.run_supervisor()
+        self.assertNotEqual(done.returncode, 0, msg="the supervisor failed")
+        self.assertNotIn("Traceback", done.stderr, msg="a clean failure, not an uncaught error")
+        self.assertIn("work log", str(self.store.get(self.run_id).fault), msg="cause in the row")
+        self.assertEqual(list(elsewhere.iterdir()), [], msg="nothing was written through the link")
+
     def test_a_missing_worker_executable_is_recorded_as_the_fault(self) -> None:
         """The cause is a settings message that names the executable."""
         (self.bin / "claude").unlink()
