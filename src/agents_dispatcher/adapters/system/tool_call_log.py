@@ -39,7 +39,7 @@ class WorkToolCallLog:
             "tool.call",
             run_id=run_id.value,
             data={
-                "name": call.name,
+                "name": excerpt_of(call.name, self._excerpt_bytes, self._patterns),
                 "detail": excerpt_of(call.detail, self._excerpt_bytes, self._patterns),
                 "failed": call.failed,
             },

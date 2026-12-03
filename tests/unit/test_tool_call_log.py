@@ -50,6 +50,12 @@ class ToolCallLogTests(unittest.TestCase):
         self.assertEqual(record["result"]["exit_code"], 0, msg="the exit code")
         self.assertEqual(record["result"]["output_bytes"], 4, msg="the size of the whole output")
 
+    def test_the_name_of_a_tool_is_bound_too_because_the_worker_chooses_it(self) -> None:
+        """A name of a million characters must not become a record of a million characters."""
+        self.calls.record(RUN, ToolCall("n" * 100_000, "ls", 0, "", failed=False))
+        (record,) = self.records()
+        self.assertLessEqual(len(record["data"]["name"]), 40, msg="the name is cut to the bound")
+
     def test_a_failed_call_is_a_warning(self) -> None:
         """A reader scanning for trouble finds failed calls by level."""
         self.calls.record(RUN, ToolCall("Bash", "false", 1, "", failed=True))
