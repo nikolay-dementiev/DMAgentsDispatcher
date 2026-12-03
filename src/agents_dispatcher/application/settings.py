@@ -121,6 +121,12 @@ class Settings:
     public_list_default_items: int
     public_list_max_items: int
     logging_directory: str
+    logging_level: str
+    logging_excerpt_bytes: int
+    logging_rotate_bytes: int
+    logging_retention_days: int
+    logging_display_time_zone: str
+    logging_redaction_patterns: tuple[str, ...]
     provider_hosts: Mapping[str, tuple[str, ...]]
     proxy_ports: tuple[int, ...]
     read_deny: tuple[str, ...]

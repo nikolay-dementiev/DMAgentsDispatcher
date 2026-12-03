@@ -11,7 +11,9 @@ import tomllib
 from collections.abc import Callable, Mapping
 from importlib import resources
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from agents_dispatcher.adapters.system.log_excerpt import compile_patterns
 from agents_dispatcher.application.settings import (
     InvalidSettingsError,
     McpSettings,
@@ -154,6 +156,12 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         logging_directory=_resolve(
             account_home, store, "logging.directory", str(checked["logging.directory"])
         ),
+        logging_level=str(checked["logging.level"]),
+        logging_excerpt_bytes=int(str(checked["logging.excerpt_bytes"])),
+        logging_rotate_bytes=int(str(checked["logging.rotate_bytes"])),
+        logging_retention_days=int(str(checked["logging.retention_days"])),
+        logging_display_time_zone=str(checked["logging.display_time_zone"]),
+        logging_redaction_patterns=tuple(_strings(checked["logging.redaction_patterns"])),
         provider_hosts=_provider_hosts(checked),
         proxy_ports=tuple(_ints(checked["proxy.ports"])),
         read_deny=tuple(_strings(checked["sandbox.read_deny"])),
@@ -536,6 +544,35 @@ def _path_list(key: str, value: object) -> object:
     return value
 
 
+def _log_level(key: str, value: object) -> object:
+    """Accept one of the four levels of the work log."""
+    if value not in ("debug", "info", "warning", "error"):
+        raise _error(key, "must be debug, info, warning or error")
+    return value
+
+
+def _time_zone(key: str, value: object) -> object:
+    """Accept an IANA zone name, or the empty string for the zone of this machine."""
+    if not isinstance(value, str):
+        raise _error(key, "must be a zone name or an empty string")
+    if value:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+            raise _error(key, f"{value!r} is not a zone this machine knows: {error}") from error
+    return value
+
+
+def _redaction_patterns(key: str, value: object) -> object:
+    """Accept a list of strings that are all regular expressions."""
+    items = _path_list(key, value)
+    try:
+        compile_patterns(_strings(items))
+    except ValueError as error:
+        raise _error(key, str(error)) from error
+    return items
+
+
 def _hosts(key: str, value: object) -> object:
     """Accept a non-empty list of unique host names."""
     items = _path_list(key, value)
@@ -699,6 +736,12 @@ _VALIDATORS: Mapping[str, Validator] = {
     "public.list_max_items": _positive_int,
     "security.input_bytes": _positive_int,
     "logging.directory": _path,
+    "logging.level": _log_level,
+    "logging.excerpt_bytes": _positive_int,
+    "logging.rotate_bytes": _positive_int,
+    "logging.retention_days": _positive_int,
+    "logging.display_time_zone": _time_zone,
+    "logging.redaction_patterns": _redaction_patterns,
     "proxy.ports": _ports,
     "proxy.providers.anthropic.hosts": _hosts,
     "proxy.providers.openai.hosts": _hosts,
