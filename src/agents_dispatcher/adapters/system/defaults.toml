@@ -101,6 +101,17 @@ retention_days = 30
 # The zone of the local time in a record and of the date in a daily file name: an IANA zone name
 # such as "Europe/Kyiv", or "" for the zone of this machine.
 display_time_zone = ""
+# What a record that cannot be written means: "fail_closed" refuses a new start and stops an
+# active run with LOG_UNAVAILABLE; "buffered_active" lets an already active run go on while a
+# durable outbox holds its records, for at most `buffered_active_s` seconds and `outbox_bytes`
+# bytes, and never lets a new process start.
+failure_policy = "fail_closed"
+# How long an active run may go on with records held in the outbox, in seconds.
+buffered_active_s = "5"
+# The most bytes the outbox holds for one run.
+outbox_bytes = 67108864
+# How many held records are written back in one batch once the log works again.
+delivery_batch_records = 128
 # A value that matches one of these regular expressions is replaced in an excerpt.
 redaction_patterns = [
     'sk-[A-Za-z0-9_-]{16,}',

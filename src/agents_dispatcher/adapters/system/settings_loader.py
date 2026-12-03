@@ -162,6 +162,10 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         logging_retention_days=int(str(checked["logging.retention_days"])),
         logging_display_time_zone=str(checked["logging.display_time_zone"]),
         logging_redaction_patterns=tuple(_strings(checked["logging.redaction_patterns"])),
+        logging_failure_policy=str(checked["logging.failure_policy"]),
+        logging_buffered_active_s=float(str(checked["logging.buffered_active_s"])),
+        logging_outbox_bytes=int(str(checked["logging.outbox_bytes"])),
+        logging_delivery_batch_records=int(str(checked["logging.delivery_batch_records"])),
         provider_hosts=_provider_hosts(checked),
         proxy_ports=tuple(_ints(checked["proxy.ports"])),
         read_deny=tuple(_strings(checked["sandbox.read_deny"])),
@@ -551,6 +555,13 @@ def _log_level(key: str, value: object) -> object:
     return value
 
 
+def _failure_policy(key: str, value: object) -> object:
+    """Accept one of the two policies for a work log that cannot be written."""
+    if value not in ("fail_closed", "buffered_active"):
+        raise _error(key, "must be fail_closed or buffered_active")
+    return value
+
+
 def _time_zone(key: str, value: object) -> object:
     """Accept an IANA zone name, or the empty string for the zone of this machine."""
     if not isinstance(value, str):
@@ -742,6 +753,10 @@ _VALIDATORS: Mapping[str, Validator] = {
     "logging.retention_days": _positive_int,
     "logging.display_time_zone": _time_zone,
     "logging.redaction_patterns": _redaction_patterns,
+    "logging.failure_policy": _failure_policy,
+    "logging.buffered_active_s": _seconds,
+    "logging.outbox_bytes": _positive_int,
+    "logging.delivery_batch_records": _positive_int,
     "proxy.ports": _ports,
     "proxy.providers.anthropic.hosts": _hosts,
     "proxy.providers.openai.hosts": _hosts,

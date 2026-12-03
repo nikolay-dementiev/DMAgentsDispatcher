@@ -127,6 +127,10 @@ class Settings:
     logging_retention_days: int
     logging_display_time_zone: str
     logging_redaction_patterns: tuple[str, ...]
+    logging_failure_policy: str
+    logging_buffered_active_s: float
+    logging_outbox_bytes: int
+    logging_delivery_batch_records: int
     provider_hosts: Mapping[str, tuple[str, ...]]
     proxy_ports: tuple[int, ...]
     read_deny: tuple[str, ...]
