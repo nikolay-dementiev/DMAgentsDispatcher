@@ -185,6 +185,18 @@ class LoggedLayerTests(LookCase):
             msg="the gap is said",
         )
 
+    def test_a_record_the_cleanup_could_not_write_is_a_note_of_the_result(self) -> None:
+        """The run is settled, but the records that were lost are not lost silently."""
+        self.answer = CleanupResult(
+            CleanupVerdict.OBSERVED_EMPTY, 1, (), (), (), frozenset(), log_faults=("log is full",)
+        )
+        found = self.look().look(RUN_ID)
+        self.assertEqual(
+            found.notes,
+            ("a record of the cleanup could not be written: log is full",),
+            msg="the lost record is said",
+        )
+
     def test_without_a_reader_the_facts_carry_no_logged_processes(self) -> None:
         """The layer is simply absent."""
         self.look().look(RUN_ID)

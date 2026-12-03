@@ -77,7 +77,13 @@ class QuarantineLook:
             survivors=result.unresolved(),
             unreadable=tuple(f"pid {key.pid}" for key in result.unreadable),
             residual=tuple(f"pid {key.pid}" for key in result.residual),
-            notes=notes,
+            notes=(
+                *notes,
+                *(
+                    f"a record of the cleanup could not be written: {fault}"
+                    for fault in result.log_faults
+                ),
+            ),
         )
 
     def _facts(self, run: StoredRun, bound: float) -> RunFacts:
