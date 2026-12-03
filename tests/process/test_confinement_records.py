@@ -128,6 +128,34 @@ class ConfinementRecordsTests(ConfinementCase):
             self.execute(f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x')")
         self.assertFalse(marker.exists(), msg="the worker never ran")
 
+    def test_a_shim_end_record_that_cannot_be_written_never_stops_the_cleanup(self) -> None:
+        """The log died while the run was ending: the run is still cleaned up, the fault noted."""
+        real = self.ledger
+
+        class ShimEndFails:
+            """Delegates to the real ledger, except that the shim's end cannot be written."""
+
+            def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - delegates every method
+                return getattr(real, name)
+
+            def ended(self, spec: Any, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+                if spec.component == "confinement":
+                    message = "the log is full"
+                    raise WorkLogError(message)
+                real.ended(spec, *args, **kwargs)
+
+        table = LibprocProcessTable()
+        self.starter = SubprocessStarter(
+            ShimEndFails(),
+            new_process_id=lambda: str(uuid.uuid4()),
+            start_time_of=lambda pid: start_time_of(table, pid),
+            monotonic=lambda: NOW,
+        )
+        outcome = self.execute('print("done")')
+        self.assertEqual(outcome.exit_status, 0, msg="the run went to its end")
+        note = (self.sandbox / "logs" / "supervisor.txt").read_text(encoding="utf-8")
+        self.assertIn("the log is full", note, msg="the fault is in the supervisor notes")
+
 
 class OutputSinkTests(ConfinementCase):
     """The output of the worker reaches the sink while the worker still runs."""

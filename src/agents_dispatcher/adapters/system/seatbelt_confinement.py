@@ -527,11 +527,21 @@ class SeatbeltConfinement:
         for line in self._drain(shim, deadline):
             self._record_table_look(launched, line, logs)
         try:
-            shim.wait(max(deadline - time.monotonic(), 0.05))
+            self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
         except ProcessStartError:
             shim.kill_group()
-            shim.wait(self._config.kill_wait_s + SHIM_EXIT_MARGIN_S)
+            self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
         shim.stdout.close()
+
+    def _reap(self, shim: PipedProcess, timeout_s: float, logs: Path) -> None:
+        """Wait for the shim; its end record that cannot be written is noted, never raised.
+
+        The cleanup that follows must run whatever the state of the log.
+        """
+        try:
+            shim.wait(timeout_s)
+        except WorkLogError as error:
+            self._note_log_fault(logs, error)
 
     @staticmethod
     def _drain(shim: PipedProcess, deadline: float) -> list[str]:
