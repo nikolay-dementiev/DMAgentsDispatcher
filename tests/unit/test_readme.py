@@ -60,6 +60,14 @@ class ReadmeTests(unittest.TestCase):
             "owner-only when it creates it",
             "process records",
             "write access to the log folder",
+            "logging.failure_policy",
+            "fail_closed",
+            "buffered_active",
+            "logging.buffered_active_s",
+            "logging.outbox_bytes",
+            "an outbox",
+            "LOG_UNAVAILABLE",
+            "wait` exits 18",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
         self.assertNotIn("sdk.log", self.text, msg="the old file no longer exists")

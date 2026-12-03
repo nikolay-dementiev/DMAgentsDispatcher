@@ -240,6 +240,17 @@ by default. `logging.excerpt_bytes` and the redaction patterns apply to the exce
 output, which is written by the process records of a later version; every string in the other
 records is redacted already.
 
+When the log cannot be written, `logging.failure_policy` decides. With `fail_closed` (the default)
+a command that would start a run is refused with the failure code `LOG_UNAVAILABLE` (exit code 1)
+and creates nothing; a run that is already active is stopped, its worker's process group is ended
+and the run ends with the terminal reason `LOG_UNAVAILABLE`, for which `wait` exits 18; the
+orphan sweep closes the runs it found and then reports the lost line as an error; and an MCP
+server stops and exits with an error. With `buffered_active` a run that is already active may go
+on while an outbox holds its records, for at most `logging.buffered_active_s` seconds and
+`logging.outbox_bytes` bytes (the outbox is a private file for each run in the state folder, and
+`logging.delivery_batch_records` records are written back at a time once the log works again);
+when either bound is used up the run is stopped as above. A start never uses the outbox.
+
 What is recorded today: every routing decision, started or not, written before anything is
 created (`route.decision`); every look of the account inspector (`inspection.look`: the provider,
 the kind of look, its outcome and each proxy decision as `host:port=allow` or `=refuse`, never the
