@@ -247,7 +247,7 @@ class SpyStops:
 
 
 class SpyLogGuard:
-    """A work log guard whose answer the test sets; every question lands in the journal."""
+    """A work log guard whose answer the test sets."""
 
     def __init__(self, journal: Journal) -> None:
         """Remember the journal; the log is writable at first."""
@@ -259,7 +259,6 @@ class SpyLogGuard:
     def unavailable(self, run_id: RunId) -> str | None:
         """Return the configured cause once the test has let `asked_after_calls` questions pass."""
         self.calls += 1
-        self.journal.add("log.ask")
         if self.calls <= self.asked_after_calls:
             return None
         return self.cause

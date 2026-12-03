@@ -404,7 +404,7 @@ class FailurePathTests(unittest.TestCase):
         self.assertIn("stopped: enough", report.notes, msg="stop reason note")
 
     def test_a_log_that_cannot_be_written_during_the_run_stops_it_as_log_unavailable(self) -> None:
-        """The watch loop's poll asks the guard; the run is stopped, marked, and ends with its reason."""
+        """The poll asks the guard; the run is stopped, marked and ends with its own reason."""
         rig = make_rig()
         rig.guard.cause = "cannot write the work log /logs/run.log: No space left on device"
         rig.guard.asked_after_calls = 1  # the check before the launch still passed
