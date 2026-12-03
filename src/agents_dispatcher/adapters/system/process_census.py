@@ -16,6 +16,7 @@ from agents_dispatcher.domain.attribution import ProcessRow
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 
 MARKER_ENV = "AGENTSD_RUN_ID"
+PROCESS_ID_ENV = "AGENTSD_PROCESS_ID"
 ENVIRONMENT_READS = 6  # a process in the middle of its exec refuses its environment for a moment
 ENVIRONMENT_PAUSE_S = 0.002
 
@@ -99,6 +100,7 @@ class LibprocCensus:
         if isinstance(basics, Absence):
             return _Skipped.OUTSIDE
         environment = self._environment(pid)
+        environment_read = environment is not None
         if environment is None:
             if self._ended(pid):
                 return _Skipped.OUTSIDE
@@ -127,6 +129,8 @@ class LibprocCensus:
             open_paths=files,
             descriptors=basics.descriptor_count,
             paths_denied=denied,
+            process_id=environment.get(PROCESS_ID_ENV),
+            environment_read=environment_read,
         )
 
     def _environment(self, pid: int) -> dict[str, str] | None:
