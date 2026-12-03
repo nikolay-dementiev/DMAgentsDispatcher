@@ -9,15 +9,16 @@ never passed. Every feature that would reach beyond the brief or the proxy is di
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
-from agents_dispatcher.application.errors import LaunchError
+from agents_dispatcher.application.errors import LaunchError, ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
     ExecutionOutcome,
     PreparedWorkspace,
+    ProcessSpec,
+    ProcessStarter,
     WorkerCommand,
     WorkerInvocation,
     WorkerOutcome,
@@ -59,13 +60,14 @@ _FIXED_FLAGS = (
 class CodexWorker:
     """A `Worker` over the Codex command-line tool."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the account identity, the bound and the starter are separate facts
         self,
         executable: str,
         home: str,
         user: str,
         *,
         kept_bytes: int,
+        starter: ProcessStarter,
         path: str = DEFAULT_PATH,
     ) -> None:
         """Keep the executable, the real home and user name and PATH.
@@ -75,6 +77,7 @@ class CodexWorker:
         """
         self._executable = executable
         self._kept_bytes = kept_bytes
+        self._starter = starter
         self._home = home
         self._user = user
         self._path = path
@@ -82,21 +85,22 @@ class CodexWorker:
     def cli_version(self) -> str:
         """Return the installed version; raise `RuntimeError` when it cannot be read."""
         try:
-            completed = subprocess.run(  # noqa: S603 - argv array, no shell
-                [self._executable, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=VERSION_TIMEOUT_S,
-                check=False,
+            completed = self._starter.run(
+                ProcessSpec(
+                    component="codex",
+                    argv=(self._executable, "--version"),
+                    timeout_s=VERSION_TIMEOUT_S,
+                )
             )
-        except (OSError, subprocess.SubprocessError) as error:
+        except ProcessStartError as error:
             message = f"cannot run {self._executable} --version: {error}"
             raise RuntimeError(message) from error
-        match = _VERSION.match(completed.stdout)
+        stdout = completed.stdout.decode("utf-8", errors="replace")
+        match = _VERSION.match(stdout)
         if completed.returncode != 0 or match is None:
             message = (
                 f"cannot read the version of {self._executable}: "
-                f"exit {completed.returncode}, output {completed.stdout.strip()[:200]!r}"
+                f"exit {completed.returncode}, output {stdout.strip()[:200]!r}"
             )
             raise RuntimeError(message)
         return match.group(1)

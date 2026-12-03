@@ -48,7 +48,7 @@ from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import WorkLog, WorkLogGuard, work_log_for
 from agents_dispatcher.application.account_gates import AccountReader, ProviderAccountGate
 from agents_dispatcher.application.account_watch import ProviderAccountWatch
-from agents_dispatcher.application.ports import StopPoll, Worker
+from agents_dispatcher.application.ports import ProcessStarter, StopPoll, Worker
 from agents_dispatcher.application.routing import AccountGate
 from agents_dispatcher.application.run_task import RunTask
 from agents_dispatcher.application.settings import Settings, SettingsError
@@ -106,10 +106,11 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
     )
     clock = SuspendInclusiveClock()
     proxy = ConnectAllowlistProxy(proxy_config(settings, provider))
+    starter = build_process_starter(settings, work_log)
     task = RunTask(
-        workspace=GitWorkspace(settings.run_area_path, build_process_starter(settings, work_log)),
+        workspace=GitWorkspace(settings.run_area_path, starter),
         egress=proxy,
-        worker=build_worker(settings, environment, provider, executable),
+        worker=build_worker(settings, environment, provider, executable, starter),
         confinement=SeatbeltConfinement(
             ConfinementConfig(
                 denied_reads=denied_read_paths(settings, provider),
@@ -149,7 +150,11 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
 
 
 def build_worker(
-    settings: Settings, environment: WorkerEnvironment, provider: str, executable: str
+    settings: Settings,
+    environment: WorkerEnvironment,
+    provider: str,
+    executable: str,
+    starter: ProcessStarter,
 ) -> Worker:
     """Return the worker adapter of the implementation that runs `provider`."""
     implementation = settings.providers[provider].implementation
@@ -165,6 +170,7 @@ def build_worker(
         home=environment.account_home,
         user=environment.account_user,
         kept_bytes=settings.public_summary_bytes,
+        starter=starter,
         path=environment.path,
     )
 
