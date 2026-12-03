@@ -26,6 +26,7 @@ from agents_dispatcher.domain.attribution import (
     Attributed,
     Attribution,
     ProcessRow,
+    Refusal,
     RunFacts,
     attribute,
 )
@@ -89,6 +90,7 @@ class ContainmentCleanup:
     def run(self, facts: RunFacts) -> CleanupResult:
         """Repeat rounds until the run is observed empty or `cleanup_rounds` rounds are spent."""
         self._faults = []
+        reported: set[Refusal] = set()
         remembered = facts.remembered
         empty_streak = 0
         killed: list[ProcessKey] = []
@@ -101,6 +103,7 @@ class ContainmentCleanup:
             last = attribute(snapshot.rows, replace(facts, remembered=remembered))
             remembered = last.remembered
             self._observe(facts.marker, number, snapshot.rows, last)
+            self._refuse(facts.marker, last, reported)
             if not last.found:
                 empty_streak = empty_streak + 1 if snapshot.complete else 0
                 if empty_streak >= self._settings.empty_rounds:
@@ -148,6 +151,17 @@ class ContainmentCleanup:
         except DecisionLogError as error:
             self._faults.append(str(error))
         return result
+
+    def _refuse(self, marker: str, seen: Attribution, reported: set[Refusal]) -> None:
+        """Write each refusal of the look that was not written yet; a fault is kept, not raised."""
+        for refusal in seen.refusals:
+            if refusal in reported:
+                continue
+            reported.add(refusal)
+            try:
+                self._observer.refused(marker, refusal)
+            except DecisionLogError as error:
+                self._faults.append(str(error))
 
     def _observe(
         self, marker: str, number: int, rows: Iterable[ProcessRow], seen: Attribution

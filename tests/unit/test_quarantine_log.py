@@ -12,7 +12,8 @@ from agents_dispatcher.adapters.system.decision_log import (
 )
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.application.errors import DecisionLogError
-from agents_dispatcher.application.ports import Refusal, Sighting, SignalResult
+from agents_dispatcher.application.ports import Sighting, SignalResult
+from agents_dispatcher.domain.attribution import Refusal
 from agents_dispatcher.domain.process import ProcessKey
 from tests.support.run_spies import RUN_ID
 from tests.support.work_log import make_work_log, read_records

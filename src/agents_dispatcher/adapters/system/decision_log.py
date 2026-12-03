@@ -11,7 +11,8 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
 from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
-from agents_dispatcher.application.ports import Refusal, Sighting, SignalResult
+from agents_dispatcher.application.ports import Sighting, SignalResult
+from agents_dispatcher.domain.attribution import Refusal
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.routing import (
     Decision,

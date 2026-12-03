@@ -4,7 +4,7 @@ import unittest
 
 from agents_dispatcher.application.containment import CleanupVerdict, ContainmentCleanup
 from agents_dispatcher.application.settings import ObservationSettings
-from agents_dispatcher.domain.attribution import RunFacts
+from agents_dispatcher.domain.attribution import LoggedProcess, RunFacts
 from agents_dispatcher.domain.process import ProcessKey
 from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.clock import FakeClock
@@ -18,7 +18,7 @@ LATER = 1001.0
 EARLIER = 900.0
 
 
-def facts() -> RunFacts:
+def facts(logged: tuple[LoggedProcess, ...] = (), boot_id: str | None = None) -> RunFacts:
     """Build the facts of run-1: shim 100 started at 1000.0 and leads group 100."""
     return RunFacts(
         marker=MARKER,
@@ -29,6 +29,8 @@ def facts() -> RunFacts:
         protected_pids=frozenset({0, 1, 4242}),
         protected_keys=frozenset(),
         path_until=None,
+        logged=logged,
+        boot_id=boot_id,
     )
 
 
@@ -277,3 +279,22 @@ class ObserverTests(unittest.TestCase):
         result = cleanup_over(world, observer=SpyCleanupObserver(broken=True)).run(facts())
         self.assertEqual(world.signals, [("STOP", 200), ("KILL", 200)], msg="still signalled")
         self.assertIn("the log is full", " ".join(result.log_faults), msg="the fault is reported")
+
+
+class RefusalTests(unittest.TestCase):
+    """A logged process that does not match is left alone, and the log says so once."""
+
+    def test_a_mismatch_is_written_once_however_many_rounds_look_at_it(self) -> None:
+        """The same pid, the same reason: one record, and no signal."""
+        world = FakeWorld()
+        world.add(FakeProcess(key=ProcessKey(300, LATER), pgid=300))
+        observer = SpyCleanupObserver()
+        entry = LoggedProcess(pid=300, start_time=LATER, boot_id="boot", process_id="p-1")
+        result = cleanup_over(world, observer=observer).run(facts((entry,), "boot"))
+        self.assertEqual(
+            [(refusal.pid, refusal.reason) for _marker, refusal in observer.refusals],
+            [(300, "the process id differs")],
+            msg="one refusal, with the part that did not match",
+        )
+        self.assertEqual(world.signals, [], msg="a refused process is never signalled")
+        self.assertGreater(result.rounds, 1, msg="and the cleanup looked more than once")

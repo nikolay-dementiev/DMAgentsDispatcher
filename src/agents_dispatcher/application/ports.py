@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
-from agents_dispatcher.domain.attribution import ProcessRow
+from agents_dispatcher.domain.attribution import ProcessRow, Refusal
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.routing import (
     Decision,
@@ -698,15 +698,6 @@ class Sighting:
     pgid: int
     start_time: float
     sources: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class Refusal:
-    """A logged process that the cleanup would not signal, and the reason."""
-
-    pid: int
-    start_time: float | None
-    reason: str
 
 
 class CleanupObserver(Protocol):

@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 
 from agents_dispatcher.application.errors import DecisionLogError
-from agents_dispatcher.application.ports import Refusal, Sighting, SignalResult
+from agents_dispatcher.application.ports import Sighting, SignalResult
+from agents_dispatcher.domain.attribution import Refusal
 from agents_dispatcher.domain.process import ProcessKey
 
 
