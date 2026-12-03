@@ -22,15 +22,19 @@ from agents_dispatcher.application.containment import CleanupResult, CleanupVerd
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
+    BootIdentity,
     FinishRecord,
+    LoggedProcesses,
     ProcessIdentity,
+    ProcessLogReader,
     SignalResult,
 )
-from agents_dispatcher.domain.attribution import Attributed, RunFacts, Source
+from agents_dispatcher.domain.attribution import Attributed, LoggedProcess, RunFacts, Source
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
 from tests.support.confinement_kit import nobody_protected, real_cleanup
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.logged_kit import FixedBoot, FixedReader
 from tests.support.narrow import present
 from tests.support.routing import ROUTING
 from tests.support.start_times import start_time_of
@@ -178,7 +182,13 @@ class OrphanSweepTests(HardTimeoutCase):
             fail_closed=fail_closed,
         )
 
-    def sweeper_using(self, containment: Callable[[RunFacts], CleanupResult]) -> OrphanSweeper:
+    def sweeper_using(
+        self,
+        containment: Callable[[RunFacts], CleanupResult],
+        *,
+        logged: ProcessLogReader | None = None,
+        boot: BootIdentity | None = None,
+    ) -> OrphanSweeper:
         """Build the sweeper under test over this cleanup instead of the real one."""
         return OrphanSweeper(
             self.store,
@@ -192,6 +202,8 @@ class OrphanSweepTests(HardTimeoutCase):
             protected=nobody_protected,
             notify=self.notices.append,
             residuals=self.residuals,
+            logged=logged,
+            boot=boot,
         )
 
     def test_a_dead_run_with_a_process_that_cannot_be_ended_is_quarantined_not_orphaned(
@@ -239,6 +251,31 @@ class OrphanSweepTests(HardTimeoutCase):
         self.assertTrue(
             any("the SDK log could not be written: disk full" in note for note in notes),
             msg="the lost record is a note of the report, after the run was closed",
+        )
+
+    def test_the_cleanup_is_given_the_logged_processes_and_a_gap_in_the_log_is_a_note(self) -> None:
+        """The run's own log is read before the cleanup, and what was missing is said."""
+        self.register(None)
+        seen: list[RunFacts] = []
+
+        def capture(facts: RunFacts) -> CleanupResult:
+            seen.append(facts)
+            return CleanupResult(CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset())
+
+        entry = LoggedProcess(pid=300, start_time=5.0, boot_id="boot-1", process_id="p-1")
+        sweeper = self.sweeper_using(
+            capture,
+            logged=FixedReader(LoggedProcesses((entry,), "run.log line 2 is not a record")),
+            boot=FixedBoot("boot-1"),
+        )
+        sweeper.close_if_orphaned(self.run_id)
+        self.assertEqual(
+            (seen[0].logged, seen[0].boot_id), ((entry,), "boot-1"), msg="the layer is fed"
+        )
+        notes = json.loads(str(self.store.get(self.run_id).report_json))["notes"]
+        self.assertTrue(
+            any("could not be read whole: run.log line 2" in note for note in notes),
+            msg="the gap is a note of the report",
         )
 
     def test_a_dead_run_whose_table_could_not_be_shown_empty_is_quarantined_without_survivors(

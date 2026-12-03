@@ -28,7 +28,14 @@ from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun
 from agents_dispatcher.application.cleanup_notes import held_notes
 from agents_dispatcher.application.containment import CleanupResult, CleanupVerdict
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
-from agents_dispatcher.application.ports import FinishRecord, OwnerWatch, ResidualLog
+from agents_dispatcher.application.logged_facts import with_logged
+from agents_dispatcher.application.ports import (
+    BootIdentity,
+    FinishRecord,
+    OwnerWatch,
+    ProcessLogReader,
+    ResidualLog,
+)
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import RunId, RunReport, RunState, Survivor, TerminalReason
@@ -146,6 +153,8 @@ class OrphanSweeper:
         notify: Callable[[str], None],
         residuals: ResidualLog,
         fail_closed: bool = True,
+        logged: ProcessLogReader | None = None,
+        boot: BootIdentity | None = None,
     ) -> None:
         """Keep the store, the process table, the owner probe, the timings and the clock.
 
@@ -168,6 +177,8 @@ class OrphanSweeper:
         self._protected = protected
         self._residuals = residuals
         self._fail_closed = fail_closed
+        self._logged = logged
+        self._boot = boot
         self._log_failures: list[str] = []
 
     def sweep(self) -> list[RunId]:
@@ -227,9 +238,13 @@ class OrphanSweeper:
         swept_at = self._epoch_s()
         bound = self._bound(run, swept_at)
         self._stop_group(run)
-        result = self._containment(self._facts(run, bound))
+        facts, read_notes = with_logged(
+            self._facts(run, bound), run.run_id, self._logged, self._boot
+        )
+        result = self._containment(facts)
         held = tuple(f"pid {key.pid}" for key in result.residual)
         notes = (
+            *read_notes,
             *self._log_held(run, held),
             *(self._log_failed(run, DecisionLogError(fault)) for fault in result.log_faults),
         )

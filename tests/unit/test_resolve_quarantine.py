@@ -17,7 +17,7 @@ from agents_dispatcher.application.quarantine_resolution import (
     ResolveQuarantine,
 )
 from agents_dispatcher.domain.routing import TaskMode
-from agents_dispatcher.domain.run import RunState, TerminalReason
+from agents_dispatcher.domain.run import RunState, Survivor, TerminalReason
 from tests.support.quarantine_spies import (
     ALIVE,
     GONE,
@@ -320,6 +320,37 @@ class ResidualTests(unittest.TestCase):
         result = rig.use_case.resolve(RUN_ID)
         self.assertIs(result.outcome, ResolutionOutcome.SETTLED, msg="settled the second time")
         self.assertIn("kept.remove", rig.journal.events, msg="and removed then")
+
+
+class LookNotesTests(unittest.TestCase):
+    """What the look could not do is shown to the person who asked for the re-check."""
+
+    NOTE = "the work log of the run could not be read whole: run.log line 1 is not a record"
+
+    def test_a_note_of_the_look_is_a_warning_when_the_run_settles(self) -> None:
+        """The run is settled, and the gap in its log is still said."""
+        rig = make_rig()
+        rig.look.answers = [AbsenceResult(empty=True, survivors=(), notes=(self.NOTE,))]
+        result = rig.use_case.resolve(RUN_ID)
+        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the settlement")
+
+    def test_a_note_of_the_look_is_a_warning_when_a_process_is_still_there(self) -> None:
+        """A run that stays held shows the gap too: the log is part of why it is held."""
+        rig = make_rig()
+        rig.look.answers = [
+            AbsenceResult(
+                empty=False, survivors=(Survivor(7, 1.0, ("logged",)),), notes=(self.NOTE,)
+            )
+        ]
+        result = rig.use_case.resolve(RUN_ID)
+        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the held run")
+
+    def test_a_note_of_the_look_is_a_warning_when_a_released_run_is_verified(self) -> None:
+        """The verification path says it as well."""
+        rig = make_rig(held_run(RunState.TERMINAL, released_at=4000.0))
+        rig.look.answers = [AbsenceResult(empty=True, survivors=(), notes=(self.NOTE,))]
+        result = rig.use_case.resolve(RUN_ID)
+        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the verification")
 
 
 class RobustnessTests(unittest.TestCase):

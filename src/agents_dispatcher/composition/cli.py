@@ -5,6 +5,7 @@ import time
 from collections.abc import Mapping
 
 from agents_dispatcher.adapters.system.account_settings import AccountSettings
+from agents_dispatcher.adapters.system.boot_identity import SystemBootIdentity
 from agents_dispatcher.adapters.system.claude_provider import ClaudeCodeProvider
 from agents_dispatcher.adapters.system.claude_worker import DEFAULT_PATH
 from agents_dispatcher.adapters.system.codex_provider import CodexProvider
@@ -25,6 +26,7 @@ from agents_dispatcher.adapters.system.package_version import PackageMetadataVer
 from agents_dispatcher.adapters.system.process_census import LibprocCensus
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.quarantine_look import QuarantineLook
+from agents_dispatcher.adapters.system.run_log_reader import RunLogProcessReader
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.settings_loader import (
     account_home_dir,
@@ -157,6 +159,8 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         FileCleanupObserver(work_log),
     ).run
     protected = live_run_identities(store)
+    logged = RunLogProcessReader(settings.logging_directory)
+    boot = SystemBootIdentity(sys.platform)
     closer = OrphanSweeper(
         store,
         table,
@@ -170,6 +174,8 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         notify=write_warning,
         residuals=FileResidualLog(work_log),
         fail_closed=settings.logging_failure_policy == "fail_closed",
+        logged=logged,
+        boot=boot,
     )
     quarantine = ResolveQuarantine(
         ledger=store,
@@ -179,6 +185,8 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
             run_area=settings.run_area_path,
             containment=cleanup,
             protected=protected,
+            logged=logged,
+            boot=boot,
         ),
         workspace=KeptSandbox(settings.run_area_path, starter),
         amender=JsonReportAmender(),

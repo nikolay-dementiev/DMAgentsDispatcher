@@ -9,10 +9,16 @@ from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.quarantine_look import QuarantineLook
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.application.containment import CleanupResult, CleanupVerdict
-from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, ProcessIdentity
-from agents_dispatcher.domain.attribution import Attributed, RunFacts, Source
+from agents_dispatcher.application.ports import (
+    AcceptedRun,
+    FinishRecord,
+    LoggedProcesses,
+    ProcessIdentity,
+)
+from agents_dispatcher.domain.attribution import Attributed, LoggedProcess, RunFacts, Source
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
+from tests.support.logged_kit import FixedBoot, FixedReader
 from tests.support.routing import ROUTING
 from tests.support.run_spies import RUN_ID
 
@@ -146,5 +152,40 @@ class ResultTests(LookCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
+class LoggedLayerTests(LookCase):
+    """What a look gives the cleanup from the work log, and what it says when the log is short."""
+
+    def look_with(
+        self, processes: tuple[LoggedProcess, ...], problem: str | None
+    ) -> QuarantineLook:
+        """Build the look over a reader that returns `processes` and a boot that is known."""
+        return QuarantineLook(
+            self.store,
+            LibprocProcessTable(),
+            run_area=str(self.run_area),
+            containment=self.cleanup,
+            protected=lambda _marker: frozenset(),
+            logged=FixedReader(LoggedProcesses(processes, problem)),
+            boot=FixedBoot("boot-1"),
+        )
+
+    def test_the_cleanup_is_given_the_logged_processes_and_the_boot_that_runs_now(self) -> None:
+        """Both are in the facts it works from."""
+        entry = LoggedProcess(pid=300, start_time=5.0, boot_id="boot-1", process_id="p-1")
+        self.look_with((entry,), None).look(RUN_ID)
+        self.assertEqual(self.seen[0].logged, (entry,), msg="the logged processes")
+        self.assertEqual(self.seen[0].boot_id, "boot-1", msg="the running boot")
+
+    def test_a_log_that_could_not_be_read_whole_is_a_note_of_the_result(self) -> None:
+        """The caller is told; the log adds what was read and nothing more."""
+        found = self.look_with((), "run.log line 3 is not a record").look(RUN_ID)
+        self.assertEqual(
+            found.notes,
+            ("the work log of the run could not be read whole: run.log line 3 is not a record",),
+            msg="the gap is said",
+        )
+
+    def test_without_a_reader_the_facts_carry_no_logged_processes(self) -> None:
+        """The layer is simply absent."""
+        self.look().look(RUN_ID)
+        self.assertEqual((self.seen[0].logged, self.seen[0].boot_id), ((), None), msg="empty")
