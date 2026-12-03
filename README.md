@@ -261,7 +261,7 @@ written stops the start with `LOG_UNAVAILABLE`.
 
 #### Processes, tool calls and the reaper
 
-- **Processes.** Every process the SDK starts has three records. `process.start` is written
+- **Processes.** The process records: every process the SDK starts has three. `process.start` is written
   before the process exists, with its argument vector (each element cut at
   `logging.argv_element_bytes`, redacted) and its process id, a UUID that the process finds in
   its environment as `AGENTSD_PROCESS_ID`. Under the default `fail_closed` policy a process whose
