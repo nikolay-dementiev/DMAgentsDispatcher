@@ -64,7 +64,7 @@ def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.s
             version=version,
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
-            log=FileMcpLog(work_log_for(settings), lambda text: _show(stderr, text)),
+            log=FileMcpLog(work_log_for(settings, caller="mcp"), lambda text: _show(stderr, text)),
             shutdown=shutdown,
         )
     if code != 0:

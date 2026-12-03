@@ -76,6 +76,38 @@ class RealCliCase(BackgroundCase):
         )
 
 
+class ActionRecordTests(RealCliCase):
+    """The commands leave their trace in the account's work log."""
+
+    def records(self) -> list[dict[str, object]]:
+        """Return every record of the account's daily files."""
+        folder = Path(self.settings().logging_directory)
+        lines = [
+            line
+            for path in sorted(folder.glob("agentsd-*.log"))
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        return [json.loads(line) for line in lines]
+
+    def test_a_start_and_a_status_are_recorded_by_the_cli_with_its_caller(self) -> None:
+        """The command, the run, the exit code and who called."""
+        run_id = self.start_run()
+        self.running(run_id)
+        self.run_cli("status", run_id)
+        actions = [r for r in self.records() if r["action"] == "cli.command"]
+        commands = [(r["data"]["command"], r["data"]["exit_code"]) for r in actions]  # type: ignore[index]
+        self.assertIn(("start", 0), commands, msg="the start is recorded")
+        self.assertIn(("status", 0), commands, msg="the status is recorded")
+        self.assertEqual(
+            {r["author"]["caller"] for r in actions},  # type: ignore[index]
+            {"cli"},
+            msg="the caller is the command line",
+        )
+        self.assertNotIn(skeleton.TASK, json.dumps(self.records()), msg="no brief in any record")
+        self.run_cli("stop", run_id, "--reason", "done with the test")
+        self.supervisor_gone(run_id)
+
+
 class RunLifecycleTests(RealCliCase):
     """start, status, wait, stop and report, each seen from outside."""
 

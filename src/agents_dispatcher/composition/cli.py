@@ -2,6 +2,7 @@
 
 import sys
 import time
+from collections.abc import Mapping
 
 from agents_dispatcher.adapters.system.account_settings import AccountSettings
 from agents_dispatcher.adapters.system.claude_provider import ClaudeCodeProvider
@@ -37,6 +38,7 @@ from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import work_log_for
+from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog, run_retention
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
@@ -75,7 +77,27 @@ def main() -> int:
         serve_mcp=lambda: serve_account(build_account_services),
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
+        actions=AccountActionLog(),
     )
+
+
+class AccountActionLog:
+    """Records the commands of the real account and keeps its log folder within the retention.
+
+    The settings are read only when a command has run, so help and usage errors touch nothing. The
+    retention pass runs when a run is started, the one command that makes the log grow for a long
+    time, and says in the log what it removed.
+    """
+
+    def record(self, action: str, data: Mapping[str, object]) -> None:
+        """Write the action; a start also applies the retention."""
+        settings = load_account_settings(account_home_dir())
+        log = work_log_for(settings, caller="cli")
+        FileActionLog(log).record(action, data)
+        if str(data.get("command")) in {"start", "run"}:
+            run_retention(
+                settings.logging_directory, settings.logging_retention_days, time.time(), log
+            )
 
 
 def build_account_services() -> Services:
@@ -114,7 +136,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     user_settings: str,
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
-    work_log = work_log_for(settings)
+    work_log = work_log_for(settings, caller="cli")
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
     )
