@@ -94,6 +94,8 @@ level = "info"
 # The longest excerpt of a process output a record holds, in UTF-8 bytes. It applies to the
 # process records, which a later version writes.
 excerpt_bytes = 4096
+# One argument of a process record longer than this many bytes is cut and its size is noted.
+argv_element_bytes = 512
 # A log file that grows past this size, in bytes, is closed and a new one is started.
 rotate_bytes = 10485760
 # A log file this SDK wrote is removed when it is older than this many days.

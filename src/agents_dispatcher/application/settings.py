@@ -123,6 +123,7 @@ class Settings:
     logging_directory: str
     logging_level: str
     logging_excerpt_bytes: int
+    logging_argv_element_bytes: int
     logging_rotate_bytes: int
     logging_retention_days: int
     logging_display_time_zone: str
