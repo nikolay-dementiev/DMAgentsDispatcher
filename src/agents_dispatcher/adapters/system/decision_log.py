@@ -142,10 +142,22 @@ class FileMcpLog:
     and when a write succeeds again a `mcp.log_gap` record says how many were lost.
     """
 
-    def __init__(self, log: RecordWriter, warn: Callable[[str], None]) -> None:
-        """Remember the work log and where its own failures are shown."""
+    def __init__(
+        self,
+        log: RecordWriter,
+        warn: Callable[[str], None],
+        *,
+        on_failure: Callable[[], None] | None = None,
+    ) -> None:
+        """Remember the work log and where its own failures are shown.
+
+        `on_failure` is called for every event that cannot be written: under the `fail_closed`
+        policy the server passes its shutdown, so a server whose log is gone stops.
+        """
         self._log = log
         self._warn = warn
+        self._on_failure = on_failure
+        self.failed = False
         self._lost = 0
         self._lock = threading.Lock()
 
@@ -173,8 +185,11 @@ class FileMcpLog:
                 self._lost = 0
             except DecisionLogError as error:
                 self._lost += 1
+                self.failed = True
                 if self._lost == 1:
                     self._show(f"the MCP server log is not written: {error}")
+                if self._on_failure is not None:
+                    self._on_failure()
 
     def _show(self, text: str) -> None:
         """Show a warning; a standard error that is gone must not raise out of the log."""

@@ -58,15 +58,28 @@ def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.s
     stdio = claim_stdio()
     shutdown = threading.Event()
     with ShutdownSignals(shutdown):
+        fail_closed = settings.logging_failure_policy == "fail_closed"
+        mcp_log = FileMcpLog(
+            work_log_for(settings, caller="mcp"),
+            lambda text: _show(stderr, text),
+            on_failure=shutdown.set if fail_closed else None,
+        )
         code = serve(
             settings,
             build_services(),
             version=version,
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
-            log=FileMcpLog(work_log_for(settings, caller="mcp"), lambda text: _show(stderr, text)),
+            log=mcp_log,
             shutdown=shutdown,
         )
+        if fail_closed and mcp_log.failed:
+            stderr.write(
+                f"agentsd: error: LOG_UNAVAILABLE: the work log in {settings.logging_directory} "
+                "could not be written, so the server stopped (logging.failure_policy is "
+                "fail_closed)\n"
+            )
+            return EXIT_FAILURE
     if code != 0:
         stderr.write(
             f"agentsd: error: the MCP server ended abnormally; see the work log in "

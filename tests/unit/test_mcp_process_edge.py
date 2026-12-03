@@ -77,6 +77,38 @@ class FileMcpLogTests(unittest.TestCase):
         self.assertIn("agentsd-", self.warnings[0], msg="names the file")
 
 
+class FileMcpLogPolicyTests(unittest.TestCase):
+    """Under `fail_closed` a server whose log cannot be written is told to stop."""
+
+    def setUp(self) -> None:
+        """Make a folder that the log cannot use: a file holds its name."""
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.directory = Path(self._tmp.name) / "logs"
+        self.directory.write_text("a file where the folder should be", encoding="utf-8")
+        self.stops = 0
+
+    def stop(self) -> None:
+        """Count the calls of the stop callback."""
+        self.stops += 1
+
+    def test_a_failed_event_calls_the_stop_callback_and_marks_the_log_failed(self) -> None:
+        """The first lost event asks the server to shut down; the flag says why it ended."""
+        log = FileMcpLog(make_work_log(self.directory), lambda _text: None, on_failure=self.stop)
+        self.assertFalse(log.failed, msg="nothing failed yet")
+        log.record("TOOL", "x")
+        self.assertEqual(self.stops, 1, msg="the server was told to stop")
+        self.assertTrue(log.failed, msg="and the log remembers that it failed")
+
+    def test_a_written_event_does_not_call_the_stop_callback(self) -> None:
+        """A working log never stops the server."""
+        self.directory.unlink()
+        log = FileMcpLog(make_work_log(self.directory), lambda _text: None, on_failure=self.stop)
+        log.record("TOOL", "x")
+        self.assertEqual(self.stops, 0, msg="no stop")
+        self.assertFalse(log.failed, msg="no failure")
+
+
 class ShutdownSignalsTests(unittest.TestCase):
     """Signals set the shutdown event and nothing else."""
 
