@@ -1,0 +1,154 @@
+"""Tests of the process starter with real children: the log comes first, the end is recorded."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from datetime import UTC
+from pathlib import Path
+
+from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
+from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
+from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
+from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
+from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
+from agents_dispatcher.application.ports import ProcessSpec
+from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.start_times import start_time_of
+
+NOW = 1796205005.25
+IDENTITY = LogIdentity(process_name="agentsd", pid=4242, process_start=1796200000.5, caller=None)
+DAILY = "agentsd-2026-12-02.log"
+CHECKS_THE_LOG = (
+    "import os, sys, pathlib\n"
+    "log = pathlib.Path(sys.argv[1]).read_text()\n"
+    "print('process.start' in log, os.environ.get('AGENTSD_PROCESS_ID'))\n"
+)
+
+
+class SubprocessStarterTests(HardTimeoutCase):
+    """What a started process finds in the log and in its environment, and what it leaves."""
+
+    def setUp(self) -> None:
+        """Make a log in a temporary folder and a starter over it."""
+        super().setUp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.folder = self.root / "logs"
+        self.table = LibprocProcessTable()
+        self.starter = self.make_starter(self.folder)
+
+    def make_starter(self, folder: Path) -> SubprocessStarter:
+        """Return a starter that writes to `folder`."""
+        log = WorkLog(str(folder), UTC, 1048576, lambda: NOW, IDENTITY)
+        ledger = WorkLogProcessLedger(
+            log, argv_element_bytes=512, excerpt_bytes=64, redaction_patterns=()
+        )
+        return SubprocessStarter(
+            ledger,
+            new_process_id=lambda: str(uuid.uuid4()),
+            start_time_of=lambda pid: start_time_of(self.table, pid),
+            monotonic=time.monotonic,
+        )
+
+    def records(self) -> list[dict[str, object]]:
+        """Return every record of the daily file."""
+        path = self.folder / DAILY
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_start_record_is_on_disk_before_the_child_exists(self) -> None:
+        """The child reads the log while it runs and finds its own start record there."""
+        spec = ProcessSpec(
+            "probe", (sys.executable, "-c", CHECKS_THE_LOG, str(self.folder / DAILY))
+        )
+        result = self.starter.run(spec)
+        self.assertEqual(result.returncode, 0, msg="the child ran")
+        self.assertTrue(
+            result.stdout.decode().startswith("True "), msg="the record was there first"
+        )
+
+    def test_the_child_gets_a_fresh_process_id_each_time_and_the_record_holds_names_only(
+        self,
+    ) -> None:
+        """A UUID in `AGENTSD_PROCESS_ID`, different for two children; no value is written."""
+        spec = ProcessSpec(
+            "probe",
+            (sys.executable, "-c", CHECKS_THE_LOG, str(self.folder / DAILY)),
+            environment={"PATH": os.environ["PATH"], "SECRET_VALUE": "do-not-write-me"},
+        )
+        first = self.starter.run(spec).stdout.decode().split()[1]
+        second = self.starter.run(spec).stdout.decode().split()[1]
+        self.assertEqual(str(uuid.UUID(first)), first, msg="a UUID")
+        self.assertNotEqual(first, second, msg="a fresh id for every child")
+        text = (self.folder / DAILY).read_text(encoding="utf-8")
+        self.assertNotIn("do-not-write-me", text, msg="no value of the environment is written")
+        names = self.records()[0]["exec"]["env_names"]
+        self.assertEqual(
+            names, ["AGENTSD_PROCESS_ID", "PATH", "SECRET_VALUE"], msg="the names, sorted"
+        )
+
+    def test_a_start_record_that_cannot_be_written_starts_no_process(self) -> None:
+        """No record, no process: the marker the child would write does not appear."""
+        blocked = self.root / "blocked"
+        blocked.write_text("a file where the log folder should be", encoding="utf-8")
+        marker = self.root / "marker"
+        starter = self.make_starter(blocked)
+        spec = ProcessSpec(
+            "probe",
+            (
+                sys.executable,
+                "-c",
+                "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text('x')",
+                str(marker),
+            ),
+        )
+        with self.assertRaises(WorkLogError, msg="refused"):
+            starter.run(spec)
+        self.assertFalse(marker.exists(), msg="the child never ran")
+
+    def test_the_records_name_the_child_and_say_how_it_ended(self) -> None:
+        """Start, started with the pid and start time, end with exit code, size and hash."""
+        spec = ProcessSpec(
+            "probe", (sys.executable, "-c", "print('hello'); raise SystemExit(3)"), run_id="run-1"
+        )
+        result = self.starter.run(spec)
+        start, started, end = self.records()
+        self.assertEqual(result.returncode, 3, msg="the exit code is returned")
+        self.assertEqual(
+            [start["action"], started["action"], end["action"]],
+            ["process.start", "process.started", "process.end"],
+            msg="the order of the records",
+        )
+        self.assertEqual(start["data"]["process_id"], end["data"]["process_id"], msg="one id")
+        self.assertIsInstance(started["data"]["pid"], int, msg="the pid of the child")
+        self.assertEqual(end["result"]["exit_code"], 3, msg="the exit code")
+        self.assertEqual(end["result"]["output_bytes"], 6, msg="the output size")
+        self.assertEqual(end["author"]["run_id"], "run-1", msg="the run")
+
+    def test_a_child_that_outlives_its_time_is_killed_and_the_end_is_recorded(self) -> None:
+        """A bounded run ends in a `ProcessStartError` and a record of the signal."""
+        spec = ProcessSpec(
+            "probe", (sys.executable, "-c", "import time; time.sleep(300)"), timeout_s=0.5
+        )
+        with self.assertRaises(ProcessStartError, msg="the time ran out"):
+            self.starter.run(spec)
+        end = self.records()[-1]
+        self.assertEqual(end["action"], "process.end", msg="the end is recorded")
+        self.assertEqual(end["result"]["signal"], 9, msg="killed")
+
+    def test_a_command_that_does_not_exist_is_a_start_error_with_its_start_recorded(self) -> None:
+        """The failure names the command; the log shows that a start was attempted."""
+        spec = ProcessSpec("probe", (str(self.root / "no-such-command"),))
+        with self.assertRaises(ProcessStartError, msg="cannot start"):
+            self.starter.run(spec)
+        self.assertEqual(
+            [r["action"] for r in self.records()], ["process.start"], msg="only the intent"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
