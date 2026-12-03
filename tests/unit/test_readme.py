@@ -41,9 +41,24 @@ class ReadmeTests(unittest.TestCase):
             self.assertIn(phrase, self.text, msg=phrase)
 
     def test_the_limits_of_the_first_version_are_stated(self) -> None:
-        """No rotation of the SDK log, no preserved scratch files, unsupported policy rows."""
-        for phrase in ("sdk.log", "not rotated", "temporary area", "write_roots"):
+        """No preserved scratch files, unsupported policy rows."""
+        for phrase in ("temporary area", "write_roots"):
             self.assertIn(phrase, self.text, msg=phrase)
+
+    def test_the_work_log_is_documented(self) -> None:
+        """Where the files are, what a record holds, and what bounds the log."""
+        for phrase in (
+            "agentsd-YYYY-MM-DD.log",
+            "runs/<run id>/run.log",
+            "JSON lines",
+            "logging.rotate_bytes",
+            "logging.retention_days",
+            "logging.display_time_zone",
+            "logging.redaction_patterns",
+            "names of the environment variables",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+        self.assertNotIn("sdk.log", self.text, msg="the old file no longer exists")
 
     def test_the_codex_provider_and_the_account_refusals_are_documented(self) -> None:
         """The `openai` link runs Codex; login, quota and capacity refusals have their codes."""
