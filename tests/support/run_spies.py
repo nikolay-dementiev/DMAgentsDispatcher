@@ -64,6 +64,7 @@ class SpyWorkspace:
         """Remember the journal and default behaviour."""
         self.journal = journal
         self.not_git = False
+        self.seal_error: WorkLogError | None = None
         self.prepare_error: Exception | None = None
         self.sealed = SealedResult(branch=RUN_ID.branch_name, commits_on_branch=1)
         self.notes: tuple[str, ...] = ("uncommitted changes not included",)
@@ -89,6 +90,8 @@ class SpyWorkspace:
     def seal(self, prepared: PreparedWorkspace) -> SealedResult:
         """Return the configured result."""
         self.journal.add("workspace.seal")
+        if self.seal_error is not None:
+            raise self.seal_error
         return self.sealed
 
     def retire(self, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
@@ -127,8 +130,8 @@ class SpyWatch:
         self.journal = journal
         self.refusal: Problem | None = None
         self.notes: tuple[str, ...] = ()
-        self.before_failure: RunStoreError | DecisionLogError | None = None
-        self.after_failure: RunStoreError | DecisionLogError | None = None
+        self.before_failure: RunStoreError | DecisionLogError | WorkLogError | None = None
+        self.after_failure: RunStoreError | DecisionLogError | WorkLogError | None = None
 
     def before_launch(self, run_id: RunId, routing: RunRouting) -> Problem | None:
         """Record the look; fail as the store would, or answer the canned refusal."""

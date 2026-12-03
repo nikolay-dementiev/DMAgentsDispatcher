@@ -233,7 +233,7 @@ class RunTask:
             )
         try:
             refusal = self._watch.before_launch(run_id, job.routing)
-        except DecisionLogError as error:
+        except (DecisionLogError, WorkLogError) as error:
             return self._launch_refused(
                 job, str(error), TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
             )
@@ -264,11 +264,17 @@ class RunTask:
         # A live process could still change files while they are read, so nothing is sealed.
         # A read task has no result branch to seal: it could not change the worktree.
         read_only = job.routing.mode is TaskMode.READ
-        sealed = (
-            SealedResult(branch=None, commits_on_branch=0)
-            if keep_sandbox or read_only
-            else self._workspace.seal(prepared)
-        )
+        seal_note: tuple[str, ...] = ()
+        if keep_sandbox or read_only:
+            sealed = SealedResult(branch=None, commits_on_branch=0)
+        else:
+            try:
+                sealed = self._workspace.seal(prepared)
+            except WorkLogError as error:
+                # A process starts only after its record is written, so with a dead log no git
+                # can run: the run ends without a branch and says why.
+                sealed = SealedResult(branch=None, commits_on_branch=0)
+                seal_note = (f"result not sealed: the work log cannot be written: {error}",)
         model, model_source = _model_claim(verdict, job.routing)
         reason = self._reason(
             outcome,
@@ -306,6 +312,7 @@ class RunTask:
                     if outcome.observation_lost is not None
                     else ()
                 ),
+                *seal_note,
                 *log_notes,
                 *watch_notes,
             ),
@@ -346,7 +353,7 @@ class RunTask:
         """Look at the account after the run; a look that cannot be kept becomes a note."""
         try:
             return self._watch.after_run(run_id, routing)
-        except (RunStoreError, DecisionLogError) as error:
+        except (RunStoreError, DecisionLogError, WorkLogError) as error:
             return (f"the account could not be looked at after the run: {error}",)
 
     def _launch_refused(

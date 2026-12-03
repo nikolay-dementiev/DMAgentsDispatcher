@@ -4,7 +4,12 @@ import unittest
 from dataclasses import dataclass, replace
 
 from agents_dispatcher.adapters.system.json_report import JsonReportRenderer
-from agents_dispatcher.application.errors import DecisionLogError, LaunchError, RunStoreError
+from agents_dispatcher.application.errors import (
+    DecisionLogError,
+    LaunchError,
+    RunStoreError,
+    WorkLogError,
+)
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
     ExecutionOutcome,
@@ -595,6 +600,28 @@ class WatchFailureTests(unittest.TestCase):
         self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
         self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
 
+    def test_a_look_after_the_run_that_the_work_log_refuses_keeps_the_result_and_says_so(
+        self,
+    ) -> None:
+        """The look starts a confined command; a dead work log is a note, never a crash."""
+        rig = make_rig()
+        rig.watch.after_failure = WorkLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
+    def test_a_look_before_the_launch_that_the_work_log_refuses_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """No process can start without its record: the launch is refused for the log."""
+        rig = make_rig()
+        rig.watch.before_failure = WorkLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="no worker started")
+
     def test_a_failed_look_after_the_run_keeps_the_result_and_says_so(self) -> None:
         """The worker already ran: its outcome is sealed and reported, with a note."""
         rig = make_rig()
@@ -642,3 +669,21 @@ class ToolCallTests(unittest.TestCase):
             [call.name for _run, call in rig.tool_log.calls], ["good"], msg="the next call is kept"
         )
         self.assertEqual(len(rig.confinement.sink_errors), 1, msg="the failure reaches the caller")
+
+
+class SealWithoutLogTests(unittest.TestCase):
+    """A run whose log died cannot start git to seal its result; it still ends, honestly."""
+
+    def test_a_result_that_cannot_be_sealed_for_the_log_ends_the_run_with_a_note(self) -> None:
+        """No branch is claimed, the run is TERMINAL, and the note names the log."""
+        rig = make_rig()
+        rig.workspace.seal_error = WorkLogError("cannot write the work log: disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.state, RunState.TERMINAL, msg="the run ended")
+        self.assertIsNone(report.branch, msg="no branch is claimed")
+        self.assertTrue(
+            any(
+                "result not sealed: the work log cannot be written" in note for note in report.notes
+            ),
+            msg="the note says why",
+        )
