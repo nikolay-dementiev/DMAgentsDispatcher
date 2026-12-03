@@ -9,6 +9,7 @@ child processes, so a worker can never keep a dead supervisor's lock alive.
 
 import fcntl
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -73,7 +74,12 @@ class _Beat:
         except OSError as error:
             if not self._told and self._on_failure is not None:
                 self._told = True
-                self._on_failure(f"the sign of life of run {self._run_id.value} failed: {error}")
+                text = f"the sign of life of run {self._run_id.value} failed: {error}"
+                try:
+                    self._on_failure(text)
+                except Exception as report_error:  # noqa: BLE001 - the report may use a dead log
+                    # Nothing may end the beat or the run because a note could not be written.
+                    sys.stderr.write(f"{text} (and it could not be reported: {report_error})\n")
 
 
 class RunOwnership:

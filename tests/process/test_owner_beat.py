@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
+from agents_dispatcher.application.errors import WorkLogError
 from agents_dispatcher.domain.run import RunId
 from tests.support.hard_timeout import HardTimeoutCase
 
@@ -163,6 +164,34 @@ class DescriptorSafetyTests(BeatCase):
         self.assertIn("disk said no", told[0], msg="with its cause")
         self.assertIn(self.run_id.value, told[0], msg="and the run it concerns")
         self.assertTrue(owners.owner_alive(self.run_id), msg="the run still has its owner")
+
+    def test_a_report_of_a_failed_beat_that_itself_fails_never_ends_the_beat_or_the_run(
+        self,
+    ) -> None:
+        """The note goes to the same log that may be dead; that must not kill the beating thread."""
+        attempts: list[int] = []
+
+        def failing_touch(descriptor: int) -> None:
+            attempts.append(descriptor)
+            message = "disk said no"
+            raise OSError(message)
+
+        def failing_report(_text: str) -> None:
+            message = "the log is full"
+            raise WorkLogError(message)
+
+        owners = FileRunOwners(
+            str(self.control),
+            beat_s=FAST_BEAT_S,
+            touch=failing_touch,
+            on_beat_failure=failing_report,
+        )
+        ownership = owners.hold(self.run_id)  # the first beat runs here and must not raise
+        self.addCleanup(ownership.release)
+        self.assertTrue(
+            self.wait_for(lambda: len(attempts) >= SEVERAL_BEATS),
+            msg="the thread is still beating",
+        )
 
 
 if __name__ == "__main__":
