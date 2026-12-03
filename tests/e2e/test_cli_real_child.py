@@ -185,11 +185,19 @@ class ConfigShowTests(RealCliCase):
         )
 
     def test_it_changes_nothing_on_disk_and_starts_nothing(self) -> None:
-        """The account's tree is the same before and after, with no state folder made."""
+        """Only the work-log folder and the daily file with its record are new; no store."""
         before = self.tree()
         self.run_cli("config", "show", "--effective", "--explain")
-        self.assertEqual(self.tree(), before, msg="no file or folder was created")
-        self.assertFalse((self.root / "state").exists(), msg="no run store was opened")
+        added = self.tree() - before
+        logs = self.root / "state" / "logs"
+        self.assertEqual(
+            {Path(item).relative_to(self.root).as_posix() for item in added},
+            {"state", "state/logs", *{f"state/logs/{p.name}" for p in logs.glob("agentsd-*.log")}},
+            msg="the only new paths are the work-log folder and its daily file",
+        )
+        self.assertEqual(len(list(logs.glob("agentsd-*.log"))), 1, msg="one daily file")
+        self.assertFalse((self.root / "state" / "runs.sqlite3").exists(), msg="no run store")
+        self.assertFalse((self.root / "state" / "runs").exists(), msg="no run folder")
 
     def test_an_account_without_a_file_has_no_user_values(self) -> None:
         """Absent is not an error; the object says so."""
@@ -236,12 +244,20 @@ class ListTests(RealCliCase):
         """No state folder is made by asking what runs exist."""
         before = {str(path) for path in self.root.rglob("*")}
         outcome = self.run_cli("list")
+        added = {str(path) for path in self.root.rglob("*")} - before
+        self.assertEqual(
+            {
+                Path(item).relative_to(self.root).as_posix()
+                for item in added
+                if "agentsd-" not in item
+            },
+            {"state", "state/logs"},
+            msg="only the work-log folder is new, besides its daily file",
+        )
+        self.assertFalse(self.store_file().exists(), msg="no run store was made")
         self.assertEqual(outcome.code, 0, msg=f"an empty list is not a failure: {outcome.stderr}")
         shown = json.loads(outcome.stdout)
         self.assertEqual((shown["runs"], shown["count"]), ([], 0), msg="no runs")
-        self.assertEqual(
-            {str(path) for path in self.root.rglob("*")}, before, msg="no file or folder was made"
-        )
 
     def test_a_started_run_is_listed_and_the_filters_narrow_the_list(self) -> None:
         """The id `start` printed is found again; a filter that does not match hides it."""
