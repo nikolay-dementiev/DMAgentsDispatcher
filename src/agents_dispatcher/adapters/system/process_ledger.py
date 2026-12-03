@@ -68,6 +68,7 @@ class WorkLogProcessLedger:
             "process.started",
             run_id=spec.run_id,
             data={"process_id": process_id, "pid": pid, "process_start": start_time_s},
+            hold=False,  # a held record is invisible to the cleanup that needs this identity
         )
 
     def table_look(

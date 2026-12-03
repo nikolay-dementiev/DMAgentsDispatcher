@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
-from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
+from agents_dispatcher.adapters.system.work_log import FailurePolicy, LogIdentity, WorkLog
 from agents_dispatcher.application.errors import WorkLogError
 from agents_dispatcher.application.ports import ProcessSpec
 
@@ -140,6 +140,29 @@ class ProcessLedgerTests(unittest.TestCase):
         self.folder.write_text("a file where the folder should be", encoding="utf-8")
         with self.assertRaises(WorkLogError, msg="refused"):
             self.ledger.starting(ProcessSpec("git", ("git",)), PROCESS_ID, ())
+
+    def test_the_identity_record_is_never_held_in_an_outbox_that_a_cleanup_cannot_read(
+        self,
+    ) -> None:
+        """The pid and start time are what a cleanup matches: held in an outbox, they are lost."""
+        scratch = self.folder.parent
+        blocked = scratch / "blocked"
+        blocked.write_text("a file where the folder should be", encoding="utf-8")
+        log = WorkLog(
+            str(blocked),
+            UTC,
+            1048576,
+            lambda: NOW,
+            IDENTITY,
+            policy=FailurePolicy("buffered_active", outbox_directory=str(scratch / "outbox")),
+        )
+        ledger = WorkLogProcessLedger(
+            log, argv_element_bytes=16, excerpt_bytes=12, redaction_patterns=()
+        )
+        spec = ProcessSpec("git", ("git",), run_id="run-1")
+        with self.assertRaises(WorkLogError, msg="refused, not held"):
+            ledger.started(spec, PROCESS_ID, 555, 1796205000.5)
+        self.assertFalse((scratch / "outbox").exists(), msg="nothing was held")
 
 
 if __name__ == "__main__":
