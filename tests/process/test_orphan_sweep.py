@@ -71,6 +71,7 @@ class RecordingResiduals:
         self.held_calls: list[tuple[RunId, tuple[str, ...]]] = []
         self.unseen_calls: list[RunId] = []
         self.fail_held_with: str | None = None
+        self.fail_unseen_with: str | None = None
 
     def unreadable(self, run_id: RunId, names: tuple[str, ...]) -> None:
         """Ignore processes that could not be read; these tests do not look at them."""
@@ -83,6 +84,8 @@ class RecordingResiduals:
 
     def unseen(self, run_id: RunId) -> None:
         """Keep the run whose sign of life could not be found."""
+        if self.fail_unseen_with is not None:
+            raise DecisionLogError(self.fail_unseen_with)
         self.unseen_calls.append(run_id)
 
 
@@ -151,11 +154,13 @@ class OrphanSweepTests(HardTimeoutCase):
         if identity is not None:
             self.store.set_process(self.run_id, identity)
 
-    def sweeper(self) -> OrphanSweeper:
+    def sweeper(self, *, fail_closed: bool = False) -> OrphanSweeper:
         """Build the sweeper under test."""
-        return self.sweeper_at(time.time)
+        return self.sweeper_at(time.time, fail_closed=fail_closed)
 
-    def sweeper_at(self, epoch_s: Callable[[], float]) -> OrphanSweeper:
+    def sweeper_at(
+        self, epoch_s: Callable[[], float], *, fail_closed: bool = False
+    ) -> OrphanSweeper:
         """Build the sweeper under test with this wall clock and a 35 s unclaimed bound."""
         return OrphanSweeper(
             self.store,
@@ -170,6 +175,7 @@ class OrphanSweepTests(HardTimeoutCase):
             epoch_s=epoch_s,
             notify=self.notices.append,
             residuals=self.residuals,
+            fail_closed=fail_closed,
         )
 
     def sweeper_using(self, containment: Callable[[RunFacts], CleanupResult]) -> OrphanSweeper:
@@ -563,6 +569,43 @@ class OrphanSweepTests(HardTimeoutCase):
         self.assertIs(
             self.store.get(self.run_id).state, RunState.QUARANTINED, msg="and the run is held"
         )
+
+    def test_under_fail_closed_a_held_line_that_cannot_be_written_is_raised_after_the_run_is_closed(
+        self,
+    ) -> None:
+        """The run is closed and the visitor spared first; then the log failure is not swallowed."""
+        worktree = self.run_folder()
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.show_alive_until(time.time())
+        time.sleep(0.3)
+        visitor = self.spawn(marker=False, cwd=worktree)
+        self.residuals.fail_held_with = "disk full"
+        with self.assertRaises(DecisionLogError, msg="the policy applies") as caught:
+            self.sweeper(fail_closed=True).sweep()
+        self.assertIn("disk full", str(caught.exception), msg="the cause is named")
+        self.assertIs(
+            self.store.get(self.run_id).state, RunState.QUARANTINED, msg="the run is still held"
+        )
+        self.assertIsNone(visitor.poll(), msg="and the visitor was not touched")
+
+    def test_under_fail_closed_a_run_with_no_sign_of_life_is_closed_and_the_failure_raised(
+        self,
+    ) -> None:
+        """An unseen line that cannot be written does not leave the run open."""
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.residuals.fail_unseen_with = "disk full"
+        with self.assertRaises(DecisionLogError, msg="the policy applies"):
+            self.sweeper(fail_closed=True).sweep()
+        self.assertIs(
+            self.store.get(self.run_id).state, RunState.TERMINAL, msg="the run was closed anyway"
+        )
+
+    def test_under_buffered_active_a_lost_unseen_line_is_told_and_the_sweep_goes_on(self) -> None:
+        """The buffered policy keeps today's behaviour: one notice, no error."""
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.residuals.fail_unseen_with = "disk full"
+        self.sweeper(fail_closed=False).sweep()
+        self.assertTrue(any("disk full" in note for note in self.notices), msg="the notice")
 
     def test_a_resolve_of_a_swept_run_never_signals_the_visitor_and_settles_once_it_leaves(
         self,

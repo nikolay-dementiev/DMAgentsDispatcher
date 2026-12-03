@@ -162,6 +162,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         protected=protected,
         notify=write_warning,
         residuals=FileResidualLog(work_log),
+        fail_closed=settings.logging_failure_policy == "fail_closed",
     )
     quarantine = ResolveQuarantine(
         ledger=store,
