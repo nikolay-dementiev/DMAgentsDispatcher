@@ -142,9 +142,10 @@ class McpProcessTests(unittest.TestCase):
         return server
 
     def log_text(self) -> str:
-        """Return the SDK log, empty when nothing was written."""
-        path = Path(self.logs) / "sdk.log"
-        return path.read_text(encoding="utf-8") if path.exists() else ""
+        """Return the daily work-log files, empty when nothing was written."""
+        return "".join(
+            path.read_text(encoding="utf-8") for path in sorted(Path(self.logs).glob("agentsd-*.log"))
+        )
 
     def test_only_frames_reach_standard_output_even_when_a_use_case_prints(self) -> None:
         """A print and a raw write to descriptor 1 inside a tool must not corrupt the stream."""
@@ -167,7 +168,9 @@ class McpProcessTests(unittest.TestCase):
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="exit code 0")
         self.assertLess(time.monotonic() - started, 5.0 + 2.0, msg="within shutdown_total_s")
-        self.assertIn("MCP SERVE_END reason=EOF", self.log_text(), msg="logged")
+        self.assertRegex(
+            self.log_text(), r'"event":"SERVE_END","detail":"reason=EOF', msg="logged"
+        )
 
     def test_status_and_stop_answer_while_a_wait_is_blocked(self) -> None:
         """The control lane is never queued behind the normal lane."""
@@ -245,7 +248,9 @@ class McpProcessTests(unittest.TestCase):
         server.process.send_signal(signal.SIGTERM)
         self.assertEqual(server.finish(), 0, msg="exit code 0")
         self.assertLess(time.monotonic() - started, 5.0 + 2.0, msg="within shutdown_total_s")
-        self.assertIn("MCP SERVE_END reason=SIGNAL", self.log_text(), msg="logged")
+        self.assertRegex(
+            self.log_text(), r'"event":"SERVE_END","detail":"reason=SIGNAL', msg="logged"
+        )
 
     def test_a_stalled_start_is_ended_by_the_initialize_timeout(self) -> None:
         """A client that never speaks does not hold the process forever."""

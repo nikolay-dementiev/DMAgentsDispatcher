@@ -140,10 +140,10 @@ class SupervisorCase(HardTimeoutCase):
         )
 
     def log_text(self) -> str:
-        """Return the supervisor log of the run."""
-        return (self.root / "state" / "logs" / f"{self.run_id.value}.log").read_text(
-            encoding="utf-8"
-        )
+        """Return the text of every note the supervisor wrote to the run's own file."""
+        path = self.root / "state" / "logs" / "runs" / self.run_id.value / "run.log"
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        return "\n".join(str(record["data"]["text"]) for record in records)
 
 
 class SupervisorRunTests(SupervisorCase):
@@ -169,7 +169,7 @@ class SupervisorRunTests(SupervisorCase):
     def test_the_log_is_private_names_the_package_and_records_proxy_activity(self) -> None:
         """The log is the only trace of a run that nobody watched."""
         self.run_supervisor()
-        log_path = self.root / "state" / "logs" / f"{self.run_id.value}.log"
+        log_path = self.root / "state" / "logs" / "runs" / self.run_id.value / "run.log"
         self.assertEqual(stat.S_IMODE(log_path.stat().st_mode), 0o600, msg="log mode")
         text = self.log_text()
         self.assertIn(f"package: {SRC}", text, msg="the package copy that runs")

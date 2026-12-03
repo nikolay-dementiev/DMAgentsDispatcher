@@ -78,7 +78,7 @@ class AbnormalEndTests(unittest.TestCase):
         ):
             code = composition.serve_account(Spy(), stderr)
         self.assertEqual(code, 1, msg="the server's code is passed on")
-        self.assertIn("sdk.log", stderr.getvalue(), msg="points at the log")
+        self.assertIn("work log in", stderr.getvalue(), msg="points at the log")
 
     def test_a_clean_run_writes_nothing_to_standard_error(self) -> None:
         """Exit code 0 stays quiet."""

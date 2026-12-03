@@ -8,7 +8,12 @@ from datetime import UTC
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
-from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog, current_identity
+from agents_dispatcher.adapters.system.work_log import (
+    LogIdentity,
+    RunNotes,
+    WorkLog,
+    current_identity,
+)
 from agents_dispatcher.application.errors import WorkLogError
 
 NOW = 1796205005.25
@@ -78,6 +83,20 @@ class WorkLogTests(unittest.TestCase):
         (self.folder / "agentsd-2026-12-02.log").mkdir()
         with self.assertRaises(WorkLogError, msg="refused"):
             self.log.write(RecordKind.ACTION, RecordLevel.INFO, "router", "x")
+
+    def test_a_note_of_a_run_is_a_record_of_its_supervisor_in_both_files(self) -> None:
+        """The supervisor's text and its level, for the run."""
+        notes = RunNotes(self.log, "run-9")
+        notes.write("package: /somewhere")
+        notes.write("the start time could not be read", RecordLevel.ERROR)
+        first, second = self.lines(self.folder / "runs" / "run-9" / "run.log")
+        self.assertEqual(first["action"], "supervisor.note", msg="the action")
+        self.assertEqual(first["data"], {"text": "package: /somewhere"}, msg="the text")
+        self.assertEqual(first["author"]["component"], "supervisor", msg="the component")  # type: ignore[index]
+        self.assertEqual(second["level"], "error", msg="the level is kept")
+        self.assertEqual(
+            len(self.lines(self.folder / "agentsd-2026-12-02.log")), 2, msg="also in the daily file"
+        )
 
     def test_the_current_identity_names_this_process(self) -> None:
         """Read from the process, with a caller when one is given."""

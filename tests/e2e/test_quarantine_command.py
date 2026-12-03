@@ -108,11 +108,11 @@ class QuarantineCommandTests(BackgroundCase):
         status = json.loads(self.cli("status", self.run_id.value).stdout)
         self.assertEqual(status["run"]["state"], "TERMINAL", msg="released runs end")
         self.assertTrue(self.sandbox.exists(), msg="the sandbox stays: nothing proved it empty")
-        log = Path(self.settings().logging_directory) / "sdk.log"
+        logs = sorted(Path(self.settings().logging_directory).glob("agentsd-*.log"))
         self.assertIn(
             "QUARANTINE_RELEASED",
-            log.read_text(encoding="utf-8"),
-            msg="the release is in the SDK log",
+            "".join(path.read_text(encoding="utf-8") for path in logs),
+            msg="the release is in the work log",
         )
         later = self.cli("quarantine", "resolve", self.run_id.value)
         self.assertEqual(later.code, 0, msg=later.stderr)
