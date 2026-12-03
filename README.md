@@ -229,6 +229,16 @@ their values. `result` holds the exit code or signal, the duration, the size and
 and an excerpt of at most `logging.excerpt_bytes` bytes from which text matching
 `logging.redaction_patterns` is removed. The task text is never written.
 
+Processes that write the log at the same time (the command line, the MCP server, every
+supervisor) take an exclusive lock on a lock file, `agentsd.lock`, in the log folder, so a record
+is never lost to a rotation. A folder the SDK creates on the way to the log is
+owner-only when it creates it; a folder that already exists keeps its mode, so a group-writable log folder you made
+yourself stays as it is. The retention pass opens folders by path, so someone with
+write access to the log folder could swap one for a link between its check and its scan; the folder is yours alone
+by default. `logging.excerpt_bytes` and the redaction patterns apply to the excerpt of a process's
+output, which is written by the process records of a later version; every string in the other
+records is redacted already.
+
 What is recorded today: every routing decision, started or not, written before anything is
 created (`route.decision`); every look of the account inspector (`inspection.look`: the provider,
 the kind of look, its outcome and each proxy decision as `host:port=allow` or `=refuse`, never the

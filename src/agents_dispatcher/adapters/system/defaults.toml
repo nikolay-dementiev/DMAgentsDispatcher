@@ -91,7 +91,8 @@ allow_write_tasks = ["implement"]
 directory = "@state/logs"
 # The least important record that is written: debug, info, warning or error.
 level = "info"
-# The longest excerpt of an output a record holds, in UTF-8 bytes.
+# The longest excerpt of a process output a record holds, in UTF-8 bytes. It applies to the
+# process records, which a later version writes.
 excerpt_bytes = 4096
 # A log file that grows past this size, in bytes, is closed and a new one is started.
 rotate_bytes = 10485760
