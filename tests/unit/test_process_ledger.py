@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import UTC
 from pathlib import Path
+from typing import Any
 
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
 from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
@@ -40,7 +41,7 @@ class ProcessLedgerTests(unittest.TestCase):
             redaction_patterns=(r"sk-[A-Za-z0-9]{10,}",),
         )
 
-    def records(self) -> list[dict[str, object]]:
+    def records(self) -> list[dict[str, Any]]:
         """Return every record of the daily file."""
         path = self.folder / DAILY
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]

@@ -17,6 +17,7 @@ from tests.e2e.test_background_runs import BackgroundCase
 from tests.support.cli_book import make_report, report_text
 from tests.support.git_repo import git
 from tests.support.narrow import present
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.start_times import start_time_of
 
@@ -35,7 +36,9 @@ class QuarantineCommandTests(BackgroundCase):
         store.accept(AcceptedRun(self.run_id, str(self.repo), "t", Limits(60.0, 1 << 30), ROUTING))
         store.claim(self.run_id, ProcessIdentity(pgid=1, start_time_s=None))
         store.set_state(self.run_id, RunState.FINALIZING)
-        prepared = GitWorkspace(settings.run_area_path).prepare(str(self.repo), self.run_id)
+        prepared = GitWorkspace(settings.run_area_path, plain_starter()).prepare(
+            str(self.repo), self.run_id
+        )
         store.record_workspace(self.run_id, base_commit=prepared.base_commit, cli_version="2.1.304")
         self.sandbox = Path(prepared.sandbox_dir)
         (Path(prepared.worktree_dir) / "result.txt").write_text("done\n", encoding="utf-8")

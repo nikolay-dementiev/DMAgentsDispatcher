@@ -12,6 +12,7 @@ from agents_dispatcher.application.errors import WorkspaceError, WorkspaceNotGit
 from agents_dispatcher.application.ports import PreparedWorkspace, SealedResult
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import checkout_bytes, git, make_repo
+from tests.support.process_kit import plain_starter
 from tests.support.run_spies import RUN_ID
 
 
@@ -45,7 +46,7 @@ class WorkspaceCase(unittest.TestCase):
         self.root = Path(directory.name)
         self.repo = make_repo(self.root / "repo")
         self.run_area = self.root / "runs"
-        self.workspace = GitWorkspace(str(self.run_area))
+        self.workspace = GitWorkspace(str(self.run_area), plain_starter())
 
 
 class RefusalTests(WorkspaceCase):
@@ -216,7 +217,7 @@ class UnpreparedWorkspaceTests(WorkspaceCase):
     def test_another_instance_refuses_to_seal_and_to_retire_with_a_clear_error(self) -> None:
         """No fallback that trusts the worktree's own `.git` file: refuse and leave it alone."""
         prepared = self.workspace.prepare(self.repo, RUN_ID)
-        stranger = GitWorkspace(str(self.run_area))
+        stranger = GitWorkspace(str(self.run_area), plain_starter())
         with self.assertRaises(WorkspaceError, msg="seal") as sealing:
             stranger.seal(prepared)
         with self.assertRaises(WorkspaceError, msg="retire") as retiring:

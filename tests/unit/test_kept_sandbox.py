@@ -14,6 +14,7 @@ from agents_dispatcher.application.ports import HeldRun, SealedResult
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunState
 from tests.support.git_repo import git, make_repo
+from tests.support.process_kit import plain_starter
 from tests.support.run_spies import RUN_ID
 
 
@@ -27,7 +28,7 @@ class KeptCase(unittest.TestCase):
         self.root = Path(directory.name)
         self.repo = make_repo(self.root / "repo")
         self.run_area = self.root / "runs"
-        prepared = GitWorkspace(str(self.run_area)).prepare(self.repo, RUN_ID)
+        prepared = GitWorkspace(str(self.run_area), plain_starter()).prepare(self.repo, RUN_ID)
         self.prepared = prepared
         (Path(prepared.worktree_dir) / "result.txt").write_text("done\n", encoding="utf-8")
         self.held = HeldRun(
@@ -39,7 +40,7 @@ class KeptCase(unittest.TestCase):
             released_at=None,
             absence_verified_at=None,
         )
-        self.kept = KeptSandbox(str(self.run_area))
+        self.kept = KeptSandbox(str(self.run_area), plain_starter())
 
     def branch_tree(self) -> str:
         """Return the file list of the result branch."""

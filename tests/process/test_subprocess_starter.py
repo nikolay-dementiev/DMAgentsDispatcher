@@ -9,6 +9,7 @@ import unittest
 import uuid
 from datetime import UTC
 from pathlib import Path
+from typing import Any
 
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
@@ -55,7 +56,7 @@ class SubprocessStarterTests(HardTimeoutCase):
             monotonic=time.monotonic,
         )
 
-    def records(self) -> list[dict[str, object]]:
+    def records(self) -> list[dict[str, Any]]:
         """Return every record of the daily file."""
         path = self.folder / DAILY
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
