@@ -168,9 +168,18 @@ class RunTask:
                 prepared = self._workspace.prepare(spec.repo, run_id)
             except (WorkspaceError, WorkspaceNotGitError) as error:
                 return self._fail_before_worktree(spec, run_id, limits, routing, error)
+            except WorkLogError as error:  # the git call is a logged process, and the log is gone
+                return self._fail_before_worktree(
+                    spec, run_id, limits, routing, error, TerminalReason.LOG_UNAVAILABLE
+                )
             cleanup = _Cleanup()
             try:
-                cli_version = self._worker.cli_version()
+                try:
+                    cli_version = self._worker.cli_version()
+                except WorkLogError as error:  # reading the version starts a logged process
+                    return self._fail_before_worktree(
+                        spec, run_id, limits, routing, error, TerminalReason.LOG_UNAVAILABLE
+                    )
                 self._store.record_workspace(
                     run_id, base_commit=prepared.base_commit, cli_version=cli_version
                 )
@@ -189,14 +198,20 @@ class RunTask:
             memory_bytes=spec.memory_bytes or self._defaults.memory_bytes,
         )
 
-    def _fail_before_worktree(
-        self, spec: TaskSpec, run_id: RunId, limits: Limits, routing: RunRouting, error: Exception
+    def _fail_before_worktree(  # noqa: PLR0913, PLR0917 - the run, its limits and routing, and why it ended
+        self,
+        spec: TaskSpec,
+        run_id: RunId,
+        limits: Limits,
+        routing: RunRouting,
+        error: Exception,
+        reason: TerminalReason = TerminalReason.FAILED,
     ) -> RunReport:
-        """End a claimed run whose worktree could not be made, with a report that says why."""
+        """End a claimed run that could not start its worker, with a report that says why."""
         report = RunReport(
             run_id=run_id,
             state=RunState.TERMINAL,
-            terminal_reason=TerminalReason.FAILED,
+            terminal_reason=reason,
             repo=spec.repo,
             base_commit=None,
             branch=None,
@@ -215,9 +230,7 @@ class RunTask:
         )
         self._store.finish(
             run_id,
-            FinishRecord(
-                TerminalReason.FAILED, None, 0, None, None, 0.0, self._renderer.render(report)
-            ),
+            FinishRecord(reason, None, 0, None, None, 0.0, self._renderer.render(report)),
         )
         return report
 

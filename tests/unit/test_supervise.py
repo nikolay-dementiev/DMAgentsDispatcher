@@ -2,7 +2,7 @@
 
 import unittest
 
-from agents_dispatcher.application.errors import RunNotClaimableError, WorkspaceError
+from agents_dispatcher.application.errors import RunNotClaimableError, WorkLogError, WorkspaceError
 from agents_dispatcher.application.ports import ProcessIdentity
 from agents_dispatcher.domain.run import RunState, TaskSpec, TerminalReason
 from tests.support.routing import ROUTING
@@ -74,6 +74,34 @@ class SuperviseTests(unittest.TestCase):
         self.assertIn("disk full", " ".join(report.notes), msg="the reason is in the report")
         self.assertEqual(rig.store.finished[0].terminal_reason, TerminalReason.FAILED, msg="stored")
         self.assertEqual(rig.journal.events[-1], "owner.release", msg="owner released")
+        self.assertNotIn("egress.start", rig.journal.events, msg="no proxy for a dead run")
+
+    def test_a_work_log_that_dies_while_the_worktree_is_made_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """The git call is logged too: a dead log must not leave the claimed run unfinished."""
+        rig = make_rig()
+        rig.workspace.prepare_error = WorkLogError("the log is full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason is the log"
+        )
+        self.assertIn("the log is full", " ".join(report.notes), msg="the cause is shown")
+        self.assertEqual(rig.store.finished[0].terminal_reason, TerminalReason.LOG_UNAVAILABLE)
+
+    def test_a_work_log_that_dies_while_the_cli_version_is_read_ends_the_run_the_same_way(
+        self,
+    ) -> None:
+        """Reading the version starts a process, which needs its start record."""
+        rig = make_rig()
+        rig.worker.version_error = WorkLogError("the log is full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason is the log"
+        )
+        self.assertEqual(
+            rig.store.finished[0].terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="stored"
+        )
         self.assertNotIn("egress.start", rig.journal.events, msg="no proxy for a dead run")
 
 

@@ -157,6 +157,7 @@ class SpyWorker:
         self.outcome = WorkerOutcome(succeeded=True, result_text="done", model="claude-sonnet-5-5")
         self.invocations: list[WorkerInvocation] = []
         self.stream: ToolStream | None = None
+        self.version_error: Exception | None = None
 
     def tool_stream(self) -> ToolStream | None:
         """Return the configured stream; none means the worker's calls cannot be read."""
@@ -165,6 +166,8 @@ class SpyWorker:
     def cli_version(self) -> str:
         """Return a fixed version."""
         self.journal.add("worker.version")
+        if self.version_error is not None:
+            raise self.version_error
         return "2.1.304"
 
     def command(
