@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
 from agents_dispatcher.application.errors import (
-    DecisionLogError,
     NoProviderEligibleError,
     ReportUnavailableError,
     RunStoreError,
@@ -416,8 +415,8 @@ def _record_action(
         data["run_id"] = run_id.value
     try:
         actions.record("cli.command", data)
-    except (DecisionLogError, SettingsError) as error:
-        stderr.write(f"agentsd: warning: the action was not logged: {error}\n")
+    except Exception as error:  # noqa: BLE001 - the answer stands; whatever failed is told
+        stderr.write(f"agentsd: warning: the work log could not be updated: {error}\n")
 
 
 def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands need

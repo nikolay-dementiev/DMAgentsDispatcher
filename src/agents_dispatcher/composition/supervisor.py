@@ -17,7 +17,7 @@ from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.signal_interrupts import restore_handler
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.work_log import RunNotes, work_log_for
-from agents_dispatcher.application.errors import RunNotClaimableError
+from agents_dispatcher.application.errors import RunNotClaimableError, WorkLogError
 from agents_dispatcher.application.ports import ProcessIdentity, StopPoll
 from agents_dispatcher.application.settings import Settings, SettingsError
 from agents_dispatcher.composition.wiring import (
@@ -121,7 +121,7 @@ def run_supervisor(argv: Sequence[str], stdin: TextIO) -> int:
         return _supervise(arguments, run_id, brief, settings, log)
     except BaseException as error:  # noqa: BLE001 - the last boundary: record it, then exit
         text = f"{type(error).__name__}: {error}"
-        log.write(f"supervisor failed: {text}", RecordLevel.ERROR)
+        _note_if_possible(log, f"supervisor failed: {text}", RecordLevel.ERROR)
         _record_fault(
             arguments, run_id, text, settings.public_summary_bytes, settings.sqlite_busy_s
         )
@@ -182,6 +182,18 @@ def _refuse_brief(  # noqa: PLR0913 - the arguments are what the failure paths o
     log.write(message)
     _record_fault(arguments, run_id, message, settings.public_summary_bytes, settings.sqlite_busy_s)
     return EXIT_FAILED
+
+
+def _note_if_possible(log: RunNotes, text: str, level: RecordLevel = RecordLevel.INFO) -> None:
+    """Write a note about how the run ended; a log that fails now is told on standard error.
+
+    The run already has its result in the store, and a note that cannot be written must neither
+    replace that result nor the failure that is being recorded.
+    """
+    try:
+        log.write(text, level)
+    except WorkLogError as error:
+        sys.stderr.write(f"agentsd-supervisor: {error}\n")
 
 
 def _log_route(log: RunNotes, routing: RunRouting) -> None:
@@ -261,12 +273,14 @@ def _supervise(
         return EXIT_REFUSED
     finally:
         decisions = parts.proxy.decisions()
-        log.write(f"proxy decisions: {len(decisions)}")
+        _note_if_possible(log, f"proxy decisions: {len(decisions)}")
         for decision in decisions:
             verdict = "allow" if decision.allowed else "refuse"
-            log.write(f"proxy {verdict} {decision.host}:{decision.port} {decision.reason}")
+            _note_if_possible(
+                log, f"proxy {verdict} {decision.host}:{decision.port} {decision.reason}"
+            )
         for fault in parts.proxy.faults():
-            log.write(f"proxy fault: {fault}")
+            _note_if_possible(log, f"proxy fault: {fault}")
     reason = report.terminal_reason.name if report.terminal_reason else "none"
-    log.write(f"run ended: {reason}")
+    _note_if_possible(log, f"run ended: {reason}")
     return 0
