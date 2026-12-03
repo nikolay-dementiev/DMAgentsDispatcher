@@ -308,6 +308,40 @@ class ValidationTests(unittest.TestCase):
             msg="every value can be changed",
         )
 
+    def test_the_failure_policy_settings_carry_their_defaults_and_can_be_changed(self) -> None:
+        """A closed log by default; the buffered window, outbox bound and batch are settings."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.logging_failure_policy, "fail_closed", msg="the default policy")
+        self.assertEqual(shipped.logging_buffered_active_s, 5.0, msg="logging.buffered_active_s")
+        self.assertEqual(shipped.logging_outbox_bytes, 67108864, msg="logging.outbox_bytes")
+        self.assertEqual(shipped.logging_delivery_batch_records, 128, msg="the batch")
+        changed = load_shipped(
+            '[logging]\nfailure_policy = "buffered_active"\nbuffered_active_s = "2"\n'
+            "outbox_bytes = 4096\ndelivery_batch_records = 8\n"
+        )
+        self.assertEqual(
+            (
+                changed.logging_failure_policy,
+                changed.logging_buffered_active_s,
+                changed.logging_outbox_bytes,
+                changed.logging_delivery_batch_records,
+            ),
+            ("buffered_active", 2.0, 4096, 8),
+            msg="every value can be changed",
+        )
+
+    def test_invalid_failure_policy_settings_are_refused_by_key(self) -> None:
+        """An unknown policy, a zero window, a zero outbox and a zero batch name the key."""
+        cases = {
+            "logging.failure_policy": '[logging]\nfailure_policy = "continue"\n',
+            "logging.buffered_active_s": '[logging]\nbuffered_active_s = "0"\n',
+            "logging.outbox_bytes": "[logging]\noutbox_bytes = 0\n",
+            "logging.delivery_batch_records": "[logging]\ndelivery_batch_records = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+
     def test_invalid_work_log_settings_are_refused_by_key(self) -> None:
         """An unknown level, a zero bound, an unknown zone and a broken pattern name the key."""
         cases = {
