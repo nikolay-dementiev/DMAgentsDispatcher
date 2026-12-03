@@ -6,6 +6,7 @@ and hash, so one argument can neither fill the log nor leak a long policy text.
 """
 
 import hashlib
+import re
 from collections.abc import Sequence
 
 from agents_dispatcher.adapters.system.log_excerpt import (
@@ -23,6 +24,10 @@ from agents_dispatcher.adapters.system.work_log import WorkLog
 from agents_dispatcher.application.ports import ProcessSpec
 
 PROFILE_FLAG = "-p"
+PROFILE_INDEX = 2  # `sandbox-exec -p <profile>`: the profile is the third element
+_SECRET_FLAG = re.compile(
+    r"^--?[a-z0-9_-]*(password|passwd|secret|token|api[-_]?key)[a-z0-9_-]*$", re.IGNORECASE
+)
 PS_ARGV = ("/bin/ps", "-ax", "-o", "pid=,pgid=")
 SANDBOX_COMMAND = "sandbox-exec"
 
@@ -125,8 +130,10 @@ class WorkLogProcessLedger:
         sandboxed = bool(argv) and argv[0].rsplit("/", 1)[-1] == SANDBOX_COMMAND
         shown: list[str] = []
         for index, item in enumerate(argv):
-            if sandboxed and index > 0 and argv[index - 1] == PROFILE_FLAG:
+            if sandboxed and index == PROFILE_INDEX and argv[index - 1] == PROFILE_FLAG:
                 shown.append(self._profile_placeholder(item))
+            elif index > 0 and _SECRET_FLAG.match(argv[index - 1]):
+                shown.append(REDACTED)  # the flag names a secret and the value follows it apart
             else:
                 shown.append(self._cut(item))
         return tuple(shown)

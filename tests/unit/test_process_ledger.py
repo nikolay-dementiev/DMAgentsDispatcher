@@ -61,6 +61,42 @@ class ProcessLedgerTests(unittest.TestCase):
         )
         self.assertEqual(record["data"], {"process_id": PROCESS_ID}, msg="the id of the process")
 
+    def test_the_value_after_a_flag_that_names_a_secret_is_redacted(self) -> None:
+        """`--token abc` splits the secret from its name; the name still says what follows."""
+        spec = ProcessSpec(
+            "tool", ("tool", "--token", "abc123", "--api-key", "k", "--name", "plain", "-p", "x")
+        )
+        self.ledger.starting(spec, PROCESS_ID, ())
+        (record,) = self.records()
+        self.assertEqual(
+            record["exec"]["argv"],
+            [
+                "tool",
+                "--token",
+                "[redacted]",
+                "--api-key",
+                "[redacted]",
+                "--name",
+                "plain",
+                "-p",
+                "x",
+            ],
+            msg="only the values of secret-named flags are masked",
+        )
+
+    def test_only_the_profile_of_a_sandbox_command_is_replaced_not_every_value_after_p(
+        self,
+    ) -> None:
+        """A worker's own `-p <prompt>` flag is not the profile and keeps its fidelity."""
+        spec = ProcessSpec(
+            "worker", ("/usr/bin/sandbox-exec", "-p", "(version 1)", "claude", "-p", "go")
+        )
+        self.ledger.starting(spec, PROCESS_ID, ())
+        (record,) = self.records()
+        argv = record["exec"]["argv"]
+        self.assertTrue(argv[2].startswith("<sandbox profile "), msg="the profile is a placeholder")
+        self.assertEqual(argv[-2:], ["-p", "go"], msg="the worker's own flag value is kept")
+
     def test_a_long_argument_is_cut_and_its_size_is_noted(self) -> None:
         """One argument never fills the log."""
         spec = ProcessSpec("git", ("git", "x" * 40))
