@@ -12,15 +12,17 @@ from dataclasses import replace
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.claude_worker import ClaudeCodeWorker
-from agents_dispatcher.application.errors import LaunchError
+from agents_dispatcher.application.errors import LaunchError, ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
     ExecutionOutcome,
     PreparedWorkspace,
+    ProcessResult,
     WorkerInvocation,
 )
 from agents_dispatcher.domain.routing import TaskMode
 from tests.support.fake_executable import FakeExecutable, SourceRef
+from tests.support.process_kit import SpyStarter, plain_starter
 from tests.support.run_spies import BASE, RUN_ID
 
 KEPT_BYTES = 3000  # above the old fixed 2000-character cut, so the old code cannot pass
@@ -73,6 +75,7 @@ class ClaudeWorkerCase(unittest.TestCase):
             home="/home/example",
             user="example",
             kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
 
 
@@ -223,8 +226,38 @@ class VersionTests(ClaudeWorkerCase):
             home="/home/example",
             user="example",
             kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
         self.assertEqual(worker.cli_version(), "2.1.304", msg="version number only")
+
+    def test_the_version_check_is_a_process_the_starter_owns(self) -> None:
+        """One bounded `--version` call, named for the worker, never started by the adapter."""
+        starter = SpyStarter(result=ProcessResult(0, b"2.1.304 (Claude Code)\n", b""))
+        worker = ClaudeCodeWorker(
+            executable="/opt/tools/claude",
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=starter,
+        )
+        worker.cli_version()
+        (spec,) = starter.specs
+        self.assertEqual(spec.component, "claude", msg="the component")
+        self.assertEqual(spec.argv, ("/opt/tools/claude", "--version"), msg="the command")
+        self.assertIsNotNone(spec.timeout_s, msg="bounded")
+
+    def test_a_version_check_that_cannot_start_is_a_runtime_error(self) -> None:
+        """The start failure keeps its meaning for the caller."""
+        starter = SpyStarter(failure=ProcessStartError("no such file"))
+        worker = ClaudeCodeWorker(
+            executable="/opt/tools/claude",
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=starter,
+        )
+        with self.assertRaises(RuntimeError, msg="the failure"):
+            worker.cli_version()
 
     def test_an_unreadable_version_is_an_error(self) -> None:
         """Garbage output is not turned into a made-up version."""
@@ -234,6 +267,7 @@ class VersionTests(ClaudeWorkerCase):
             home="/h",
             user="u",
             kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
         with self.assertRaises(RuntimeError):
             worker.cli_version()

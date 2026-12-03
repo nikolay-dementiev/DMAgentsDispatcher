@@ -42,6 +42,7 @@ from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import Limits, RunState, TaskSpec, TerminalReason
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import make_repo
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.run_spies import RUN_ID
 
@@ -153,12 +154,12 @@ class ProviderWiringTests(CompositionCase):
         settings = self.settings()
         environment = WorkerEnvironment(str(self.home), "example", "/usr/bin/python3", "/usr/bin")
         self.assertIsInstance(
-            build_worker(settings, environment, "anthropic", "/opt/claude"),
+            build_worker(settings, environment, "anthropic", "/opt/claude", plain_starter()),
             ClaudeCodeWorker,
             msg="anthropic",
         )
         self.assertIsInstance(
-            build_worker(settings, environment, "openai", "/opt/codex"),
+            build_worker(settings, environment, "openai", "/opt/codex", plain_starter()),
             CodexWorker,
             msg="openai",
         )
