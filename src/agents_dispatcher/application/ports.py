@@ -414,8 +414,9 @@ class StopPoll(Protocol):
 class ProcessSpec:
     """One process the SDK starts: what to run, where, with what, and for whom.
 
-    `environment` is added to the base environment of the starter; `component` names the part of
-    the SDK that asks and is written in the work log; `run_id` ties the records to a run.
+    `environment` is the whole environment of the child, or None to inherit this process's; the
+    starter adds the process id to it. `component` names the part of the SDK that asks and is
+    written in the work log; `run_id` ties the records to a run.
     """
 
     component: str
