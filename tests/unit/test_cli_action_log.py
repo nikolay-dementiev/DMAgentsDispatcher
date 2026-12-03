@@ -33,15 +33,13 @@ class CommandActionTests(unittest.TestCase):
         ((_, data),) = book.actions.recorded
         self.assertEqual(data["exit_code"], outcome.code, msg="the failing code is recorded")
 
-    def test_the_commands_without_services_are_recorded_too(self) -> None:
-        """`list` and `config show` build no run services."""
-        for argv, name in ((["list"], "list"), (["config", "show"], "config show")):
-            with self.subTest(command=name):
+    def test_the_commands_that_promise_to_create_nothing_are_not_recorded(self) -> None:
+        """`list` and `config show` leave a fresh account untouched, so they write no record."""
+        for argv in (["list"], ["config", "show"]):
+            with self.subTest(argv=argv):
                 book = Book()
                 invoke(argv, book)
-                ((action, data),) = book.actions.recorded
-                self.assertEqual(action, "cli.command", msg="the action")
-                self.assertEqual(data["command"], name, msg="the command name")
+                self.assertEqual(book.actions.recorded, [], msg="nothing recorded")
 
     def test_the_task_text_and_the_repository_are_never_recorded(self) -> None:
         """A brief can hold anything; the record names the command and the run only."""
