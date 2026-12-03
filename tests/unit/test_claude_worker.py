@@ -82,6 +82,10 @@ class ClaudeWorkerCase(unittest.TestCase):
 class CommandTests(ClaudeWorkerCase):
     """What is started, with which arguments and environment."""
 
+    def test_the_json_result_has_no_tool_events_to_read(self) -> None:
+        """`--output-format json` prints one result, so the worker offers no reader."""
+        self.assertIsNone(self.worker.tool_stream(), msg="no reader until the stream format")
+
     def test_the_argument_array_has_the_fixed_isolation_flags(self) -> None:
         """No shell, every flag a separate element, the empty MCP config inside the sandbox."""
         command = self.worker.command("do the thing", self.workspace, EGRESS, INVOCATION)

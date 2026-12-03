@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
+from agents_dispatcher.adapters.system.tool_streams import CodexToolStream
 from agents_dispatcher.application.errors import LaunchError, ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
@@ -19,6 +20,7 @@ from agents_dispatcher.application.ports import (
     PreparedWorkspace,
     ProcessSpec,
     ProcessStarter,
+    ToolStream,
     WorkerCommand,
     WorkerInvocation,
     WorkerOutcome,
@@ -143,6 +145,10 @@ class CodexWorker:
         return WorkerCommand(
             argv=argv, environment=environment, stdin=task, cwd=workspace.worktree_dir
         )
+
+    def tool_stream(self) -> ToolStream | None:
+        """Return a fresh reader of the `--json` events."""
+        return CodexToolStream()
 
     def parse(self, outcome: ExecutionOutcome) -> WorkerOutcome:
         """Read the events; only a completed turn with a nonempty final message is a success."""

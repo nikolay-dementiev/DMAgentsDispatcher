@@ -9,6 +9,7 @@ from agents_dispatcher.application.errors import (
     LaunchError,
     RunNotClaimableError,
     RunStoreError,
+    WorkLogError,
     WorkspaceError,
     WorkspaceNotGitError,
 )
@@ -28,11 +29,14 @@ from agents_dispatcher.application.ports import (
     RunStore,
     SealedResult,
     StopPoll,
+    ToolCallLog,
     Worker,
+    WorkerCommand,
     WorkerInvocation,
     WorkerOutcome,
     Workspace,
 )
+from agents_dispatcher.application.tool_feed import ToolCallFeed
 from agents_dispatcher.domain.routing import RunRouting, TaskMode
 from agents_dispatcher.domain.run import (
     Limits,
@@ -127,6 +131,7 @@ class RunTask:
         watch: AccountWatch,
         residuals: ResidualLog,
         log_guard: LogGuard,
+        tool_log: ToolCallLog,
     ) -> None:
         """Keep the ports and the configured limits."""
         self._workspace = workspace
@@ -142,6 +147,7 @@ class RunTask:
         self._watch = watch
         self._residuals = residuals
         self._log_guard = log_guard
+        self._tool_log = tool_log
 
     def supervise(
         self, spec: TaskSpec, run_id: RunId, supervisor: ProcessIdentity, routing: RunRouting
@@ -455,7 +461,9 @@ class RunTask:
         spec, run_id, prepared, limits = job.spec, job.run_id, job.prepared, job.limits
         endpoint = self._egress.start(run_id)
         try:
-            command = self._worker.command(spec.task, prepared, endpoint, _invocation(job.routing))
+            command = self._with_tool_log(
+                self._worker.command(spec.task, prepared, endpoint, _invocation(job.routing)), job
+            )
             self._store.set_state(run_id, RunState.RUNNING)
             outcome = self._confinement.run(
                 command,
@@ -471,6 +479,20 @@ class RunTask:
         finally:
             self._egress.stop()
         return outcome, None
+
+    def _with_tool_log(self, command: WorkerCommand, job: "_Job") -> WorkerCommand:
+        """Add a sink that logs the worker's tool calls, or log that none can be read."""
+        stream = self._worker.tool_stream()
+        try:
+            if stream is None:
+                self._tool_log.unavailable(
+                    job.run_id, job.routing.provider, "the output of this worker has no tool events"
+                )
+                return command
+        except WorkLogError as error:
+            message = f"the work log cannot be written: {error}"
+            raise LaunchError(message) from error
+        return replace(command, output_sink=ToolCallFeed(stream, self._tool_log, job.run_id))
 
     def _stop_poll(self, run_id: RunId, log_cause: _LogCause) -> Callable[[], bool]:
         """Return the poll for the watch loop: it marks the run STOPPING on the first request.

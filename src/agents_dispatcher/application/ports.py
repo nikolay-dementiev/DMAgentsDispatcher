@@ -67,6 +67,7 @@ class WorkerCommand:
     environment: Mapping[str, str]
     stdin: str
     cwd: str
+    output_sink: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -297,6 +298,10 @@ class Worker(Protocol):
 
     def parse(self, outcome: ExecutionOutcome) -> WorkerOutcome:
         """Read the execution outcome."""
+        ...
+
+    def tool_stream(self) -> ToolStream | None:
+        """Return a fresh reader of this worker's tool calls, or None when its output has none."""
         ...
 
 

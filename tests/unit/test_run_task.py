@@ -10,6 +10,7 @@ from agents_dispatcher.application.ports import (
     ExecutionOutcome,
     ProcessIdentity,
     SealedResult,
+    ToolCall,
     WorkerInvocation,
     WorkerOutcome,
 )
@@ -37,6 +38,8 @@ from tests.support.run_spies import (
     SpyResidualLog,
     SpyStops,
     SpyStore,
+    SpyToolLog,
+    SpyToolStream,
     SpyWatch,
     SpyWorker,
     SpyWorkspace,
@@ -63,6 +66,7 @@ class Rig:
     watch: SpyWatch
     residuals: SpyResidualLog
     guard: SpyLogGuard
+    tool_log: SpyToolLog
 
 
 def make_rig() -> Rig:
@@ -78,6 +82,7 @@ def make_rig() -> Rig:
     watch = SpyWatch(journal)
     residuals = SpyResidualLog(journal)
     guard = SpyLogGuard(journal)
+    tool_log = SpyToolLog()
     task = RunTask(
         workspace=workspace,
         egress=egress,
@@ -92,6 +97,7 @@ def make_rig() -> Rig:
         watch=watch,
         residuals=residuals,
         log_guard=guard,
+        tool_log=tool_log,
     )
     return Rig(
         task,
@@ -105,6 +111,7 @@ def make_rig() -> Rig:
         watch,
         residuals,
         guard,
+        tool_log,
     )
 
 
@@ -596,3 +603,42 @@ class WatchFailureTests(unittest.TestCase):
         self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
         self.assertIn("store.finish COMPLETED", rig.journal.events, msg="the run was closed")
         self.assertIn("store is busy", " ".join(report.notes), msg="the cause is shown")
+
+
+class ToolCallTests(unittest.TestCase):
+    """The tool calls of the worker reach the log while it runs."""
+
+    def test_the_calls_read_from_the_output_are_logged_for_the_run(self) -> None:
+        """The sink the confinement is given feeds the stream and writes what it returns."""
+        rig = make_rig()
+        call = ToolCall("command", "ls", 0, "a", failed=False)
+        rig.worker.stream = SpyToolStream([[call]])
+        rig.confinement.output_chunks = ("line one\n",)
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(rig.tool_log.calls, [(RUN_ID, call)], msg="the call of the run is logged")
+        self.assertEqual(rig.tool_log.unavailable_notes, [], msg="calls can be read, no note")
+
+    def test_a_worker_whose_calls_cannot_be_read_says_so_once(self) -> None:
+        """No stream means one note with the provider of the run, and no sink."""
+        rig = make_rig()
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            [(run, worker) for run, worker, _reason in rig.tool_log.unavailable_notes],
+            [(RUN_ID, ROUTING.provider)],
+            msg="one note, naming the provider",
+        )
+        self.assertIsNone(rig.confinement.sink_seen, msg="nothing is fed when nothing can be read")
+
+    def test_a_call_that_cannot_be_written_does_not_hide_the_calls_after_it(self) -> None:
+        """The first failure is raised after every call of the chunk was tried."""
+        rig = make_rig()
+        bad = ToolCall("bad", "x", 0, "", failed=False)
+        good = ToolCall("good", "y", 0, "", failed=False)
+        rig.worker.stream = SpyToolStream([[bad, good]])
+        rig.tool_log.fail_on = "bad"
+        rig.confinement.output_chunks = ("x\n",)
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            [call.name for _run, call in rig.tool_log.calls], ["good"], msg="the next call is kept"
+        )
+        self.assertEqual(len(rig.confinement.sink_errors), 1, msg="the failure reaches the caller")

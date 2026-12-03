@@ -18,6 +18,7 @@ from agents_dispatcher.application.ports import (
     PreparedWorkspace,
     ProcessSpec,
     ProcessStarter,
+    ToolStream,
     WorkerCommand,
     WorkerInvocation,
     WorkerOutcome,
@@ -150,6 +151,10 @@ class ClaudeCodeWorker:
         return WorkerCommand(
             argv=argv, environment=environment, stdin=task, cwd=workspace.worktree_dir
         )
+
+    def tool_stream(self) -> ToolStream | None:
+        """Return None: `--output-format json` prints one result, with no tool events to read."""
+        return None
 
     def parse(self, outcome: ExecutionOutcome) -> WorkerOutcome:
         """Read the result object; anything but a clean success is a failure with its text."""

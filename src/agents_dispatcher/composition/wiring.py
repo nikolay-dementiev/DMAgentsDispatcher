@@ -55,6 +55,7 @@ from agents_dispatcher.application.settings import Settings, SettingsError
 from agents_dispatcher.composition.processes import (
     build_process_ledger,
     build_process_starter,
+    build_tool_call_log,
     new_process_id,
 )
 from agents_dispatcher.domain.process import ProcessKey
@@ -152,6 +153,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
         watch=_watch(settings, environment, provider, executable, store, table, work_log, starter),
         residuals=FileResidualLog(work_log),
         log_guard=WorkLogGuard(work_log),
+        tool_log=build_tool_call_log(settings, work_log),
     )
     return RunParts(task, proxy)
 

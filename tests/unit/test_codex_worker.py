@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.codex_worker import CodexWorker
+from agents_dispatcher.adapters.system.tool_streams import CodexToolStream
 from agents_dispatcher.application.errors import ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
@@ -125,6 +126,12 @@ class CodexWorkerCase(unittest.TestCase):
 
 class CommandTests(CodexWorkerCase):
     """What is started, with which arguments and environment."""
+
+    def test_each_run_gets_its_own_reader_of_the_json_events(self) -> None:
+        """A reader keeps the unfinished line of one run, so two runs never share one."""
+        first, second = self.worker.tool_stream(), self.worker.tool_stream()
+        self.assertIsInstance(first, CodexToolStream, msg="the Codex events have a reader")
+        self.assertIsNot(first, second, msg="a fresh reader for every call")
 
     def test_the_argument_array_is_the_frozen_one(self) -> None:
         """No shell, the brief on standard input (`-`), the sandbox flag set to the outer one."""
