@@ -7,6 +7,7 @@ is removed only when this pass emptied it. A file that cannot be removed is repo
 others are still handled.
 """
 
+import errno
 import os
 import re
 import stat
@@ -14,8 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DAY_S = 86400
-DAILY_NAME = re.compile(r"agentsd-\d{4}-\d{2}-\d{2}(\.\d+)?\.log")
-RUN_NAME = re.compile(r"run(\.\d+)?\.log")
+DAILY_NAME = re.compile(r"agentsd-\d{4}-\d{2}-\d{2}(\.\d+)?\.log", re.ASCII)
+RUN_NAME = re.compile(r"run(\.\d+)?\.log", re.ASCII)
 RUNS_FOLDER = "runs"
 
 
@@ -68,7 +69,7 @@ def _run_folders(
             if RUN_NAME.fullmatch(entry.name):
                 _remove_if_old(entry, now_s, limit_s, removed, failed)
         if len(removed) > before:
-            _remove_if_empty(Path(folder.path))
+            _remove_if_empty(Path(folder.path), failed)
 
 
 def _remove_if_old(
@@ -93,10 +94,14 @@ def _remove_if_old(
     removed.append(path)
 
 
-def _remove_if_empty(folder: Path) -> None:
-    """Remove a run's folder that this pass emptied; one that still holds a file stays."""
+def _remove_if_empty(folder: Path, failed: list[tuple[Path, str]]) -> None:
+    """Remove a run's folder that this pass emptied.
+
+    A folder that still holds a file (a foreign one) or that is already gone stays as it is, which
+    is the intent. Any other error is reported.
+    """
     try:
         folder.rmdir()
-    except OSError:
-        # Not empty (a foreign file) or already gone: the folder stays, which is the intent.
-        return
+    except OSError as error:
+        if error.errno not in {errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT}:
+            failed.append((folder, str(error)))
