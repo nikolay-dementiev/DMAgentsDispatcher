@@ -270,6 +270,14 @@ class LoggedLayerTests(unittest.TestCase):
                 msg=f"why ({entry_boot}, {now})",
             )
 
+    def test_a_process_already_attributed_by_another_layer_is_not_also_refused(self) -> None:
+        """It is signalled, so a record saying it was left alone would contradict the signal."""
+        result = self.look([row(300, marker=MARKER, environment_read=False)], entry=logged())
+        self.assertEqual(
+            [item.key.pid for item in result.found], [300], msg="attributed by the marker"
+        )
+        self.assertEqual(result.refusals, (), msg="nothing is said to be left alone")
+
     def test_an_environment_that_cannot_be_read_is_refused(self) -> None:
         """The process id cannot be checked, so the process is left alone."""
         result = self.look([row(300, environment_read=False)], entry=logged())

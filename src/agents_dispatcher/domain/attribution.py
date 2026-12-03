@@ -133,7 +133,8 @@ def _logged_layer(
             continue
         reason = _logged_mismatch(entry, row, facts)
         if reason is not None:
-            refusals.append(Refusal(entry.pid, entry.start_time, reason))
+            if all(item.key != row.key for item in found):  # one already signalled is not refused
+                refusals.append(Refusal(entry.pid, entry.start_time, reason))
             continue
         for index, item in enumerate(found):
             if item.key == row.key:
