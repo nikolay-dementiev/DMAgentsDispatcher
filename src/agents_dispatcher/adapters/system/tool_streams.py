@@ -12,22 +12,39 @@ from agents_dispatcher.application.ports import ToolCall
 _NOT_CALLS = frozenset({"agent_message", "reasoning"})
 
 
-class _Lines:
-    """Cuts a growing text into whole JSON objects, keeping the unfinished tail."""
+MAX_LINE_CHARS = 1_048_576
 
-    def __init__(self) -> None:
+
+class _Lines:
+    """Cuts a growing text into whole JSON objects, keeping the unfinished tail.
+
+    A line longer than `max_chars` is dropped whole, however it is cut across feeds, so a worker
+    that never ends a line cannot make the reader hold its output.
+    """
+
+    def __init__(self, max_chars: int = MAX_LINE_CHARS) -> None:
         """Start with nothing pending."""
         self._tail = ""
+        self._max_chars = max_chars
+        self._skipping = False
 
     def objects(self, chunk: str) -> list[Mapping[str, object]]:
         """Return the objects of the lines the chunk completed."""
         text = self._tail + chunk
         *whole, self._tail = text.split("\n")
+        if self._skipping and whole:
+            whole = whole[1:]  # the rest of the line that was dropped
+            self._skipping = False
+        if len(self._tail) > self._max_chars:
+            self._tail = ""
+            self._skipping = True
         found: list[Mapping[str, object]] = []
         for line in whole:
+            if len(line) > self._max_chars:
+                continue
             try:
                 value = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue  # not an event; the worker's own text is not ours to judge here
             if isinstance(value, dict):
                 found.append(value)
@@ -37,9 +54,9 @@ class _Lines:
 class CodexToolStream:
     """Reads the `--json` events of the Codex CLI: one call per completed non-message item."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_line_chars: int = MAX_LINE_CHARS) -> None:
         """Start with an empty stream."""
-        self._lines = _Lines()
+        self._lines = _Lines(max_line_chars)
 
     def feed(self, chunk: str) -> list[ToolCall]:
         """Return the calls that the lines completed by `chunk` report."""

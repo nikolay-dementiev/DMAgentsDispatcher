@@ -65,6 +65,40 @@ class CodexToolStreamTests(unittest.TestCase):
         self.assertTrue(call.failed, msg="exit 1 is a failure")
         self.assertEqual(call.output, "boom", msg="the output is carried")
 
+    def test_lines_the_parser_cannot_take_are_skipped_and_a_later_call_is_still_read(self) -> None:
+        """A huge number and deep nesting from the worker never raise out of the reader."""
+        call = json.dumps(
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": "true",
+                    "aggregated_output": "",
+                    "exit_code": 0,
+                },
+            }
+        )
+        text = "9" * 5000 + "\n" + "[" * 100000 + "]" * 100000 + "\n" + call + "\n"
+        calls = CodexToolStream().feed(text)
+        self.assertEqual(len(calls), 1, msg="only the real call is read")
+
+    def test_a_line_past_the_bound_is_dropped_and_the_next_call_is_still_read(self) -> None:
+        """A worker that never ends a line cannot make the reader hold all its output."""
+        big = json.dumps(
+            {
+                "type": "item.completed",
+                "item": {"type": "command_execution", "aggregated_output": "a" * 1000},
+            }
+        )
+        small = json.dumps(
+            {"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0}}
+        )
+        stream = CodexToolStream(max_line_chars=300)
+        calls = stream.feed(big[:500])
+        calls += stream.feed(big[500:] + "\n" + small + "\n")
+        self.assertEqual(len(calls), 1, msg="the oversized line is gone, the next one is read")
+        self.assertFalse(calls[0].failed, msg="and it is the small call")
+
 
 class ClaudeToolStreamTests(unittest.TestCase):
     """The documented stream-json shape, proven on a synthetic fixture."""
