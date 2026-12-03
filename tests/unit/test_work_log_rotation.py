@@ -108,6 +108,17 @@ class RotationTests(unittest.TestCase):
             self.names(), [f"{DAY}.log", "agentsd-2026-12-03.log"], msg="two days, no rotation"
         )
 
+    def test_a_link_at_the_name_is_rotated_as_a_link_and_its_target_is_not_taken(self) -> None:
+        """The rotated name is the link itself; the file it pointed to is untouched."""
+        self.folder.mkdir(mode=0o700)
+        target = self.folder.parent / ("a-long-name-of-a-foreign-file-" + "x" * 20)
+        target.write_text("mine\n", encoding="utf-8")
+        (self.folder / f"{DAY}.log").symlink_to(target)
+        self.log.append(record("a"), NOW)
+        self.assertTrue((self.folder / f"{DAY}.1.log").is_symlink(), msg="the link moved whole")
+        self.assertEqual(target.read_text(encoding="utf-8"), "mine\n", msg="the target is intact")
+        self.assertEqual(self.text(f"{DAY}.log"), "a" * 9 + "\n", msg="a fresh file was started")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,6 +98,52 @@ class WorkLogTests(unittest.TestCase):
             len(self.lines(self.folder / "agentsd-2026-12-02.log")), 2, msg="also in the daily file"
         )
 
+    def test_a_value_that_is_not_json_is_a_work_log_error_and_writes_nothing(self) -> None:
+        """NaN is not JSON and an object has no JSON form; neither reaches the file."""
+        for bad in (float("nan"), float("inf"), object()):
+            with self.subTest(value=repr(bad)), self.assertRaises(WorkLogError, msg="refused"):
+                self.log.write(RecordKind.ACTION, RecordLevel.INFO, "x", "y", data={"v": bad})
+        self.assertFalse(self.folder.exists(), msg="nothing was written")
+
+    def test_a_run_id_that_is_refused_is_refused_before_the_daily_file_is_written(self) -> None:
+        """No half-written record that a retry would duplicate."""
+        with self.assertRaises(WorkLogError, msg="refused"):
+            self.log.write(RecordKind.ACTION, RecordLevel.INFO, "x", "y", run_id="../escape")
+        self.assertFalse(self.folder.exists(), msg="the daily file was not written first")
+
+    def test_strings_in_the_data_are_redacted_at_every_depth(self) -> None:
+        """A credential in a free-text field never reaches a file."""
+        log = WorkLog(
+            str(self.folder),
+            UTC,
+            ROTATE_BYTES,
+            lambda: NOW,
+            IDENTITY,
+            redaction_patterns=(r"sk-[A-Za-z0-9]{10,}",),
+        )
+        log.write(
+            RecordKind.ACTION,
+            RecordLevel.INFO,
+            "x",
+            "y",
+            data={"text": "key sk-ABCDEFGHIJKL1234", "list": ["a sk-ABCDEFGHIJKL1234"], "n": 1},
+        )
+        (record,) = self.lines(self.folder / "agentsd-2026-12-02.log")
+        self.assertEqual(
+            record["data"],
+            {"text": "key [redacted]", "list": ["a [redacted]"], "n": 1},
+            msg="redacted, other values kept",
+        )
+
+    def test_a_record_below_the_configured_level_is_not_written(self) -> None:
+        """`logging.level` decides what is written."""
+        log = WorkLog(str(self.folder), UTC, ROTATE_BYTES, lambda: NOW, IDENTITY, level="warning")
+        log.write(RecordKind.ACTION, RecordLevel.INFO, "x", "quiet")
+        log.write(RecordKind.ACTION, RecordLevel.WARNING, "x", "loud")
+        log.write(RecordKind.ACTION, RecordLevel.ERROR, "x", "louder")
+        records = self.lines(self.folder / "agentsd-2026-12-02.log")
+        self.assertEqual([r["action"] for r in records], ["loud", "louder"], msg="warning and up")
+
     def test_the_current_identity_names_this_process(self) -> None:
         """Read from the process, with a caller when one is given."""
         identity = current_identity("mcp-client")

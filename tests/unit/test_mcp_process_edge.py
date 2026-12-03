@@ -11,8 +11,10 @@ from pathlib import Path
 
 from agents_dispatcher.adapters.system.decision_log import FileMcpLog
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals
+from agents_dispatcher.application.errors import WorkLogError
 from tests.support.work_log import make_work_log, read_records
 
+SECOND_CALL = 2
 CLAIM_SCRIPT = """
 import os, stat, subprocess, sys
 from agents_dispatcher.adapters.system.stdio_claim import claim_stdio
@@ -159,6 +161,44 @@ class FileMcpLogHardeningTests(unittest.TestCase):
             [r["data"] for r in gaps], [{"lost": 2}], msg="the gap is written to the log itself"
         )
         self.assertEqual(gaps[0]["kind"], "log_failure", msg="as a log failure")
+
+    def test_a_failed_event_after_a_written_gap_is_counted_once_and_not_warned_again(self) -> None:
+        """The gap record resets the count only when the event after it is written too."""
+        warnings: list[str] = []
+        with tempfile.TemporaryDirectory() as directory:
+            work_log = make_work_log(Path(directory) / "logs")
+            log = FileMcpLog(work_log, warnings.append)
+            real_write = work_log.write
+            fail = {"on": True}
+
+            def flaky(*args: object, **kwargs: object) -> None:
+                if fail["on"]:
+                    message = "disk full"
+                    raise WorkLogError(message)
+                real_write(*args, **kwargs)  # type: ignore[arg-type]
+
+            work_log.write = flaky  # type: ignore[method-assign]
+            log.record("TOOL", "a")
+            fail["on"] = False
+            calls = {"n": 0}
+
+            def second_fails(*args: object, **kwargs: object) -> None:
+                calls["n"] += 1
+                if calls["n"] == SECOND_CALL:
+                    message = "disk full again"
+                    raise WorkLogError(message)
+                real_write(*args, **kwargs)  # type: ignore[arg-type]
+
+            work_log.write = second_fails  # type: ignore[method-assign]
+            log.record("TOOL", "b")
+            fail["on"] = False
+            work_log.write = real_write  # type: ignore[method-assign]
+            log.record("TOOL", "c")
+            gaps = [
+                r for r in read_records(Path(directory) / "logs") if r["action"] == "mcp.log_gap"
+            ]
+        self.assertEqual(len(warnings), 1, msg="warned once")
+        self.assertEqual([g["data"] for g in gaps][-1], {"lost": 2}, msg="both losses are counted")
 
 
 if __name__ == "__main__":

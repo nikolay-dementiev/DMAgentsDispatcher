@@ -131,6 +131,16 @@ class DailyLogFileTests(unittest.TestCase):
         self.daily(UTC).append("{}", instant("2026-12-02T23:30:00+00:00"))
         self.assertTrue((self.folder / "agentsd-2026-12-02.log").exists(), msg="the UTC date")
 
+    def test_a_second_name_for_the_same_file_is_refused_and_the_file_is_untouched(self) -> None:
+        """A hard link planted at today's name would let records land in another file."""
+        self.folder.mkdir(mode=0o700)
+        other = self.folder.parent / "other.txt"
+        other.write_text("mine\n", encoding="utf-8")
+        os.link(other, self.folder / "agentsd-2026-12-02.log")
+        with self.assertRaises(WorkLogError, msg="a hard link is refused"):
+            self.daily().append("{}", instant("2026-12-02T10:00:00+02:00"))
+        self.assertEqual(other.read_text(encoding="utf-8"), "mine\n", msg="the file is intact")
+
 
 if __name__ == "__main__":
     unittest.main()

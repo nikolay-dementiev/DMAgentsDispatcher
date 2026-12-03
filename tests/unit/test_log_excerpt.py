@@ -99,6 +99,13 @@ class ResultTests(unittest.TestCase):
         self.assertIsNotNone(result.excerpt, msg="there is an excerpt")
         self.assertTrue(str(result.excerpt).startswith("ok "), msg="the readable part is kept")
 
+    def test_a_pattern_that_matches_the_empty_text_is_refused(self) -> None:
+        """It would insert the marker between every character and destroy the excerpt."""
+        for bad in ("x*", "a?", "(?:)"):
+            with self.subTest(pattern=bad), self.assertRaises(ValueError, msg="refused") as caught:
+                compile_patterns((bad,))
+            self.assertIn(bad, str(caught.exception), msg="the pattern is named")
+
 
 if __name__ == "__main__":
     unittest.main()
