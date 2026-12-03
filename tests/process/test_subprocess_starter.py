@@ -150,6 +150,59 @@ class SubprocessStarterTests(HardTimeoutCase):
             [r["action"] for r in self.records()], ["process.start"], msg="only the intent"
         )
 
+    def test_a_detached_process_leads_its_own_session_and_receives_the_hand_over(self) -> None:
+        """Its start and started records exist; the whole input reaches it; it is not waited for."""
+        out = self.root / "detached.json"
+        script = (
+            "import json, os, sys\n"
+            "data = sys.stdin.read()\n"
+            "seen = {'data': data, 'sid': os.getsid(0), 'pid': os.getpid()}\n"
+            "json.dump(seen, open(sys.argv[1], 'w'))\n"
+        )
+        spec = ProcessSpec("supervisor", (sys.executable, "-c", script, str(out)), cwd="/")
+        process = self.starter.start_detached(spec)
+        process.hand_over(b"x" * 300_000, 10.0)
+        deadline = time.monotonic() + 20.0
+        while not out.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        seen = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(len(seen["data"]), 300_000, msg="the whole input, larger than a pipe")
+        self.assertEqual(seen["sid"], seen["pid"], msg="the child leads its own session")
+        self.assertEqual(process.pid, seen["pid"], msg="the handle names the child")
+        self.assertEqual(
+            [r["action"] for r in self.records()],
+            ["process.start", "process.started"],
+            msg="the intent and the identity; the end belongs to whoever waits",
+        )
+
+    def test_a_hand_over_that_is_not_read_in_time_kills_the_child(self) -> None:
+        """The child never sees the end of a part of its input."""
+        spec = ProcessSpec("supervisor", (sys.executable, "-c", "import time; time.sleep(300)"))
+        process = self.starter.start_detached(spec)
+        with self.assertRaises(ProcessStartError, msg="not read in time"):
+            process.hand_over(b"x" * 4_000_000, 0.3)
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(process.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail("the child was still alive after the failed hand-over")
+
+    def test_a_detached_start_record_that_cannot_be_written_starts_no_process(self) -> None:
+        """Same rule as for a waited process."""
+        blocked = self.root / "blocked"
+        blocked.write_text("a file where the log folder should be", encoding="utf-8")
+        marker = self.root / "marker"
+        script = "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text('x')"
+        with self.assertRaises(WorkLogError, msg="refused"):
+            self.make_starter(blocked).start_detached(
+                ProcessSpec("supervisor", (sys.executable, "-c", script, str(marker)))
+            )
+        time.sleep(0.3)
+        self.assertFalse(marker.exists(), msg="the child never ran")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from agents_dispatcher.domain.views import StopDisposition
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.supervisors import wait_for_supervisors
 
@@ -463,7 +464,7 @@ class SamePackageCopyTests(SupervisorCase):
             user_settings=str(self.settings_file),
             write_timeout_s=5.0,
         )
-        DetachedSupervisorLauncher(config).launch(self.run_id, TASK)
+        DetachedSupervisorLauncher(config, plain_starter()).launch(self.run_id, TASK)
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:
             found = self.store.find(self.run_id)
