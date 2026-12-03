@@ -237,8 +237,7 @@ owner-only when it creates it; a folder that already exists keeps its mode, so a
 yourself stays as it is. The retention pass opens folders by path, so someone with
 write access to the log folder could swap one for a link between its check and its scan; the folder is yours alone
 by default. `logging.excerpt_bytes` and the redaction patterns apply to the excerpt of a process's
-output, which is written by the process records of a later version; every string in the other
-records is redacted already.
+output and of a tool call's result; every string in the other records is redacted already.
 
 When the log cannot be written, `logging.failure_policy` decides. With `fail_closed` (the default)
 a command that would start a run is refused with the failure code `LOG_UNAVAILABLE` (exit code 1)
@@ -258,8 +257,41 @@ account itself); every command that ran, `list` and `config` included (`cli.comm
 the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
 server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
 rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
-written stops the start with `LOG_UNAVAILABLE`. Logging the process starts and ends of the
-workers, their tool calls and the reaper's observations is not part of this version.
+written stops the start with `LOG_UNAVAILABLE`.
+
+#### Processes, tool calls and the reaper
+
+- **Processes.** Every process the SDK starts has three records. `process.start` is written
+  before the process exists, with its argument vector (each element cut at
+  `logging.argv_element_bytes`, redacted) and its process id, a UUID that the process finds in
+  its environment as `AGENTSD_PROCESS_ID`. Under the default `fail_closed` policy a process whose
+  start record cannot be written is never started. `process.started` follows with the pid and the
+  start time of the process, and `process.end` with its exit code or signal, its duration and the
+  size, hash and excerpt of its output. The shim that confines a worker has its own records, and
+  each look it takes at the process table is one `process.shim_ps` record.
+- **Tool calls.** The tool calls of a worker are read from its output while it runs and written as
+  `tool.call` records (the tool name, a redacted and cut detail, whether it failed, and the size,
+  hash and excerpt of its result; level `WARNING` when it failed). A worker whose output carries no
+  readable tool events gets one `worker.tools_unavailable` record instead; this is the case for
+  Claude with the `json` output format.
+- **The reaper.** The cleanup of a run writes `reaper.observe` for what it saw of the run's
+  processes, `reaper.signal` for every signal it sent and its outcome (`WARNING` when it was
+  denied) and `reaper.refused` for a process it declined to attribute to the run, with the
+  reason. A record that cannot be written never stops the cleanup: the fault is kept in the
+  report notes.
+- **Attribution by the log.** The orphan sweep and the quarantine look also take the processes the
+  work log names for a run. A logged process is attributed to the run only when its start time,
+  the boot of the machine, its environment and its process id all match the record; a missing or
+  differing part is refused and the refusal is reported once.
+- **A dead log.** After the log fails nothing new starts. A run that is already ending is still
+  sealed, looked after and cleaned up; each step that could not be written says so in the
+  report notes.
+
+Limits: the reaper's sightings carry no argument vector; the end-of-run cleanup does not use the
+logged processes (only the orphan sweep and the quarantine look do); a record held in an outbox
+is not read by that attribution; a supervisor that was detached has no end record; the `ps`
+records of a shim are written after the fact; a worker that failed to launch has no
+`process.started` record.
 
 Settings in this version: `defaults.mode`, `defaults.chain`, `defaults.recommendation_model`,
 `defaults.recommendation_effort`, `tasks.<name>.mode` and `.chain`, `security.allow_write_tasks`,
