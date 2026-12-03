@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
 from agents_dispatcher.application.errors import (
+    DecisionLogError,
     NoProviderEligibleError,
     ReportUnavailableError,
     RunStoreError,
@@ -64,7 +65,12 @@ from agents_dispatcher.interfaces.cli.failure_codes import (
 )
 from agents_dispatcher.interfaces.cli.failure_output import failure_object, write_failure
 from agents_dispatcher.interfaces.cli.output import FORMATS, JSON, TEXT, Output
-from agents_dispatcher.interfaces.cli.services import InterruptFlag, InterruptScope, VersionSource
+from agents_dispatcher.interfaces.cli.services import (
+    ActionLog,
+    InterruptFlag,
+    InterruptScope,
+    VersionSource,
+)
 
 PROGRAM = "agentsd"
 _HELP_HELP = "show this help and exit"
@@ -357,6 +363,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     serve_mcp: Callable[[], int] | None = None,
     settings_admin: SettingsAdminFactory | None = None,
     run_listing: RunListingFactory | None = None,
+    actions: ActionLog | None = None,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -371,7 +378,62 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     early = _answer_without_a_command(arguments, parser, version_source, stdout, stderr)
     if early is not None:
         return early
-    out = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
+    code = _run_command(
+        arguments,
+        parser,
+        Output(stdout, text=getattr(arguments, "format", JSON) == TEXT),
+        stdout,
+        stderr,
+        services,
+        interrupts,
+        serve_mcp=serve_mcp,
+        settings_admin=settings_admin,
+        run_listing=run_listing,
+    )
+    _record_action(actions, arguments, code, stderr)
+    return code
+
+
+def _command_name(arguments: argparse.Namespace) -> str:
+    """Return the command with its subcommand, as a person typed it."""
+    parts = [arguments.command]
+    for sub in ("config_command", "quarantine_command", "mcp_command"):
+        value = getattr(arguments, sub, None)
+        if value:
+            parts.append(value)
+    return " ".join(parts)
+
+
+def _record_action(
+    actions: ActionLog | None, arguments: argparse.Namespace, code: int, stderr: TextIO
+) -> None:
+    """Record that the command ran; a record that is lost is told, and the answer stands."""
+    if actions is None:
+        return
+    data: dict[str, object] = {"command": _command_name(arguments), "exit_code": code}
+    run_id = getattr(arguments, "run_id", None)
+    if run_id is not None:
+        data["run_id"] = run_id.value
+    try:
+        actions.record("cli.command", data)
+    except (DecisionLogError, SettingsError) as error:
+        stderr.write(f"agentsd: warning: the action was not logged: {error}\n")
+
+
+def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands need
+    arguments: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    out: Output,
+    stdout: TextIO,
+    stderr: TextIO,
+    services: ServiceFactory,
+    interrupts: InterruptScope,
+    *,
+    serve_mcp: Callable[[], int] | None,
+    settings_admin: SettingsAdminFactory | None,
+    run_listing: RunListingFactory | None,
+) -> int:
+    """Run the parsed command and return its exit code."""
     without_services = {
         "mcp": lambda: _mcp(arguments, _usage_of(parser, arguments), serve_mcp, stdout, stderr),
         "config": lambda: _config(

@@ -1,6 +1,6 @@
 """The ports only the agentsd command line needs: version and interrupt flag."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Protocol
 
@@ -26,3 +26,11 @@ class InterruptFlag(Protocol):
 
 
 InterruptScope = Callable[[], AbstractContextManager[InterruptFlag]]
+
+
+class ActionLog(Protocol):
+    """Records that a command ran. A record that cannot be written raises."""
+
+    def record(self, action: str, data: Mapping[str, object]) -> None:
+        """Write one action with the facts in `data`."""
+        ...
