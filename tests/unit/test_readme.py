@@ -110,7 +110,7 @@ class ReadmeTests(unittest.TestCase):
             "no quota cache",
             "no quota interface",
             "apply_patch",
-            "INSPECTION",
+            "inspection.look",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 

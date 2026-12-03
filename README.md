@@ -203,12 +203,40 @@ is read there can only reach `chatgpt.com`, the one host the proxy allows for `o
 Codex shell has **no `apply_patch` alias** because the worker gets no `tmp` grant; Claude
 Code has **no quota interface**; and a login look can be "unknown".
 
-Every decision, started or not, is one line in `<logging.directory>/sdk.log` (a private file
-next to the run logs), written before anything is created; the line never holds the task text.
-The file is not rotated or purged in this version. A started run also logs its route in its
-own run log. Every look of the account inspector (the login status command, the Codex account
-dialogue) is one more `INSPECTION` line in the same file: the provider, the kind of look, its
-outcome and each proxy decision as `host:port=allow` or `=refuse`; never the account itself.
+### The work log
+
+Everything the SDK does is written to a work log in `<logging.directory>` (default
+`~/.local/state/agents-dispatcher/logs`), as JSON lines, one record per line, flushed to disk
+before the call returns. Folders are private (0700) and files owner-only (0600).
+
+- `agentsd-YYYY-MM-DD.log` holds every record of one day. The date is the local date in
+  `logging.display_time_zone` (empty means the machine's zone).
+- `runs/<run id>/run.log` holds the records of one run, in the log folder and not in the run's
+  sandbox. A record of a run is written to both files.
+- A file that would pass `logging.rotate_bytes` is closed as `agentsd-YYYY-MM-DD.1.log` (older
+  rotated files move up one number) and a new file is started; nothing is lost or replaced.
+- Files older than `logging.retention_days` are removed when a run is started. Only files this
+  SDK named are removed, never a link, a folder or a file of another name, and the pass records
+  how many files it removed and every file it could not remove.
+
+A record has the members `v` (the format version, 1), `time_utc`, `time_local` (with its offset),
+`kind`, `level`, `author`, `action`, `exec`, `result` and `data`; a member that does not apply is
+`null`. The `author` names the component, the process (name, pid, start time), the run, the
+provider and model, and the caller (`cli` for the command line, `mcp` for the server). `exec`
+holds the argument vector, the working directory and the names of the environment variables, never
+their values. `result` holds the exit code or signal, the duration, the size and hash of the output
+and an excerpt of at most `logging.excerpt_bytes` bytes from which text matching
+`logging.redaction_patterns` is removed. The task text is never written.
+
+What is recorded today: every routing decision, started or not, written before anything is
+created (`route.decision`); every look of the account inspector (`inspection.look`: the provider,
+the kind of look, its outcome and each proxy decision as `host:port=allow` or `=refuse`, never the
+account itself); every command that ran (`cli.command`: the command, the run id and the exit code);
+the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
+server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
+rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
+written stops the start with `DECISION_LOG_ERROR`. Logging the process starts and ends of the
+workers, their tool calls and the reaper's observations is not part of this version.
 
 Settings in this version: `defaults.mode`, `defaults.chain`, `defaults.recommendation_model`,
 `defaults.recommendation_effort`, `tasks.<name>.mode` and `.chain`, `security.allow_write_tasks`,
@@ -279,7 +307,7 @@ the other lane. When a lane or the table of requests in flight is full, the call
 once with `BUSY` and may be retried. At most `mcp.normal.workers` (default 6) `wait` calls can be
 blocked at the same time, and `mcp.normal.queue` more can queue behind them. Cancelling a call
 (`notifications/cancelled`) suppresses its answer; a `route` or `start` cancelled before its run is
-committed creates none, one that already created a run is not undone, and the SDK log names
+committed creates none, one that already created a run is not undone, and the work log names
 that run (`CANCELLED_AFTER_COMMIT`), whether that call succeeded or failed.
 
 The settings under `[mcp]` (frame and input bounds, lane sizes, the timeouts, `wait_max_s`) are
@@ -289,9 +317,9 @@ server ends with code 0 when the input ends or on SIGTERM, SIGINT or SIGHUP, wit
 report`. It ends with code 1 when the client stops reading its output, or when no `initialize`
 arrives within `mcp.initialize_timeout_s`. `mcp.transport = "sdk"` is reserved for an optional
 extra that this build does not ship and exits with code 2. Events are logged, without arguments or
-task text, as `MCP <EVENT> ...` lines in the SDK log (`sdk.log`). When the log cannot be written,
-the first failure is shown on standard error, and a `MCP LOG_GAP lost=<n>` line follows once
-writing works again.
+task text, as `mcp.event` records in the work log. When the log cannot be written, the first
+failure is shown on standard error, and a `mcp.log_gap` record with the number of lost records
+follows once writing works again.
 
 ### Containment
 
@@ -349,8 +377,8 @@ the moment of the sweep, and a run with no sign of life attributes nothing by fo
 that started outside the run's life, before the run or after its last sign of life (for example a
 shell you opened there to look at what the run left), is never signalled. A process that entered the folder in the last few seconds before a crash is
 held, not killed. While such a process holds a path in the sandbox the run stays QUARANTINED and
-the sandbox is kept; the process is named in the report notes and in the SDK log
-(`HELD_RESIDUAL`), and a run with no sign of life is noted as `NO_SIGN_OF_LIFE`.
+the sandbox is kept; the process is named in the report notes and in the work log
+(`residual.held`), and a run with no sign of life is noted as `residual.unseen`.
 
 `agentsd quarantine resolve <run id>` runs the cleanup protocol again against the survivors
 recorded when the run was quarantined, the marker and the run folder (a process that started
@@ -360,12 +388,12 @@ branch of a write run is sealed, the run ends with its own outcome, the sandbox 
 the slot is freed; a note records that absence was verified and that files may have changed after
 the worker's exit. When a process is still alive the command exits with code 3 and the run stays
 held. `agentsd start` also re-checks held runs after its sweep; a failed look is written to the
-SDK log and never blocks the start.
+work log and never blocks the start.
 The children that a surviving process starts later are followed and ended with it. A process
 outside the run (for example a shell the owner opened in the folder) is never signalled, but while
 one holds a path in the sandbox the run stays held and the sandbox is kept; the command names the
 process, and a later look removes the sandbox once the folder is free. A process whose paths cannot
-be read is named in the report notes and in the SDK log.
+be read is named in the report notes and in the work log.
 
 Releasing is the owner's decision and proves nothing about the processes:
 
@@ -375,7 +403,7 @@ agentsd quarantine resolve <run id> --release --confirm <run id>
 
 `--confirm` must repeat the run id exactly, and `--release` is refused without it. The run ends
 as TERMINAL with the reason FAILED and the note `released by operator`, the slot is freed, the
-sandbox stays and the release is written to the SDK log with the run id and the time. A later
+sandbox stays and the release is written to the work log with the run id and the time. A later
 `quarantine resolve` or `start` that shows the run empty removes the sandbox. The command exists
 only on the command line, not as an MCP tool.
 
