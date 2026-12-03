@@ -141,6 +141,21 @@ class DailyLogFileTests(unittest.TestCase):
             self.daily().append("{}", instant("2026-12-02T10:00:00+02:00"))
         self.assertEqual(other.read_text(encoding="utf-8"), "mine\n", msg="the file is intact")
 
+    def test_folders_made_on_the_way_to_the_log_are_owner_only_and_existing_ones_keep_their_mode(
+        self,
+    ) -> None:
+        """Only what the writer creates is 0700."""
+        previous = os.umask(0)
+        self.addCleanup(os.umask, previous)
+        base = self.folder.parent
+        (base / "kept").mkdir(mode=0o755)
+        nested = DailyLogFile(str(base / "kept" / "new-a" / "new-b" / "logs"), EAST, ROTATE_BYTES)
+        nested.append("{}", instant("2026-12-02T10:00:00+02:00"))
+        self.assertEqual(mode_of(base / "kept"), 0o755, msg="the existing parent is unchanged")
+        for name in ("new-a", "new-a/new-b", "new-a/new-b/logs"):
+            with self.subTest(folder=name):
+                self.assertEqual(mode_of(base / "kept" / name), 0o700, msg="made owner-only")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,8 @@
 """Tests of the rotation of a work-log file by size: nothing lost, nothing past the bound."""
 
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -144,6 +146,37 @@ class RotationTests(unittest.TestCase):
         )
         expected = sorted(f"{letter}{number:03d}" for letter in "abcdefgh" for number in range(40))
         self.assertEqual(errors, [], msg="no write failed")
+        self.assertEqual(written, expected, msg="every record is in some file, once")
+
+    def test_processes_that_write_and_rotate_together_lose_no_record(self) -> None:
+        """The CLI, the MCP server and every supervisor write one daily file."""
+        script = (
+            "import sys\n"
+            "from datetime import UTC\n"
+            "from agents_dispatcher.adapters.system.work_log_files import DailyLogFile\n"
+            "log = DailyLogFile(sys.argv[1], UTC, 200)\n"
+            "for number in range(60):\n"
+            "    log.append(f'{sys.argv[2]}{number:03d}', 1796205005.0)\n"
+        )
+        children = [
+            subprocess.Popen(  # noqa: S603 - fixed interpreter and script
+                [sys.executable, "-c", script, str(self.folder), letter],
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for letter in "abcd"
+        ]
+        failures = [child.communicate(timeout=120)[1] for child in children]
+        written = sorted(
+            line
+            for path in self.folder.iterdir()
+            if path.suffix == ".log"
+            for line in path.read_text(encoding="utf-8").splitlines()
+        )
+        expected = sorted(f"{letter}{number:03d}" for letter in "abcd" for number in range(60))
+        self.assertEqual(
+            [c.returncode for c in children], [0] * 4, msg=f"no write failed {failures}"
+        )
         self.assertEqual(written, expected, msg="every record is in some file, once")
 
 
