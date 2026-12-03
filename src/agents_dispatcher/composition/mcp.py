@@ -17,6 +17,7 @@ from agents_dispatcher.adapters.system.mcp_stdio import FdInput, FdOutput
 from agents_dispatcher.adapters.system.package_version import PackageMetadataVersionSource
 from agents_dispatcher.adapters.system.settings_loader import account_home_dir
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals, claim_stdio
+from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import McpSettings, Settings
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
@@ -63,13 +64,13 @@ def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.s
             version=version,
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
-            log=FileMcpLog(settings.logging_directory, lambda text: _show(stderr, text)),
+            log=FileMcpLog(work_log_for(settings), lambda text: _show(stderr, text)),
             shutdown=shutdown,
         )
     if code != 0:
         stderr.write(
-            f"agentsd: error: the MCP server ended abnormally; see {settings.logging_directory}"
-            "/sdk.log for the reason\n"
+            f"agentsd: error: the MCP server ended abnormally; see the work log in "
+            f"{settings.logging_directory} for the reason\n"
         )
     return code
 

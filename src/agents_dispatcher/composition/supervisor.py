@@ -11,11 +11,12 @@ from pathlib import Path
 from typing import TextIO
 
 import agents_dispatcher
+from agents_dispatcher.adapters.system.log_record import RecordLevel
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
-from agents_dispatcher.adapters.system.run_log import RunLog
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.signal_interrupts import restore_handler
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.work_log import RunNotes, work_log_for
 from agents_dispatcher.application.errors import RunNotClaimableError
 from agents_dispatcher.application.ports import ProcessIdentity, StopPoll
 from agents_dispatcher.application.settings import Settings, SettingsError
@@ -115,18 +116,16 @@ def run_supervisor(argv: Sequence[str], stdin: TextIO) -> int:
         sys.stderr.write(f"agentsd-supervisor: {message}\n")
         _record_fault(arguments, run_id, message, FAULT_FALLBACK_BYTES, FAULT_FALLBACK_BUSY_S)
         return EXIT_FAILED
-    log = RunLog(settings.logging_directory, run_id.value)
+    log = RunNotes(work_log_for(settings), run_id.value)
     try:
         return _supervise(arguments, run_id, brief, settings, log)
     except BaseException as error:  # noqa: BLE001 - the last boundary: record it, then exit
         text = f"{type(error).__name__}: {error}"
-        log.write(f"supervisor failed: {text}")
+        log.write(f"supervisor failed: {text}", RecordLevel.ERROR)
         _record_fault(
             arguments, run_id, text, settings.public_summary_bytes, settings.sqlite_busy_s
         )
         return EXIT_FAILED
-    finally:
-        log.close()
 
 
 def _record_fault(
@@ -164,7 +163,7 @@ def _refuse_brief(  # noqa: PLR0913 - the arguments are what the failure paths o
     brief: str,
     task: str,
     settings: Settings,
-    log: RunLog,
+    log: RunNotes,
 ) -> int:
     """Refuse to run on a brief that is not the stored task; say so without quoting either.
 
@@ -185,7 +184,7 @@ def _refuse_brief(  # noqa: PLR0913 - the arguments are what the failure paths o
     return EXIT_FAILED
 
 
-def _log_route(log: RunLog, routing: RunRouting) -> None:
+def _log_route(log: RunNotes, routing: RunRouting) -> None:
     """Write the decision the run was accepted with: what runs, then every evaluated link."""
     log.write(
         f"route: task_type={routing.task_type or '-'} mode={routing.mode.value} "
@@ -208,7 +207,7 @@ def _supervise(
     run_id: RunId,
     brief: str,
     settings: Settings,
-    log: RunLog,
+    log: RunNotes,
 ) -> int:
     """Wire the use case, run it and log what the caller cannot see."""
     package_root = Path(agents_dispatcher.__file__).resolve().parent.parent
@@ -250,7 +249,9 @@ def _supervise(
         own_start: float | None = own.start_time
     else:
         own_start = None
-        log.write(f"ERROR the start time of this supervisor could not be read ({own.name})")
+        log.write(
+            f"the start time of this supervisor could not be read ({own.name})", RecordLevel.ERROR
+        )
     identity = ProcessIdentity(os.getpid(), own_start)
     try:
         with stops.listening():

@@ -20,6 +20,7 @@ from agents_dispatcher.composition.mcp import serve
 from agents_dispatcher.domain.run import RunId, TaskSpec
 from agents_dispatcher.domain.views import RunSummary, StatusView, StopDisposition, StopReceipt
 from tests.support.cli_book import FakeQuarantine, FakeReport, make_status, make_summary
+from tests.support.work_log import make_work_log
 
 CONCURRENT_START = threading.Barrier(2, timeout=10)
 
@@ -96,7 +97,7 @@ def main() -> int:
             version="0.0.0-test",
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
-            log=FileMcpLog(log_directory, _warn),
+            log=FileMcpLog(make_work_log(log_directory), _warn),
             shutdown=shutdown,
         )
 

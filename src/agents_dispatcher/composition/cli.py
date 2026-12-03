@@ -36,6 +36,7 @@ from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
+from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
@@ -113,6 +114,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     user_settings: str,
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
+    work_log = work_log_for(settings)
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
     )
@@ -137,7 +139,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         containment=cleanup,
         protected=protected,
         notify=write_warning,
-        residuals=FileResidualLog(settings.logging_directory, epoch_s=time.time, stamp=iso_utc),
+        residuals=FileResidualLog(work_log),
     )
     quarantine = ResolveQuarantine(
         ledger=store,
@@ -150,7 +152,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         ),
         workspace=KeptSandbox(settings.run_area_path),
         amender=JsonReportAmender(),
-        events=FileQuarantineLog(settings.logging_directory),
+        events=FileQuarantineLog(work_log),
         epoch_s=time.time,
         warn=write_warning,
         stamp=iso_utc,
@@ -195,7 +197,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
                 recommendation_model=settings.recommendation_model,
                 recommendation_effort=settings.recommendation_effort,
             ),
-            decisions=FileDecisionLog(settings.logging_directory),
+            decisions=FileDecisionLog(work_log),
         ),
         status=status,
         stop=StopRun(stops=store, reason_bytes=settings.public_reason_bytes),

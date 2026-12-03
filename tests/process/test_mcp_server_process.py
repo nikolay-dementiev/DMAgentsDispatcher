@@ -144,7 +144,8 @@ class McpProcessTests(unittest.TestCase):
     def log_text(self) -> str:
         """Return the daily work-log files, empty when nothing was written."""
         return "".join(
-            path.read_text(encoding="utf-8") for path in sorted(Path(self.logs).glob("agentsd-*.log"))
+            path.read_text(encoding="utf-8")
+            for path in sorted(Path(self.logs).glob("agentsd-*.log"))
         )
 
     def test_only_frames_reach_standard_output_even_when_a_use_case_prints(self) -> None:
@@ -168,9 +169,7 @@ class McpProcessTests(unittest.TestCase):
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="exit code 0")
         self.assertLess(time.monotonic() - started, 5.0 + 2.0, msg="within shutdown_total_s")
-        self.assertRegex(
-            self.log_text(), r'"event":"SERVE_END","detail":"reason=EOF', msg="logged"
-        )
+        self.assertRegex(self.log_text(), r'"event":"SERVE_END","detail":"reason=EOF', msg="logged")
 
     def test_status_and_stop_answer_while_a_wait_is_blocked(self) -> None:
         """The control lane is never queued behind the normal lane."""

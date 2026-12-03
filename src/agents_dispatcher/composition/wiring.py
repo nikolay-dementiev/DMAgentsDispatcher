@@ -1,6 +1,5 @@
 """Shared wiring of the CLI and the supervisor: settings, confinement paths and the use case."""
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,9 +43,9 @@ from agents_dispatcher.adapters.system.settings_loader import (
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
-from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.tool_lookup import resolve_tool
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
+from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.account_gates import AccountReader, ProviderAccountGate
 from agents_dispatcher.application.account_watch import ProviderAccountWatch
 from agents_dispatcher.application.ports import StopPoll, Worker
@@ -141,7 +140,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
         renderer=JsonReportRenderer(),
         default_limits=Limits(hard_s=settings.hard_s, memory_bytes=settings.memory_bytes),
         watch=_watch(settings, environment, provider, executable, store, table),
-        residuals=FileResidualLog(settings.logging_directory, epoch_s=time.time, stamp=iso_utc),
+        residuals=FileResidualLog(work_log_for(settings)),
     )
     return RunParts(task, proxy)
 
@@ -383,7 +382,7 @@ def _observers(
 ) -> tuple[BoundLoginObserver, AccountReader | None]:
     """Return the confined login observer of `provider` and, if its tool has one, its reader."""
     implementation = settings.providers[provider].implementation
-    log = FileInspectionLog(settings.logging_directory)
+    log = FileInspectionLog(work_log_for(settings))
     probe: LoginProbe
     account: AccountReader | None = None
     if implementation == "builtin.codex":

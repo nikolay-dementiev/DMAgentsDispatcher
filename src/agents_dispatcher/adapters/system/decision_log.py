@@ -1,16 +1,16 @@
-"""The SDK log: one line per routing decision, in a private file next to the run logs.
+"""The SDK's own events as work-log records: decisions, account looks, MCP events, notes.
 
-A decision without a run has no run log, so every decision goes here, before anything is created.
-The brief of a task is never written.
+A decision without a run has no run file, so every decision goes to the daily file, before
+anything is created. The brief of a task is never written. A record that cannot be written is an
+error the caller sees; the MCP log alone shows it and goes on, so the server does not die of it.
 """
 
-import os
 import threading
-import time
 from collections.abc import Callable
-from pathlib import Path
+from typing import Protocol
 
-from agents_dispatcher.application.errors import DecisionLogError
+from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
+from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
 from agents_dispatcher.domain.routing import (
     Decision,
     Evaluation,
@@ -20,11 +20,43 @@ from agents_dispatcher.domain.routing import (
     Started,
 )
 from agents_dispatcher.domain.run import RunId
-from agents_dispatcher.domain.views import escape_controls
 
-FOLDER_MODE = 0o700
-FILE_MODE = 0o600
-FILE_NAME = "sdk.log"
+
+class RecordWriter(Protocol):
+    """What these logs need of the work log: write one record."""
+
+    def write(  # noqa: PLR0913 - the parts of a record are what the format names
+        self,
+        kind: RecordKind,
+        level: RecordLevel,
+        component: str,
+        action: str,
+        *,
+        run_id: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        data: dict[str, object] | None = None,
+    ) -> None:
+        """Write one record; raise `WorkLogError` when it cannot be written."""
+        ...
+
+
+def _write(  # noqa: PLR0913 - the parts of a record are what the format names
+    log: RecordWriter,
+    kind: RecordKind,
+    level: RecordLevel,
+    component: str,
+    action: str,
+    *,
+    run_id: str | None = None,
+    provider: str | None = None,
+    data: dict[str, object] | None = None,
+) -> None:
+    """Write a record; a failure becomes the `DecisionLogError` the callers already handle."""
+    try:
+        log.write(kind, level, component, action, run_id=run_id, provider=provider, data=data)
+    except WorkLogError as error:
+        raise DecisionLogError(str(error)) from error
 
 
 def _kind(decision: Decision) -> str:
@@ -36,11 +68,13 @@ def _kind(decision: Decision) -> str:
     return "REJECTED"
 
 
-def _link(evaluation: Evaluation) -> str:
+def _link(evaluation: Evaluation) -> dict[str, object]:
     """Return one evaluated link: its provider, disposition and the codes that refused it."""
-    codes = ",".join(problem.code.value for problem in evaluation.problems)
-    detail = f"({codes})" if codes else ""
-    return f"{evaluation.provider}:{evaluation.disposition.value}{detail}"
+    return {
+        "provider": evaluation.provider,
+        "disposition": evaluation.disposition.value,
+        "codes": [problem.code.value for problem in evaluation.problems],
+    }
 
 
 def _evaluations(decision: Decision) -> tuple[Evaluation, ...]:
@@ -53,66 +87,90 @@ def _evaluations(decision: Decision) -> tuple[Evaluation, ...]:
 
 
 class FileDecisionLog:
-    """Appends one fsynced line per decision to `<directory>/sdk.log`, for the owner only."""
+    """Writes one record per routing decision."""
 
-    def __init__(self, directory: str) -> None:
-        """Remember where the log lives; nothing is created until the first decision."""
-        self._directory = Path(directory)
+    def __init__(self, log: RecordWriter) -> None:
+        """Remember the work log; nothing is created until the first decision."""
+        self._log = log
 
     def record(self, task: ResolvedTask, decision: Decision, mode: RouteMode) -> None:
-        """Append the line of `decision`; raise `DecisionLogError` when it cannot be written."""
-        links = ",".join(_link(item) for item in _evaluations(decision))
-        line = (
-            f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} DECISION {_kind(decision)} "
-            f"task_type={task.task_type or '-'} mode={task.mode.value} request={mode.value} "
-            f"links={links}\n"
+        """Write the record of `decision`; raise `DecisionLogError` when it cannot be written."""
+        data: dict[str, object] = {
+            "decision": _kind(decision),
+            "task_type": task.task_type,
+            "mode": task.mode.value,
+            "request": mode.value,
+            "links": [_link(item) for item in _evaluations(decision)],
+        }
+        _write(
+            self._log, RecordKind.ACTION, RecordLevel.INFO, "router", "route.decision", data=data
         )
-        _append(self._directory, line)
 
 
 class FileInspectionLog:
-    """Appends one line per account look to the same `sdk.log`, for the owner only."""
+    """Writes one record per account look."""
 
-    def __init__(self, directory: str) -> None:
-        """Remember where the log lives."""
-        self._directory = Path(directory)
+    def __init__(self, log: RecordWriter) -> None:
+        """Remember the work log."""
+        self._log = log
 
     def record(
         self, provider: str, look: str, outcome: str, destinations: tuple[str, ...] = ()
     ) -> None:
-        """Append the line of one look; raise `DecisionLogError` when it cannot be written."""
-        shown = ",".join(destinations) or "-"
-        line = (
-            f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} INSPECTION provider={provider} look={look} "
-            f"outcome={_one_line(outcome)} destinations={shown}\n"
+        """Write the record of one look; raise `DecisionLogError` when it cannot be written."""
+        data: dict[str, object] = {
+            "look": look,
+            "outcome": outcome,
+            "destinations": list(destinations),
+        }
+        _write(
+            self._log,
+            RecordKind.ACTION,
+            RecordLevel.INFO,
+            "inspector",
+            "inspection.look",
+            provider=provider,
+            data=data,
         )
-        _append(self._directory, line)
 
 
 class FileMcpLog:
-    """Appends one line per MCP server event to the same `sdk.log`.
+    """Writes one record per MCP server event.
 
     The detail never holds arguments, task text or an account. A log that cannot be written must
     not take the server down: the first failure is shown through `warn`, later ones are counted,
-    and when a write succeeds again a `LOG_GAP` line says how many lines were lost.
+    and when a write succeeds again a `mcp.log_gap` record says how many were lost.
     """
 
-    def __init__(self, directory: str, warn: Callable[[str], None]) -> None:
-        """Remember where the log lives and where its own failures are shown."""
-        self._directory = Path(directory)
+    def __init__(self, log: RecordWriter, warn: Callable[[str], None]) -> None:
+        """Remember the work log and where its own failures are shown."""
+        self._log = log
         self._warn = warn
         self._lost = 0
         self._lock = threading.Lock()
 
     def record(self, event: str, detail: str) -> None:
-        """Append one event line; a write failure is shown once and never raised."""
+        """Write one event record; a write failure is shown once and never raised."""
         with self._lock:
             try:
                 if self._lost:
-                    gap = f"{_stamp()} MCP LOG_GAP lost={self._lost}\n"
-                    _append(self._directory, gap)
+                    _write(
+                        self._log,
+                        RecordKind.LOG_FAILURE,
+                        RecordLevel.WARNING,
+                        "mcp",
+                        "mcp.log_gap",
+                        data={"lost": self._lost},
+                    )
                     self._lost = 0
-                _append(self._directory, f"{_stamp()} MCP {_one_line(event)} {_one_line(detail)}\n")
+                _write(
+                    self._log,
+                    RecordKind.ACTION,
+                    RecordLevel.INFO,
+                    "mcp",
+                    "mcp.event",
+                    data={"event": event, "detail": detail},
+                )
             except DecisionLogError as error:
                 self._lost += 1
                 if self._lost == 1:
@@ -127,74 +185,59 @@ class FileMcpLog:
 
 
 class FileQuarantineLog:
-    """Appends the lines of the quarantine commands to the same `sdk.log`.
+    """Writes the notes of the quarantine commands.
 
-    A line that cannot be written is an error: a release the owner cannot find afterwards must be
+    A note that cannot be written is an error: a release the owner cannot find afterwards must be
     seen at once, not lost.
     """
 
-    def __init__(self, directory: str) -> None:
-        """Remember where the log lives."""
-        self._directory = Path(directory)
+    def __init__(self, log: RecordWriter) -> None:
+        """Remember the work log."""
+        self._log = log
 
     def record(self, line: str) -> None:
-        """Append one line, flattened to a single line."""
-        _append(self._directory, f"{escape_controls(_one_line(line))}\n")
+        """Write one note; the record format escapes control characters."""
+        _write(
+            self._log,
+            RecordKind.ACTION,
+            RecordLevel.INFO,
+            "quarantine",
+            "quarantine.event",
+            data={"line": line},
+        )
 
 
 class FileResidualLog:
-    """Writes the processes a run could not rule out to the same `sdk.log`."""
+    """Writes the processes a run could not rule out."""
 
-    def __init__(
-        self, directory: str, *, epoch_s: Callable[[], float], stamp: Callable[[float], str]
-    ) -> None:
-        """Remember where the log lives and how a time is written."""
-        self._directory = Path(directory)
-        self._epoch_s = epoch_s
-        self._stamp = stamp
+    def __init__(self, log: RecordWriter) -> None:
+        """Remember the work log."""
+        self._log = log
 
     def unreadable(self, run_id: RunId, names: tuple[str, ...]) -> None:
-        """Append one line per name; raise `DecisionLogError` when one cannot be written."""
-        when = self._stamp(self._epoch_s())
+        """Write one record per name; raise `DecisionLogError` when one cannot be written."""
         for name in names:
-            line = f"{when} UNREADABLE_RESIDUAL run={run_id.value} {name}"
-            _append(self._directory, f"{escape_controls(_one_line(line))}\n")
+            self._observe("residual.unreadable", run_id, {"name": name})
 
     def held(self, run_id: RunId, names: tuple[str, ...]) -> None:
-        """Append one line per spared process; a line that cannot be written raises."""
-        when = self._stamp(self._epoch_s())
+        """Write one record per spared process; a record that cannot be written raises."""
         for name in names:
-            line = f"{when} HELD_RESIDUAL run={run_id.value} {name} started outside the run's life"
-            _append(self._directory, f"{escape_controls(_one_line(line))}\n")
+            self._observe(
+                "residual.held", run_id, {"name": name, "note": "started outside the run's life"}
+            )
 
     def unseen(self, run_id: RunId) -> None:
-        """Append the line that says no sign of life was found; a failure raises."""
-        line = f"{self._stamp(self._epoch_s())} NO_SIGN_OF_LIFE run={run_id.value}"
-        _append(self._directory, f"{escape_controls(_one_line(line))}\n")
+        """Write the record that no sign of life was found; a failure raises."""
+        self._observe("residual.unseen", run_id, {})
 
-
-def _stamp() -> str:
-    """Return the time prefix of a log line."""
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
-
-
-def _one_line(text: str) -> str:
-    """Return `text` on one line, so one look is one log line."""
-    return " ".join(text.split())
-
-
-def _append(directory: Path, line: str) -> None:
-    """Append `line` to `<directory>/sdk.log`, creating the private folder and file."""
-    path = directory / FILE_NAME
-    try:
-        directory.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
-        directory.chmod(FOLDER_MODE)
-        descriptor = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, FILE_MODE)
-        try:
-            os.write(descriptor, line.encode(errors="backslashreplace"))
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError as error:
-        message = f"cannot write the decision to {path}: {error}"
-        raise DecisionLogError(message) from error
+    def _observe(self, action: str, run_id: RunId, data: dict[str, object]) -> None:
+        """Write one observation of the reaper about a run."""
+        _write(
+            self._log,
+            RecordKind.OBSERVATION,
+            RecordLevel.WARNING,
+            "reaper",
+            action,
+            run_id=run_id.value,
+            data=data,
+        )

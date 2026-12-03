@@ -7,10 +7,12 @@ that fails raises `WorkLogError`; what a caller does about it is its own policy.
 
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import tzinfo
+from datetime import datetime, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from agents_dispatcher.adapters.system.log_record import (
     RecordAuthor,
@@ -20,6 +22,7 @@ from agents_dispatcher.adapters.system.log_record import (
 )
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.work_log_files import DailyLogFile, RunLogFile
+from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.domain.process import ProcessBasics
 
 
@@ -98,3 +101,43 @@ class WorkLog:
         self._daily.append(line, now)
         if run_id is not None:
             RunLogFile(self._directory, run_id, self._rotate_bytes).append(line)
+
+
+class RunNotes:
+    """The supervisor's notes about one run: free text, written as records of that run."""
+
+    def __init__(self, log: WorkLog, run_id: str) -> None:
+        """Remember the work log and the run the notes belong to."""
+        self._log = log
+        self._run_id = run_id
+
+    def write(self, text: str, level: RecordLevel = RecordLevel.INFO) -> None:
+        """Write one note; a failure to write raises, it is never swallowed."""
+        self._log.write(
+            RecordKind.ACTION,
+            level,
+            "supervisor",
+            "supervisor.note",
+            run_id=self._run_id,
+            data={"text": text},
+        )
+
+
+def work_log_for(settings: Settings, *, caller: str | None = None) -> WorkLog:
+    """Open the work log the settings describe, for this process.
+
+    The display zone is the one the settings name, or the machine's own when they name none.
+    """
+    zone: tzinfo
+    if settings.logging_display_time_zone:
+        zone = ZoneInfo(settings.logging_display_time_zone)
+    else:
+        local = datetime.now().astimezone().tzinfo
+        zone = local if local is not None else ZoneInfo("UTC")
+    return WorkLog(
+        settings.logging_directory,
+        zone,
+        settings.logging_rotate_bytes,
+        time.time,
+        current_identity(caller),
+    )
