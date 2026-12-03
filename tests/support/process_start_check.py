@@ -80,7 +80,7 @@ def _violations(path: str, tree: ast.AST) -> list[StartViolation]:
     return found
 
 
-def _detail(node: ast.AST) -> str | None:  # noqa: PLR0911 - one answer per kind of node
+def _detail(node: ast.AST) -> str | None:
     """Name what `node` does that starts a process, or None."""
     if isinstance(node, ast.Import):
         for alias in node.names:
