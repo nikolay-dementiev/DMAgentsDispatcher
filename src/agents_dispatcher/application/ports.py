@@ -247,6 +247,25 @@ class AccountWatch(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    """One thing a worker did with a tool, read from its event stream once it had an outcome."""
+
+    name: str
+    detail: str
+    exit_code: int | None
+    output: str
+    failed: bool
+
+
+class ToolStream(Protocol):
+    """Reads a worker's standard output as it grows and returns the tool calls that completed."""
+
+    def feed(self, chunk: str) -> list[ToolCall]:
+        """Take the next piece of output, which may end in the middle of a line."""
+        ...
+
+
 class Worker(Protocol):
     """One agent CLI behind the worker adapter interface."""
 
