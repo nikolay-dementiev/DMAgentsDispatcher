@@ -1,0 +1,166 @@
+"""Tests of the retention of the work log: only files this SDK named, never through a link."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agents_dispatcher.adapters.system.work_log_retention import apply_retention
+
+DAY_S = 86400
+NOW = 1796236205.0
+OLD = NOW - 31 * DAY_S
+YOUNG = NOW - 29 * DAY_S
+
+
+def make(path: Path, mtime: float, text: str = "x\n") -> Path:
+    """Create a file with a modification time and return it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+class RetentionTests(unittest.TestCase):
+    """Which files go and which stay."""
+
+    def setUp(self) -> None:
+        """Make an empty place for the log folder."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.folder = self.root / "logs"
+        self.folder.mkdir()
+
+    def apply(self, days: int = 30) -> tuple[list[str], list[str]]:
+        """Apply retention and return the removed names and the failed names."""
+        report = apply_retention(str(self.folder), NOW, days)
+        removed = sorted(str(path.relative_to(self.folder)) for path in report.removed)
+        failed = sorted(str(path.relative_to(self.folder)) for path, _ in report.failed)
+        return removed, failed
+
+    def test_an_old_daily_file_and_its_rotated_files_are_removed(self) -> None:
+        """Past the retention, the plain and the numbered names go."""
+        names = ("agentsd-2026-10-01.log", "agentsd-2026-10-01.1.log", "agentsd-2026-10-01.12.log")
+        for name in names:
+            make(self.folder / name, OLD)
+        removed, failed = self.apply()
+        self.assertEqual(removed, sorted(names), msg="all three are removed")
+        self.assertEqual(failed, [], msg="nothing failed")
+        self.assertEqual(list(self.folder.iterdir()), [], msg="the folder is empty")
+
+    def test_a_young_file_is_kept_and_so_is_one_exactly_at_the_limit(self) -> None:
+        """Older than the limit goes; at the limit stays."""
+        make(self.folder / "agentsd-2026-11-10.log", YOUNG)
+        make(self.folder / "agentsd-2026-11-02.log", NOW - 30 * DAY_S)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertEqual(len(list(self.folder.iterdir())), 2, msg="both stay")
+
+    def test_a_file_with_another_name_is_never_removed_however_old(self) -> None:
+        """Names that only look like a log, and an old text log of an earlier version."""
+        names = (
+            "notes.txt",
+            "sdk.log",
+            "agentsd-2026-10-01.log.bak",
+            "agentsd-2026-10-01.log.old",
+            "xagentsd-2026-10-01.log",
+            "agentsd-2026-1-1.log",
+            "agentsd-latest.log",
+            "run-42.log",
+        )
+        for name in names:
+            make(self.folder / name, OLD)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertEqual(
+            sorted(path.name for path in self.folder.iterdir()), sorted(names), msg="all stay"
+        )
+
+    def test_a_link_with_a_log_name_is_left_and_its_target_is_untouched(self) -> None:
+        """The link is not removed and not followed."""
+        other = make(self.root / "other.txt", OLD, "mine\n")
+        (self.folder / "agentsd-2026-10-01.log").symlink_to(other)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        link = self.folder / "agentsd-2026-10-01.log"
+        self.assertTrue(link.is_symlink(), msg="the link stays")
+        self.assertEqual(other.read_text(encoding="utf-8"), "mine\n", msg="the target stays")
+
+    def test_a_folder_with_a_log_name_is_left_alone(self) -> None:
+        """Only files are removed."""
+        (self.folder / "agentsd-2026-10-01.log").mkdir()
+        os.utime(self.folder / "agentsd-2026-10-01.log", (OLD, OLD))
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertTrue((self.folder / "agentsd-2026-10-01.log").is_dir(), msg="the folder stays")
+
+    def test_old_run_files_go_and_an_emptied_run_folder_goes_with_them(self) -> None:
+        """`runs/<id>/run.log` and `run.1.log`."""
+        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        make(self.folder / "runs" / "r1" / "run.1.log", OLD)
+        removed, _ = self.apply()
+        self.assertEqual(removed, ["runs/r1/run.1.log", "runs/r1/run.log"], msg="both files")
+        self.assertFalse((self.folder / "runs" / "r1").exists(), msg="the emptied folder is gone")
+        self.assertTrue((self.folder / "runs").is_dir(), msg="`runs` itself stays")
+
+    def test_a_run_folder_that_holds_a_foreign_file_stays_with_it(self) -> None:
+        """Only the SDK's own file is removed."""
+        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        foreign = make(self.folder / "runs" / "r1" / "keep.txt", OLD)
+        self.apply()
+        self.assertTrue(foreign.exists(), msg="the foreign file stays")
+        self.assertFalse((self.folder / "runs" / "r1" / "run.log").exists(), msg="ours went")
+
+    def test_a_young_run_file_stays(self) -> None:
+        """Age counts for the run files too."""
+        make(self.folder / "runs" / "r1" / "run.log", YOUNG)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+
+    def test_a_linked_run_folder_is_not_followed(self) -> None:
+        """`runs/r2` points at another folder with an old `run.log`: untouched."""
+        elsewhere = self.root / "elsewhere"
+        make(elsewhere / "run.log", OLD)
+        (self.folder / "runs").mkdir()
+        (self.folder / "runs" / "r2").symlink_to(elsewhere)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertTrue((elsewhere / "run.log").exists(), msg="the other folder is untouched")
+
+    def test_a_linked_runs_folder_is_not_followed(self) -> None:
+        """`runs` itself is a link: nothing below it is touched."""
+        elsewhere = self.root / "elsewhere"
+        make(elsewhere / "r1" / "run.log", OLD)
+        (self.folder / "runs").symlink_to(elsewhere)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertTrue((elsewhere / "r1" / "run.log").exists(), msg="the other side is untouched")
+
+    def test_a_folder_named_run_log_inside_a_run_folder_is_left_alone(self) -> None:
+        """Only files."""
+        (self.folder / "runs" / "r1" / "run.log").mkdir(parents=True)
+        os.utime(self.folder / "runs" / "r1" / "run.log", (OLD, OLD))
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+
+    def test_a_file_that_cannot_be_removed_is_reported_and_the_others_still_go(self) -> None:
+        """Never silent, never fatal."""
+        stuck = make(self.folder / "agentsd-2026-10-01.log", OLD)
+        make(self.folder / "agentsd-2026-10-02.log", OLD)
+        real_unlink = Path.unlink
+
+        def unlink(path: Path, *args: object, **kwargs: object) -> None:
+            if path == stuck:
+                message = "denied"
+                raise PermissionError(message)
+            real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(Path, "unlink", unlink):
+            removed, failed = self.apply()
+        self.assertEqual(removed, ["agentsd-2026-10-02.log"], msg="the other one went")
+        self.assertEqual(failed, ["agentsd-2026-10-01.log"], msg="the stuck one is reported")
+
+    def test_a_log_folder_that_does_not_exist_is_nothing_to_do_and_is_not_created(self) -> None:
+        """A fresh account."""
+        missing = self.root / "never"
+        report = apply_retention(str(missing), NOW, 30)
+        self.assertEqual((report.removed, report.failed), ((), ()), msg="empty report")
+        self.assertFalse(missing.exists(), msg="nothing was created")
+
+
+if __name__ == "__main__":
+    unittest.main()
