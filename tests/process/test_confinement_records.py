@@ -194,3 +194,14 @@ class OutputSinkTests(ConfinementCase):
         self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
         note = (self.sandbox / "logs" / "supervisor.txt").read_text(encoding="utf-8")
         self.assertIn("the log is full", note, msg="the fault is in the supervisor notes")
+
+    def test_a_notes_file_that_cannot_be_written_never_stops_the_cleanup(self) -> None:
+        """A notes file that cannot be written is the log's own fault: the cleanup still runs."""
+
+        def broken(_text: str) -> None:
+            message = "the log is full"
+            raise WorkLogError(message)
+
+        (self.sandbox / "logs" / "supervisor.txt").mkdir(parents=True)
+        outcome = self.execute('print("hello")', sink=broken)
+        self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")

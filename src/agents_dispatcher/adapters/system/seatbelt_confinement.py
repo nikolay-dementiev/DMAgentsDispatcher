@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import select
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -262,8 +263,7 @@ class SeatbeltConfinement:
             f"the start time of the worker shim {shim_pid} could not be read ({reading.name}); "
             "its row will not identify a live group\n"
         )
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-            handle.write(note)
+        _note(logs, note)
         return ProcessIdentity(shim_pid, None)
 
     @staticmethod
@@ -372,17 +372,16 @@ class SeatbeltConfinement:
 
     def _note_log_fault(self, logs: Path, error: WorkLogError) -> None:
         """Say in the run's supervisor notes that a process record could not be written."""
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-            handle.write(f"a process record could not be written: {error}\n")
+        _note(logs, f"a process record could not be written: {error}\n")
 
     @staticmethod
     def _note_cleanup_faults(logs: Path, faults: tuple[str, ...]) -> None:
         """Say in the run's supervisor notes which records of the cleanup were not written."""
         if not faults:
             return
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-            for fault in faults:
-                handle.write(f"a cleanup record could not be written: {fault}\n")
+        _note(
+            logs, "".join(f"a cleanup record could not be written: {fault}\n" for fault in faults)
+        )
 
     def _follow(self, tail: OutputTail, logs: Path, *, everything: bool) -> None:
         """Hand the new output of the worker to its sink; a log fault is noted, never raised."""
@@ -391,9 +390,8 @@ class SeatbeltConfinement:
                 tail.drain()
             else:
                 tail.pump()
-        except WorkLogError as error:
-            with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-                handle.write(f"a tool call record could not be written: {error}\n")
+        except (WorkLogError, OSError) as error:
+            _note(logs, f"a tool call record could not be written: {error}\n")
 
     def _worker_started(self, worker: _Worker, pid: int, logs: Path) -> None:
         """Write the worker's pid and start time once the shim has reported its pid."""
@@ -579,5 +577,17 @@ class SeatbeltConfinement:
                 duration_s=float(fields[2]),
             )
         except (WorkLogError, ValueError) as error:
-            with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-                handle.write(f"a look at the process table could not be recorded: {error}\n")
+            _note(logs, f"a look at the process table could not be recorded: {error}\n")
+
+
+def _note(logs: Path, text: str) -> None:
+    """Append a note to the run's supervisor notes; a note that cannot be written goes to stderr.
+
+    The notes live on the same disk as the work log, so the fault that stopped one stops the other.
+    It must not also stop the cleanup of the run.
+    """
+    try:
+        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as error:
+        sys.stderr.write(f"supervisor note lost ({error}): {text}")
