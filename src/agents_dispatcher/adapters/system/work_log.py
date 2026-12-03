@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from agents_dispatcher.adapters.system.boot_identity import SystemBootIdentity
 from agents_dispatcher.adapters.system.log_excerpt import REDACTED, compile_patterns
 from agents_dispatcher.adapters.system.log_record import (
     RecordAuthor,
@@ -42,6 +43,7 @@ class LogIdentity:
     pid: int
     process_start: float | None
     caller: str | None
+    boot_id: str | None = None
 
 
 def current_identity(caller: str | None = None) -> LogIdentity:
@@ -50,7 +52,13 @@ def current_identity(caller: str | None = None) -> LogIdentity:
     basics = LibprocProcessTable().basics(pid)
     start = basics.start_time if isinstance(basics, ProcessBasics) else None
     name = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "python"
-    return LogIdentity(process_name=name, pid=pid, process_start=start, caller=caller)
+    return LogIdentity(
+        process_name=name,
+        pid=pid,
+        process_start=start,
+        caller=caller,
+        boot_id=SystemBootIdentity(sys.platform).boot_id(),
+    )
 
 
 FAIL_CLOSED = "fail_closed"
@@ -133,7 +141,7 @@ class WorkLog:
             process_name=self._identity.process_name,
             pid=self._identity.pid,
             process_start=self._identity.process_start,
-            boot_id=None,
+            boot_id=self._identity.boot_id,
             run_id=run_id,
             provider=provider,
             model=model,
