@@ -1,6 +1,5 @@
 """Tests of the rotation of a work-log file by size: nothing lost, nothing past the bound."""
 
-import os
 import stat
 import tempfile
 import unittest
@@ -73,11 +72,19 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.names(), [f"{DAY}.log"], msg="one file")
         self.assertEqual(self.text(f"{DAY}.log"), "x" * 50 + "\n", msg="the whole record")
 
+    def test_an_empty_file_that_exists_is_never_rotated_for_a_large_record(self) -> None:
+        """An empty file is kept; no empty `.1.log` is made."""
+        self.folder.mkdir(mode=0o700)
+        (self.folder / f"{DAY}.log").touch(mode=0o600)
+        self.log.append(record("x", 50), NOW)
+        self.assertEqual(self.names(), [f"{DAY}.log"], msg="no rotated file")
+        self.assertEqual(self.text(f"{DAY}.log"), "x" * 50 + "\n", msg="the whole record")
+
     def test_rotated_files_stay_private(self) -> None:
         """A rotated file keeps its 0600."""
         for letter in "abc":
             self.log.append(record(letter), NOW)
-        mode = stat.S_IMODE(os.stat(self.folder / f"{DAY}.1.log").st_mode)
+        mode = stat.S_IMODE((self.folder / f"{DAY}.1.log").stat().st_mode)
         self.assertEqual(mode, 0o600, msg="owner only")
 
     def test_the_file_of_a_run_rotates_the_same_way(self) -> None:

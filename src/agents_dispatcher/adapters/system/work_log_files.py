@@ -19,14 +19,18 @@ RUNS_FOLDER = "runs"
 RUN_FILE = "run.log"
 
 
-def append_line(path: Path, line: str, root: Path) -> None:
-    """Append `line` and a line feed to `path` below `root`, private, flushed to disk."""
+def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
+    """Append `line` and a line feed to `path` below `root`, private, flushed to disk.
+
+    A file that would pass `rotate_bytes` with this record is closed first as `<name>.1.log`.
+    """
     if "\n" in line or "\r" in line:
         message = f"cannot write the work log {path}: a record must be one line"
         raise WorkLogError(message)
     data = f"{line}\n".encode()
     try:
         _ensure_folders(path.parent, root)
+        _rotate_if_needed(path, len(data), rotate_bytes)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
         descriptor = os.open(path, flags, FILE_MODE)
         try:
@@ -39,6 +43,41 @@ def append_line(path: Path, line: str, root: Path) -> None:
     except OSError as error:
         message = f"cannot write the work log {path}: {error}"
         raise WorkLogError(message) from error
+
+
+def rotated(path: Path, number: int) -> Path:
+    """Return the name of the `number`-th rotated file of `path`: `x.log` gives `x.1.log`."""
+    return path.with_name(f"{path.stem}.{number}{path.suffix}")
+
+
+def _rotate_if_needed(path: Path, incoming: int, rotate_bytes: int) -> None:
+    """Close `path` as `.1` when this record would take it past `rotate_bytes`.
+
+    An empty file is never rotated, so a record larger than the bound is written whole. Older
+    rotated files move up one number, highest first, so none is overwritten. A name that another
+    process took first means that process rotated: this one goes on and appends.
+    """
+    try:
+        size = os.lstat(path).st_size
+    except FileNotFoundError:
+        return
+    if size == 0 or size + incoming <= rotate_bytes:
+        return
+    highest = 0
+    while rotated(path, highest + 1).exists():
+        highest += 1
+    for number in range(highest, 0, -1):
+        _move(rotated(path, number), rotated(path, number + 1))
+    _move(path, rotated(path, 1))
+
+
+def _move(source: Path, target: Path) -> None:
+    """Rename `source` to `target` without replacing a file that is already there."""
+    try:
+        os.link(source, target)
+    except (FileExistsError, FileNotFoundError):
+        return
+    source.unlink()
 
 
 def _ensure_folders(folder: Path, root: Path) -> None:
@@ -61,10 +100,11 @@ def _ensure_folders(folder: Path, root: Path) -> None:
 class DailyLogFile:
     """Appends each record to `<directory>/agentsd-YYYY-MM-DD.log`, dated in the display zone."""
 
-    def __init__(self, directory: str, zone: tzinfo) -> None:
-        """Remember where the files live and in which zone a date is read."""
+    def __init__(self, directory: str, zone: tzinfo, rotate_bytes: int) -> None:
+        """Remember where the files live, in which zone a date is read and the size bound."""
         self._directory = Path(directory)
         self._zone = zone
+        self._rotate_bytes = rotate_bytes
 
     def path_at(self, now_s: float) -> Path:
         """Return the file that holds the records of the local day of `now_s`."""
@@ -73,7 +113,7 @@ class DailyLogFile:
 
     def append(self, line: str, now_s: float) -> None:
         """Write one record into the file of its local date."""
-        append_line(self.path_at(now_s), line, self._directory)
+        append_line(self.path_at(now_s), line, self._directory, self._rotate_bytes)
 
 
 class RunLogFile:
@@ -83,10 +123,11 @@ class RunLogFile:
     the sandbox is removed after its retention.
     """
 
-    def __init__(self, directory: str, run_id: str) -> None:
+    def __init__(self, directory: str, run_id: str, rotate_bytes: int) -> None:
         """Remember where the file is; a run id that could leave `runs` is refused on first use."""
         self._directory = Path(directory)
         self._run_id = run_id
+        self._rotate_bytes = rotate_bytes
 
     def append(self, line: str) -> None:
         """Write one record into the run's file."""
@@ -99,4 +140,4 @@ class RunLogFile:
             message = f"cannot write the work log of run {self._run_id!r}: not a run id"
             raise WorkLogError(message)
         path = self._directory / RUNS_FOLDER / self._run_id / RUN_FILE
-        append_line(path, line, self._directory)
+        append_line(path, line, self._directory, self._rotate_bytes)
