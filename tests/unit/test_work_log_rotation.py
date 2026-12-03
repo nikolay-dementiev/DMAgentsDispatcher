@@ -33,7 +33,7 @@ class RotationTests(unittest.TestCase):
 
     def names(self) -> list[str]:
         """Return the names of the files in the log folder."""
-        return sorted(path.name for path in self.folder.iterdir())
+        return sorted(path.name for path in self.folder.iterdir() if path.suffix == ".log")
 
     def text(self, name: str) -> str:
         """Return the text of one file."""

@@ -71,7 +71,7 @@ class DailyLogFileTests(unittest.TestCase):
         log.append("before", instant("2026-12-02T23:59:59+02:00"))
         log.append("after", instant("2026-12-03T00:00:00+02:00"))
         self.assertEqual(
-            sorted(path.name for path in self.folder.iterdir()),
+            sorted(path.name for path in self.folder.glob("agentsd-*.log")),
             ["agentsd-2026-12-02.log", "agentsd-2026-12-03.log"],
             msg="the day boundary is local",
         )
@@ -83,7 +83,10 @@ class DailyLogFileTests(unittest.TestCase):
         log.append("b", instant("2026-03-28T22:00:00+00:00"))
         log.append("c", instant("2026-03-29T20:59:59+00:00"))
         log.append("d", instant("2026-03-29T21:00:00+00:00"))
-        names = {path.name: path.read_text(encoding="utf-8") for path in self.folder.iterdir()}
+        names = {
+            path.name: path.read_text(encoding="utf-8")
+            for path in self.folder.glob("agentsd-*.log")
+        }
         self.assertEqual(
             names,
             {

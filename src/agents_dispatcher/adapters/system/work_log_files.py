@@ -6,6 +6,7 @@ exists keeps its mode.
 """
 
 import contextlib
+import fcntl
 import os
 import stat
 import threading
@@ -17,6 +18,7 @@ from agents_dispatcher.application.errors import WorkLogError
 # Threads of one process (the MCP server has several) must not rotate one file at once. Other
 # processes are not covered: a name another process took first means that process rotated.
 _APPEND_LOCK = threading.Lock()
+LOCK_NAME = "agentsd.lock"
 FOLDER_MODE = 0o700
 FILE_MODE = 0o600
 RUNS_FOLDER = "runs"
@@ -34,7 +36,13 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
     data = f"{line}\n".encode()
     try:
         with _APPEND_LOCK:
-            _write_locked(path, data, root, rotate_bytes)
+            _make_root(root)
+            lock = os.open(root / LOCK_NAME, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, FILE_MODE)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                _write_locked(path, data, root, rotate_bytes)
+            finally:
+                os.close(lock)  # closing the descriptor releases the lock
     except OSError as error:
         message = f"cannot write the work log {path}: {error}"
         raise WorkLogError(message) from error
@@ -100,13 +108,28 @@ def _move(source: Path, target: Path) -> None:
         source.unlink()
 
 
+def _make_missing_parents(root: Path) -> None:
+    """Make the folders above `root` that do not exist yet, owner-only; existing ones are left."""
+    missing = [parent for parent in root.parents if not parent.exists()]
+    for parent in reversed(missing):
+        with contextlib.suppress(FileExistsError):
+            parent.mkdir(mode=FOLDER_MODE)
+
+
+def _make_root(root: Path) -> None:
+    """Make the log root and the missing folders above it, owner-only; existing ones are left."""
+    _make_missing_parents(root)
+    with contextlib.suppress(FileExistsError):
+        root.mkdir(mode=FOLDER_MODE)
+
+
 def _ensure_folders(folder: Path, root: Path) -> None:
     """Make `root` and the folders below it owner-only when missing; refuse a link below `root`.
 
     `root` is where the user pointed the log, so a link there is the user's own choice. Everything
     below it is the SDK's, and a link in it could send a record somewhere else.
     """
-    root.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
+    _make_root(root)
     current = root
     for part in folder.relative_to(root).parts:
         current = current / part

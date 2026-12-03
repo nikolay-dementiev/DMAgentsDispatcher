@@ -192,7 +192,12 @@ class ConfigShowTests(RealCliCase):
         logs = self.root / "state" / "logs"
         self.assertEqual(
             {Path(item).relative_to(self.root).as_posix() for item in added},
-            {"state", "state/logs", *{f"state/logs/{p.name}" for p in logs.glob("agentsd-*.log")}},
+            {
+                "state",
+                "state/logs",
+                "state/logs/agentsd.lock",
+                *{f"state/logs/{p.name}" for p in logs.glob("agentsd-*.log")},
+            },
             msg="the only new paths are the work-log folder and its daily file",
         )
         self.assertEqual(len(list(logs.glob("agentsd-*.log"))), 1, msg="one daily file")
@@ -251,8 +256,8 @@ class ListTests(RealCliCase):
                 for item in added
                 if "agentsd-" not in item
             },
-            {"state", "state/logs"},
-            msg="only the work-log folder is new, besides its daily file",
+            {"state", "state/logs", "state/logs/agentsd.lock"},
+            msg="only the work-log folder is new, besides its daily file and lock file",
         )
         self.assertFalse(self.store_file().exists(), msg="no run store was made")
         self.assertEqual(outcome.code, 0, msg=f"an empty list is not a failure: {outcome.stderr}")

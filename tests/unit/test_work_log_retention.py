@@ -68,6 +68,7 @@ class RetentionTests(unittest.TestCase):
             "agentsd-2026-1-1.log",
             "agentsd-latest.log",
             "run-42.log",
+            "agentsd.lock",
         )
         for name in names:
             make(self.folder / name, OLD)
