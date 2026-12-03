@@ -20,8 +20,10 @@ from agents_dispatcher.adapters.system.boot_identity import SystemBootIdentity
 from agents_dispatcher.adapters.system.log_excerpt import REDACTED, compile_patterns
 from agents_dispatcher.adapters.system.log_record import (
     RecordAuthor,
+    RecordExec,
     RecordKind,
     RecordLevel,
+    RecordResult,
     build_record,
 )
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
@@ -125,8 +127,15 @@ class WorkLog:
         provider: str | None = None,
         model: str | None = None,
         data: Mapping[str, object] | None = None,
+        exec_part: RecordExec | None = None,
+        result: RecordResult | None = None,
+        hold: bool = True,
     ) -> None:
         """Write one record; raise `WorkLogError` when it cannot be built or a file is unwritable.
+
+        `exec_part` is what ran (its argv is redacted like every string) and `result` how it
+        ended. With `hold=False` a record is never put in the outbox, whatever the policy: a
+        process may start only after its start record is on disk.
 
         Everything that can be refused is checked before the first file is touched, so a refused
         record is never half written.
@@ -155,12 +164,14 @@ class WorkLog:
                 level=level,
                 author=author,
                 action=action,
+                exec_part=self._redacted_exec(exec_part),
+                result=result,
                 data=self._redacted(data),
             )
         except (TypeError, ValueError) as error:
             message = f"cannot write the work log record {action!r}: {error}"
             raise WorkLogError(message) from error
-        if run_id is None or self._policy.name != BUFFERED_ACTIVE:
+        if run_id is None or not hold or self._policy.name != BUFFERED_ACTIVE:
             self._append(line, now, run_id)
             return
         with self._state:
@@ -219,6 +230,16 @@ class WorkLog:
         """Write the records the outbox holds for the run, oldest first."""
         if self._outbox.has_records(run_id):
             self._outbox.deliver(run_id, lambda held: self._append(held, now, run_id))
+
+    def _redacted_exec(self, part: RecordExec | None) -> RecordExec | None:
+        """Return `part` with every pattern replaced in the argument vector."""
+        if part is None:
+            return None
+        return RecordExec(
+            argv=tuple(str(self._redacted(item)) for item in part.argv),
+            cwd=part.cwd,
+            env_names=part.env_names,
+        )
 
     def _redacted(self, value: object) -> Any:  # noqa: ANN401 - a JSON-shaped value of any depth
         """Return `value` with every pattern replaced in every string, at every depth."""
