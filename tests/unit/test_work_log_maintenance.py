@@ -1,5 +1,6 @@
 """Tests of the retention pass the SDK runs on its own log: what it removes is recorded."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -7,11 +8,20 @@ from pathlib import Path
 from unittest import mock
 
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog, run_retention
-
-from tests.support.work_log import NOW, make_work_log, read_records
+from tests.support.work_log import NOW, make_work_log
 
 DAY_S = 86400
 OLD = NOW - 31 * DAY_S
+
+
+def read_records(folder: Path) -> list[dict[str, object]]:
+    """Return the records of today's file; the old file of these tests holds no record."""
+    today = folder / "agentsd-2026-12-02.log"
+    return (
+        [json.loads(line) for line in today.read_text(encoding="utf-8").splitlines()]
+        if today.exists()
+        else []
+    )
 
 
 def old_file(path: Path) -> Path:
@@ -75,7 +85,7 @@ class FileActionLogTests(unittest.TestCase):
             FileActionLog(make_work_log(root)).record(
                 "cli.command", {"command": "stop", "exit_code": 0}
             )
-            (record,) = read_records(root)
+            (record,) = read_records(Path(root))
         self.assertEqual(record["action"], "cli.command", msg="the action")
         self.assertEqual(record["author"]["component"], "cli", msg="the component")  # type: ignore[index]
         self.assertEqual(record["data"], {"command": "stop", "exit_code": 0}, msg="the data")

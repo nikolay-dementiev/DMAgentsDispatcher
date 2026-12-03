@@ -41,7 +41,7 @@ class RecordWriter(Protocol):
         ...
 
 
-def _write(  # noqa: PLR0913 - the parts of a record are what the format names
+def write_record(  # noqa: PLR0913 - the parts of a record are what the format names
     log: RecordWriter,
     kind: RecordKind,
     level: RecordLevel,
@@ -102,7 +102,7 @@ class FileDecisionLog:
             "request": mode.value,
             "links": [_link(item) for item in _evaluations(decision)],
         }
-        _write(
+        write_record(
             self._log, RecordKind.ACTION, RecordLevel.INFO, "router", "route.decision", data=data
         )
 
@@ -123,7 +123,7 @@ class FileInspectionLog:
             "outcome": outcome,
             "destinations": list(destinations),
         }
-        _write(
+        write_record(
             self._log,
             RecordKind.ACTION,
             RecordLevel.INFO,
@@ -154,7 +154,7 @@ class FileMcpLog:
         with self._lock:
             try:
                 if self._lost:
-                    _write(
+                    write_record(
                         self._log,
                         RecordKind.LOG_FAILURE,
                         RecordLevel.WARNING,
@@ -163,7 +163,7 @@ class FileMcpLog:
                         data={"lost": self._lost},
                     )
                     self._lost = 0
-                _write(
+                write_record(
                     self._log,
                     RecordKind.ACTION,
                     RecordLevel.INFO,
@@ -197,7 +197,7 @@ class FileQuarantineLog:
 
     def record(self, line: str) -> None:
         """Write one note; the record format escapes control characters."""
-        _write(
+        write_record(
             self._log,
             RecordKind.ACTION,
             RecordLevel.INFO,
@@ -232,7 +232,7 @@ class FileResidualLog:
 
     def _observe(self, action: str, run_id: RunId, data: dict[str, object]) -> None:
         """Write one observation of the reaper about a run."""
-        _write(
+        write_record(
             self._log,
             RecordKind.OBSERVATION,
             RecordLevel.WARNING,
