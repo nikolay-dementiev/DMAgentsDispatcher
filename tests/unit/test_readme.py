@@ -56,6 +56,10 @@ class ReadmeTests(unittest.TestCase):
             "logging.display_time_zone",
             "logging.redaction_patterns",
             "names of the environment variables",
+            "lock file",
+            "owner-only when it creates it",
+            "process records",
+            "write access to the log folder",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
         self.assertNotIn("sdk.log", self.text, msg="the old file no longer exists")
