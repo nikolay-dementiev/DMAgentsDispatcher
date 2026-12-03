@@ -11,6 +11,7 @@ from agents_dispatcher.application.errors import (
     StartCancelledError,
     StartFailedAfterAcceptError,
     StartInterruptedError,
+    WorkLogError,
 )
 from agents_dispatcher.application.ports import (
     AcceptedRun,
@@ -170,6 +171,9 @@ class StartRun:
             return self._lost(
                 run_id, spec, limits, routing, f"the supervisor could not be started: {error}"
             )
+        except WorkLogError as error:
+            note = f"the supervisor was not started because the work log cannot be written: {error}"
+            return self._lost(run_id, spec, limits, routing, note)
         claimed, fault = self._await_claim(run_id)
         if claimed:
             return self._summary(run_id)
