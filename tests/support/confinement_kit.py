@@ -51,7 +51,10 @@ def nobody_protected(_marker: str) -> frozenset[ProcessKey]:
 
 
 def real_cleanup(
-    table: LibprocProcessTable, signaller: Signaller | None = None
+    table: LibprocProcessTable,
+    signaller: Signaller | None = None,
+    *,
+    observer: SpyCleanupObserver | None = None,
 ) -> ContainmentCleanup:
     """Build the cleanup rounds over the real census and signaller."""
     return ContainmentCleanup(
@@ -59,7 +62,7 @@ def real_cleanup(
         signaller if signaller is not None else OsSignaller(table),
         SystemSleeper(),
         FAST_OBSERVATION,
-        SpyCleanupObserver(),
+        observer if observer is not None else SpyCleanupObserver(),
     )
 
 
