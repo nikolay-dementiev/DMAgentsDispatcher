@@ -112,6 +112,10 @@ class DecisionLogError(Exception):
     """The SDK log cannot take a decision line, so nothing was created (exit 1)."""
 
 
+class WorkLogError(Exception):
+    """The work log cannot take a record; the message names the file."""
+
+
 class NoProviderEligibleError(Exception):
     """Every link refused and the chain has no handoff; nothing was created (exit 20)."""
 
