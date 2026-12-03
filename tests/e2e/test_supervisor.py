@@ -50,6 +50,10 @@ BODY = (
     "brief=$(cat)\nprintf '%s\\n' \"$brief\" > greeting.txt\n"
     'printf \'{"type":"result","subtype":"success","is_error":false,"result":"done"}\\n\'\n'
 )
+SLOW_BODY = (
+    'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
+    "cat > /dev/null\nsleep 60\n"
+)
 TASK = "add a greeting file"
 
 
@@ -473,3 +477,59 @@ class SamePackageCopyTests(SupervisorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogLostDuringTheRunTests(SupervisorCase):
+    """A run whose work log stops working while its worker is alive is stopped."""
+
+    def start_supervisor(self) -> "subprocess.Popen[str]":
+        """Start the supervisor of the accepted run without waiting for it."""
+        bootstrap = SRC / BOOTSTRAP_RELATIVE
+        process = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
+            self.supervisor_argv(SRC, bootstrap),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd="/",
+            env={
+                "HOME": str(self.home),
+                "USER": "example",
+                "LOGNAME": "example",
+                "PATH": f"{self.bin}:/usr/bin:/bin",
+            },
+        )
+        self.addCleanup(process.kill)
+        assert process.stdin is not None  # noqa: S101 - narrows the type for the checker in a test
+        process.stdin.write(TASK)
+        process.stdin.close()
+        return process
+
+    def wait_for_state(self, state: RunState) -> None:
+        """Wait until the run is in `state`."""
+        deadline = time.monotonic() + 40.0
+        while self.store.get(self.run_id).state is not state:
+            self.assertLess(time.monotonic(), deadline, msg=f"the run never reached {state.name}")
+            time.sleep(0.1)
+
+    def test_a_log_folder_that_stops_working_ends_the_run_as_log_unavailable(self) -> None:
+        """The watch loop asks the log on every poll: the worker is stopped and the reason named."""
+        FakeExecutable("claude", SLOW_BODY, SPEC).write_to(self.bin)
+        process = self.start_supervisor()
+        self.wait_for_state(RunState.RUNNING)
+        logs = self.root / "state" / "logs"
+        logs.rename(self.root / "state" / "logs-moved")
+        logs.write_text("a file where the folder was", encoding="utf-8")
+        process.wait(timeout=60)
+        found = self.store.get(self.run_id)
+        assert process.stderr is not None  # noqa: S101 - narrows the type for the checker in a test
+        self.assertEqual(
+            found.state,
+            RunState.TERMINAL,
+            msg=f"the run ended; stderr: {process.stderr.read()} fault: {found.fault}",
+        )
+        self.assertEqual(found.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="and says why")
+        report = json.loads(found.report_json or "{}")
+        self.assertTrue(
+            any("work log" in note for note in report["notes"]), msg="the report names the log"
+        )

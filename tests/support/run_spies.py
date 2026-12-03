@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from agents_dispatcher.application.errors import (
+    DecisionLogError,
     LaunchError,
     RunStoreError,
     WorkspaceNotGitError,
@@ -123,8 +124,8 @@ class SpyWatch:
         self.journal = journal
         self.refusal: Problem | None = None
         self.notes: tuple[str, ...] = ()
-        self.before_failure: RunStoreError | None = None
-        self.after_failure: RunStoreError | None = None
+        self.before_failure: RunStoreError | DecisionLogError | None = None
+        self.after_failure: RunStoreError | DecisionLogError | None = None
 
     def before_launch(self, run_id: RunId, routing: RunRouting) -> Problem | None:
         """Record the look; fail as the store would, or answer the canned refusal."""

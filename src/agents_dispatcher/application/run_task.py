@@ -215,11 +215,9 @@ class RunTask:
         )
         return report
 
-    def _drive(self, job: "_Job", cleanup: "_Cleanup") -> RunReport:
-        """Run the worker in the prepared workspace and store the outcome."""
-        spec, run_id, prepared = job.spec, job.run_id, job.prepared
-        limits, cli_version = job.limits, job.cli_version
-        started = self._clock.now()
+    def _ended_before_launch(self, job: "_Job") -> RunReport | None:
+        """End the run when something rules out the worker: a stop, the log, the account look."""
+        run_id = job.run_id
         if self._stops.stop_requested(run_id):
             return self._stopped_early(job)
         unwritable = self._log_guard.unavailable(run_id)
@@ -229,10 +227,24 @@ class RunTask:
             )
         try:
             refusal = self._watch.before_launch(run_id, job.routing)
+        except DecisionLogError as error:
+            return self._launch_refused(
+                job, str(error), TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
+            )
         except RunStoreError as error:
             return self._launch_refused(job, f"the account could not be looked at: {error}")
         if refusal is not None:
             return self._launch_refused(job, f"{refusal.code.value}: {refusal.message}")
+        return None
+
+    def _drive(self, job: "_Job", cleanup: "_Cleanup") -> RunReport:
+        """Run the worker in the prepared workspace and store the outcome."""
+        spec, run_id, prepared = job.spec, job.run_id, job.prepared
+        limits, cli_version = job.limits, job.cli_version
+        started = self._clock.now()
+        early = self._ended_before_launch(job)
+        if early is not None:
+            return early
         outcome, launch_error = self._execute(job)
         log_notes = self._log_unreadable(run_id, outcome.unreadable)
         watch_notes = () if launch_error else self._look_after(run_id, job.routing)
@@ -328,7 +340,7 @@ class RunTask:
         """Look at the account after the run; a look that cannot be kept becomes a note."""
         try:
             return self._watch.after_run(run_id, routing)
-        except RunStoreError as error:
+        except (RunStoreError, DecisionLogError) as error:
             return (f"the account could not be looked at after the run: {error}",)
 
     def _launch_refused(

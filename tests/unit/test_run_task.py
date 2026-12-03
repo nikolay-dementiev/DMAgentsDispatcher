@@ -567,6 +567,27 @@ class WatchFailureTests(unittest.TestCase):
             rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="cleaned up"
         )
 
+    def test_a_look_before_the_launch_that_the_log_refuses_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """The look is written to the work log first; a log that fails is the run's reason."""
+        rig = make_rig()
+        rig.watch.before_failure = DecisionLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="no worker started")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
+    def test_a_look_after_the_run_that_the_log_refuses_keeps_the_result_and_says_so(self) -> None:
+        """The run ended; the look that could not be written is a note, never a crash."""
+        rig = make_rig()
+        rig.watch.after_failure = DecisionLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
     def test_a_failed_look_after_the_run_keeps_the_result_and_says_so(self) -> None:
         """The worker already ran: its outcome is sealed and reported, with a note."""
         rig = make_rig()
