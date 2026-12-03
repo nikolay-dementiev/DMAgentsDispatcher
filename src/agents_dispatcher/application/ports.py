@@ -426,6 +426,7 @@ class ProcessSpec:
     stdin: bytes | None = None
     timeout_s: float | None = None
     run_id: str | None = None
+    pass_fds: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -454,6 +455,52 @@ class StartedProcess(Protocol):
         ...
 
 
+class TextStream(Protocol):
+    """The standard output of a piped process: lines of text that can be waited for."""
+
+    def fileno(self) -> int:
+        """Return the descriptor to wait on."""
+        ...
+
+    def readline(self) -> str:
+        """Return the next line, or an empty string at the end."""
+        ...
+
+    def close(self) -> None:
+        """Close the stream."""
+        ...
+
+
+class PipedProcess(Protocol):
+    """A process with a text pipe on each side that the caller feeds, reads and waits for."""
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child, which leads a session of its own."""
+        ...
+
+    @property
+    def stdout(self) -> TextStream:
+        """Return what the child writes to its standard output."""
+        ...
+
+    def send(self, text: str) -> None:
+        """Write all of `text` to its standard input and close the input."""
+        ...
+
+    def wait(self, timeout_s: float) -> int:
+        """Return its exit status, or raise `ProcessStartError` when it does not end in time.
+
+        A negative status is the signal that ended it. The end record is written once, when the
+        status is first known.
+        """
+        ...
+
+    def kill_group(self) -> None:
+        """Kill its whole process group; a group that is already gone is fine."""
+        ...
+
+
 class ProcessStarter(Protocol):
     """The one place that starts a process; each start and each end is written to the work log."""
 
@@ -462,6 +509,14 @@ class ProcessStarter(Protocol):
 
         Raises `WorkLogError` before any process exists when the start record cannot be written,
         and `ProcessStartError` when the process cannot be started or does not end in time.
+        """
+        ...
+
+    def start_piped(self, spec: ProcessSpec) -> PipedProcess:
+        """Start the process in a session of its own with text pipes on input and output.
+
+        The descriptors in `spec.pass_fds` stay open in the child. The caller waits for it.
+        Raises `WorkLogError` before any process exists when the start record cannot be written.
         """
         ...
 

@@ -1,4 +1,5 @@
 """Starters for tests: a real one that writes no log, and a spy that starts nothing."""
+# ruff: noqa: ARG002 - spies must match the port signatures even where they ignore an argument
 
 import time
 import uuid
@@ -7,7 +8,12 @@ from dataclasses import dataclass, field
 
 from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
 from agents_dispatcher.application.errors import ProcessStartError
-from agents_dispatcher.application.ports import ProcessResult, ProcessSpec, StartedProcess
+from agents_dispatcher.application.ports import (
+    PipedProcess,
+    ProcessResult,
+    ProcessSpec,
+    StartedProcess,
+)
 
 
 class NullLedger:
@@ -65,6 +71,45 @@ class SpyStarter:
         if self.failure is not None:
             raise self.failure
         return _SpyChild()
+
+    def start_piped(self, spec: ProcessSpec) -> PipedProcess:
+        """Keep the spec; fail as configured or hand back a child that ends at once."""
+        self.specs.append(spec)
+        if self.failure is not None:
+            raise self.failure
+        return _SpyPiped()
+
+
+class _SpyStream:
+    """An output that is already at its end."""
+
+    def fileno(self) -> int:
+        """Return a descriptor that is never waited on by the spy's users."""
+        return -1
+
+    def readline(self) -> str:
+        """Return the end of the stream."""
+        return ""
+
+    def close(self) -> None:
+        """Close nothing."""
+
+
+class _SpyPiped:
+    """A piped child that exists only on paper."""
+
+    pid = 1
+    stdout = _SpyStream()
+
+    def send(self, text: str) -> None:
+        """Accept the input."""
+
+    def wait(self, timeout_s: float) -> int:
+        """End with success at once."""
+        return 0
+
+    def kill_group(self) -> None:
+        """Kill nothing."""
 
 
 class _SpyChild:

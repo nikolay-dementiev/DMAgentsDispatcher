@@ -8,6 +8,7 @@ match against the log. A command is an argument array, never a shell line.
 import contextlib
 import os
 import select
+import signal
 import subprocess
 import threading
 import time
@@ -15,10 +16,12 @@ from collections.abc import Callable
 
 from agents_dispatcher.application.errors import ProcessStartError
 from agents_dispatcher.application.ports import (
+    PipedProcess,
     ProcessLedger,
     ProcessResult,
     ProcessSpec,
     StartedProcess,
+    TextStream,
 )
 
 PROCESS_ID_VARIABLE = "AGENTSD_PROCESS_ID"
@@ -78,6 +81,37 @@ class SubprocessStarter:
             raise ProcessStartError(message) from error
         self._end(spec, process_id, child.returncode, None, began, stdout + stderr)
         return ProcessResult(child.returncode, stdout, stderr)
+
+    def start_piped(self, spec: ProcessSpec) -> PipedProcess:
+        """Write the start record, start the child with text pipes and return its handle."""
+        process_id = self._new_process_id()
+        environment = dict(os.environ if spec.environment is None else spec.environment)
+        environment[PROCESS_ID_VARIABLE] = process_id
+        self._ledger.starting(spec, process_id, sorted(environment))
+        began = self._monotonic()
+        try:
+            child = subprocess.Popen(  # noqa: S603 - argument array, no shell
+                list(spec.argv),
+                cwd=spec.cwd,
+                env=environment,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                pass_fds=spec.pass_fds,
+                start_new_session=True,
+            )
+        except OSError as error:
+            message = f"{spec.argv[0]} could not be started: {error}"
+            raise ProcessStartError(message) from error
+        try:
+            self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+        return _PipedChild(
+            child, lambda status, output: self._end(spec, process_id, status, None, began, output)
+        )
 
     def start_detached(self, spec: ProcessSpec) -> StartedProcess:
         """Write the start record, start the child in its own session and return its handle."""
@@ -179,3 +213,85 @@ class _DetachedChild:
             if writable:
                 written = os.write(descriptor, view[:WRITE_CHUNK])
                 view = view[written:]
+
+
+class _Recording:
+    """The output of a piped child, remembering what was read for the end record."""
+
+    def __init__(self, stream: "TextStream") -> None:
+        """Wrap the stream."""
+        self._stream = stream
+        self.seen = bytearray()
+
+    def fileno(self) -> int:
+        """Return the descriptor to wait on."""
+        return self._stream.fileno()
+
+    def readline(self) -> str:
+        """Return the next line and keep it."""
+        line = self._stream.readline()
+        self.seen.extend(line.encode("utf-8"))
+        return line
+
+    def close(self) -> None:
+        """Close the stream."""
+        self._stream.close()
+
+
+class _PipedChild:
+    """The handle of a piped child: feed it, read it, wait for it, kill its group."""
+
+    def __init__(
+        self,
+        child: "subprocess.Popen[str]",
+        on_end: Callable[[int, bytes], None],
+    ) -> None:
+        """Keep the child and what to do when its end is first known."""
+        self._child = child
+        self._on_end = on_end
+        self._ended = False
+        self._output = _Recording(child.stdout) if child.stdout is not None else None
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child."""
+        return self._child.pid
+
+    @property
+    def stdout(self) -> TextStream:
+        """Return the output of the child."""
+        if self._output is None:
+            message = "the child has no standard output"
+            raise ProcessStartError(message)
+        return self._output
+
+    def send(self, text: str) -> None:
+        """Write all of the text to the input and close it."""
+        stream = self._child.stdin
+        if stream is None:
+            message = "the child has no standard input"
+            raise ProcessStartError(message)
+        try:
+            stream.write(text)
+            stream.close()
+        except OSError as error:
+            message = f"the input of the child could not be written: {error}"
+            raise ProcessStartError(message) from error
+
+    def wait(self, timeout_s: float) -> int:
+        """Return the exit status; record the end once."""
+        try:
+            status = self._child.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired as error:
+            message = f"the child did not end within {timeout_s} seconds"
+            raise ProcessStartError(message) from error
+        if not self._ended:
+            self._ended = True
+            seen = bytes(self._output.seen) if self._output is not None else b""
+            self._on_end(status, seen)
+        return status
+
+    def kill_group(self) -> None:
+        """Kill the whole group of the child."""
+        with contextlib.suppress(ProcessLookupError):  # the group may have just ended
+            os.killpg(self._child.pid, signal.SIGKILL)
