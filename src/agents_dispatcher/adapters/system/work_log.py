@@ -53,7 +53,7 @@ def current_identity(caller: str | None = None) -> LogIdentity:
 class WorkLog:
     """Writes records to `<directory>/agentsd-YYYY-MM-DD.log` and `runs/<run id>/run.log`."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the place, zone, bound, clock, identity, level and patterns
         self,
         directory: str,
         zone: tzinfo,
