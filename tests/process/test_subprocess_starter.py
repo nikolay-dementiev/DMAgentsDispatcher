@@ -203,6 +203,47 @@ class SubprocessStarterTests(HardTimeoutCase):
         time.sleep(0.3)
         self.assertFalse(marker.exists(), msg="the child never ran")
 
+    def test_a_piped_process_takes_text_on_input_reports_on_output_and_inherits_listed_pipes(
+        self,
+    ) -> None:
+        """The way the shim is started: a text pipe each way and one inherited descriptor."""
+        read_end, write_end = os.pipe()
+        self.addCleanup(os.close, read_end)
+        script = (
+            "import os, sys\n"
+            "os.write(int(sys.argv[1]), b'through the inherited pipe')\n"
+            "print('got', sys.stdin.read(), flush=True)\n"
+        )
+        spec = ProcessSpec(
+            "shim", (sys.executable, "-c", script, str(write_end)), pass_fds=(write_end,)
+        )
+        process = self.starter.start_piped(spec)
+        os.close(write_end)
+        process.send("hello")
+        self.assertEqual(process.stdout.readline().strip(), "got hello", msg="the text round trip")
+        self.assertEqual(os.read(read_end, 100), b"through the inherited pipe", msg="the pipe")
+        self.assertEqual(process.wait(10.0), 0, msg="the exit status")
+        self.assertEqual(
+            [r["action"] for r in self.records()],
+            ["process.start", "process.started", "process.end"],
+            msg="the end is recorded when it is waited for",
+        )
+        self.assertEqual(self.records()[-1]["result"]["output_bytes"], 10, msg="what was read")
+        process.stdout.close()
+
+    def test_a_piped_process_that_does_not_end_in_time_can_be_killed_as_a_group(self) -> None:
+        """`wait` names the timeout; `kill_group` ends it; the end is then recorded once."""
+        spec = ProcessSpec("shim", (sys.executable, "-c", "import time; time.sleep(300)"))
+        process = self.starter.start_piped(spec)
+        with self.assertRaises(ProcessStartError, msg="not ended in time"):
+            process.wait(0.3)
+        process.kill_group()
+        self.assertEqual(process.wait(10.0), -9, msg="killed by signal 9")
+        ends = [r for r in self.records() if r["action"] == "process.end"]
+        self.assertEqual(len(ends), 1, msg="one end record")
+        self.assertEqual(ends[0]["result"]["signal"], 9, msg="the signal is recorded")
+        process.stdout.close()
+
 
 if __name__ == "__main__":
     unittest.main()
