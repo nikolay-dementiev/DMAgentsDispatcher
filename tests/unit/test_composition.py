@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import sqlite3
 import tempfile
 import threading
@@ -306,8 +307,14 @@ class StartWiringTests(CompositionCase):
         thread = threading.Thread(target=claim_when_accepted)
         thread.start()
         self.addCleanup(thread.join)
+        # A stand-in supervisor that reads its whole brief, as the real one does, and ends: a
+        # child that ends before reading would make the hand-over fail, which is another test.
+        reader = self.root / "reading-supervisor"
+        descriptor = os.open(reader, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\ncat > /dev/null\n")
         began = time.monotonic()
-        services = self.compose(settings, interpreter="/usr/bin/true")
+        services = self.compose(settings, interpreter=str(reader))
         services.start.start(TaskSpec(repo=repo, task="fix"))
         self.assertLess(time.monotonic() - began, 2.0, msg="seen at the scan, not at the bound")
 
