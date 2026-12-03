@@ -1,7 +1,7 @@
 """The RunTask use case: one coding task from a repository to a result branch."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from agents_dispatcher.application.cleanup_notes import unreadable_notes
 from agents_dispatcher.application.errors import (
@@ -19,6 +19,7 @@ from agents_dispatcher.application.ports import (
     EgressProxy,
     ExecutionOutcome,
     FinishRecord,
+    LogGuard,
     OwnerRegistry,
     PreparedWorkspace,
     ProcessIdentity,
@@ -44,6 +45,13 @@ from agents_dispatcher.domain.run import (
 from agents_dispatcher.domain.views import QUARANTINE_PROBLEM
 
 
+@dataclass
+class _LogCause:
+    """Why the work log failed during the run, set by the watch loop's poll."""
+
+    text: str | None = None
+
+
 @dataclass(frozen=True)
 class _Job:
     """Everything `_drive` needs about one prepared run."""
@@ -54,6 +62,7 @@ class _Job:
     limits: Limits
     cli_version: str
     routing: RunRouting
+    log_cause: _LogCause = field(default_factory=_LogCause)
 
 
 OBSERVATION_LOST = "RESOURCE_OBSERVATION_LOST"
@@ -117,6 +126,7 @@ class RunTask:
         default_limits: Limits,
         watch: AccountWatch,
         residuals: ResidualLog,
+        log_guard: LogGuard,
     ) -> None:
         """Keep the ports and the configured limits."""
         self._workspace = workspace
@@ -131,6 +141,7 @@ class RunTask:
         self._defaults = default_limits
         self._watch = watch
         self._residuals = residuals
+        self._log_guard = log_guard
 
     def supervise(
         self, spec: TaskSpec, run_id: RunId, supervisor: ProcessIdentity, routing: RunRouting
@@ -211,6 +222,11 @@ class RunTask:
         started = self._clock.now()
         if self._stops.stop_requested(run_id):
             return self._stopped_early(job)
+        unwritable = self._log_guard.unavailable(run_id)
+        if unwritable is not None:
+            return self._launch_refused(
+                job, unwritable, TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
+            )
         try:
             refusal = self._watch.before_launch(run_id, job.routing)
         except RunStoreError as error:
@@ -236,7 +252,12 @@ class RunTask:
             else self._workspace.seal(prepared)
         )
         model, model_source = _model_claim(verdict, job.routing)
-        reason = self._reason(outcome, launch_error, succeeded=succeeded)
+        reason = self._reason(
+            outcome,
+            launch_error,
+            succeeded=succeeded,
+            log_unavailable=job.log_cause.text is not None,
+        )
         duration = self._clock.now() - started
         report = RunReport(
             run_id=run_id,
@@ -259,7 +280,7 @@ class RunTask:
                 *self._notes(
                     prepared, launch_error, sealed, keep_sandbox=keep_sandbox, read_only=read_only
                 ),
-                *(self._stop_notes(run_id) if outcome.stopped else ()),
+                *self._end_notes(job, outcome),
                 *(_uncertain_notes(outcome)),
                 *(unreadable_notes(outcome.unreadable)),
                 *(
@@ -310,12 +331,18 @@ class RunTask:
         except RunStoreError as error:
             return (f"the account could not be looked at after the run: {error}",)
 
-    def _launch_refused(self, job: "_Job", reason: str) -> RunReport:
+    def _launch_refused(
+        self,
+        job: "_Job",
+        reason: str,
+        terminal: TerminalReason = TerminalReason.FAILED,
+        prefix: str = "launch refused: ",
+    ) -> RunReport:
         """End a run that was refused just before the launch: nothing ran."""
         report = RunReport(
             run_id=job.run_id,
             state=RunState.TERMINAL,
-            terminal_reason=TerminalReason.FAILED,
+            terminal_reason=terminal,
             repo=job.spec.repo,
             base_commit=job.prepared.base_commit,
             branch=None,
@@ -331,15 +358,13 @@ class RunTask:
             result_text="",
             notes=(
                 *job.prepared.notes,
-                f"launch refused: {reason}",
+                f"{prefix}{reason}",
             ),
             routing=job.routing,
         )
         self._store.finish(
             job.run_id,
-            FinishRecord(
-                TerminalReason.FAILED, None, 0, None, None, 0.0, self._renderer.render(report)
-            ),
+            FinishRecord(terminal, None, 0, None, None, 0.0, self._renderer.render(report)),
         )
         return report
 
@@ -377,6 +402,14 @@ class RunTask:
             ),
         )
         return report
+
+    def _end_notes(self, job: "_Job", outcome: ExecutionOutcome) -> tuple[str, ...]:
+        """Return the note that says why a stopped run was stopped: the log or a request."""
+        if not outcome.stopped:
+            return ()
+        if job.log_cause.text is not None:
+            return (f"the work log cannot be written: {job.log_cause.text}",)
+        return self._stop_notes(job.run_id)
 
     def _stop_notes(self, run_id: RunId) -> tuple[str, ...]:
         """Return the note that says why the run was stopped, when a reason was given."""
@@ -418,7 +451,7 @@ class RunTask:
                 endpoint,
                 limits,
                 lambda identity: self._store.set_process(run_id, identity),
-                self._stop_poll(run_id),
+                self._stop_poll(run_id, job.log_cause),
                 job.routing.mode,
             )
         except LaunchError as error:
@@ -427,14 +460,21 @@ class RunTask:
             self._egress.stop()
         return outcome, None
 
-    def _stop_poll(self, run_id: RunId) -> Callable[[], bool]:
-        """Return the poll for the watch loop: it marks the run STOPPING on the first request."""
+    def _stop_poll(self, run_id: RunId, log_cause: _LogCause) -> Callable[[], bool]:
+        """Return the poll for the watch loop: it marks the run STOPPING on the first request.
+
+        A stop the caller asked for is answered first; only without one is the work log asked,
+        and the cause it gives is kept for the report.
+        """
         marked = False
 
         def poll() -> bool:
             nonlocal marked
             if not self._stops.stop_requested(run_id):
-                return False
+                cause = log_cause.text or self._log_guard.unavailable(run_id)
+                if cause is None:
+                    return False
+                log_cause.text = cause
             if not marked:
                 self._store.set_state(run_id, RunState.STOPPING)
                 marked = True
@@ -444,7 +484,11 @@ class RunTask:
 
     @staticmethod
     def _reason(
-        outcome: ExecutionOutcome, launch_error: LaunchError | None, *, succeeded: bool
+        outcome: ExecutionOutcome,
+        launch_error: LaunchError | None,
+        *,
+        succeeded: bool,
+        log_unavailable: bool,
     ) -> TerminalReason:
         """Map what happened to the reason the run ends with; the order is the precedence.
 
@@ -457,7 +501,7 @@ class RunTask:
         if outcome.observation_lost is not None:
             return TerminalReason.FAILED
         if outcome.stopped:
-            return TerminalReason.STOPPED
+            return TerminalReason.LOG_UNAVAILABLE if log_unavailable else TerminalReason.STOPPED
         if not succeeded:
             return TerminalReason.FAILED
         return TerminalReason.COMPLETED

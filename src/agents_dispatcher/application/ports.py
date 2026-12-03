@@ -410,6 +410,18 @@ class StopPoll(Protocol):
         ...
 
 
+class LogGuard(Protocol):
+    """Tells the supervisor whether the work log of a run can still be written."""
+
+    def unavailable(self, run_id: RunId) -> str | None:
+        """Return why the run's log cannot be written and the policy allows no more, else None.
+
+        Under `buffered_active` a failing log is still allowed for a bounded time; the answer
+        stays None until that allowance is used up.
+        """
+        ...
+
+
 class StopRegistry(Protocol):
     """Records stop requests atomically with the check of the run state."""
 
