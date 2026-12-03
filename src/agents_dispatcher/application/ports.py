@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
-from agents_dispatcher.domain.attribution import ProcessRow, Refusal
+from agents_dispatcher.domain.attribution import LoggedProcess, ProcessRow, Refusal
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.routing import (
     Decision,
@@ -716,6 +716,30 @@ class CleanupObserver(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class LoggedProcesses:
+    """The processes a run's work log says were started, and why the log was not read whole."""
+
+    processes: tuple[LoggedProcess, ...]
+    problem: str | None = None
+
+
+class ProcessLogReader(Protocol):
+    """Reads back the processes a run's work log says the SDK started."""
+
+    def logged(self, run_id: RunId) -> LoggedProcesses:
+        """Return what the log of the run says; a log that cannot be read adds nothing."""
+        ...
+
+
+class BootIdentity(Protocol):
+    """The identity of the boot that is running now."""
+
+    def boot_id(self) -> str | None:
+        """Return the boot id, or None when this machine gives none."""
+        ...
+
+
 class SignalResult(Enum):
     """What came of a signal to one identified process."""
 
@@ -823,6 +847,7 @@ class AbsenceResult:
     survivors: tuple[Survivor, ...]
     unreadable: tuple[str, ...] = ()  # later processes whose paths could not be read
     residual: tuple[str, ...] = ()  # processes outside the run that hold a path in its folder
+    notes: tuple[str, ...] = ()  # what the look could not do, for example read the work log
 
 
 class QuarantineLedger(Protocol):
