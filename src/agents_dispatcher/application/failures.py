@@ -75,7 +75,7 @@ _ROWS: tuple[tuple[type[Exception], FailureKind, str, str], ...] = (
         "NO_PROVIDER_ELIGIBLE",
         "NO_PROVIDER_ELIGIBLE: ",
     ),
-    (DecisionLogError, FailureKind.FAILURE, "DECISION_LOG_ERROR", ""),
+    (DecisionLogError, FailureKind.FAILURE, "LOG_UNAVAILABLE", ""),
     (StorageFullError, FailureKind.FAILURE, "STORAGE_FULL", "STORAGE_FULL: "),
     (QuarantineStateError, FailureKind.INVALID_INPUT, "NOT_QUARANTINED", ""),
     (ReleaseNotConfirmedError, FailureKind.INVALID_INPUT, "RELEASE_NOT_CONFIRMED", ""),

@@ -108,6 +108,7 @@ codes: every command answers `--help` and exits 0. The exit codes are:
 | 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
+| 18 | the work log could not be written and the run was stopped |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 21 | unknown run id |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
@@ -246,7 +247,7 @@ account itself); every command that ran, `list` and `config` included (`cli.comm
 the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
 server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
 rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
-written stops the start with `DECISION_LOG_ERROR`. Logging the process starts and ends of the
+written stops the start with `LOG_UNAVAILABLE`. Logging the process starts and ends of the
 workers, their tool calls and the reaper's observations is not part of this version.
 
 Settings in this version: `defaults.mode`, `defaults.chain`, `defaults.recommendation_model`,

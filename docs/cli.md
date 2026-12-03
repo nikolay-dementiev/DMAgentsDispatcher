@@ -19,6 +19,7 @@ Every command answers `-h` and `--help` with its arguments, its output, its exit
 | 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
+| 18 | the work log could not be written and the run was stopped |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 21 | unknown run id |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
@@ -144,6 +145,7 @@ Exit codes:
 | 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
+| 18 | the work log could not be written and the run was stopped |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
 | 25 | the report is unavailable |
@@ -327,6 +329,7 @@ Exit codes:
 | 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
+| 18 | the work log could not be written and the run was stopped |
 | 21 | unknown run id |
 
 Example:
