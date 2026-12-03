@@ -1,7 +1,6 @@
 """Tests of the process edge of the MCP server: its log, its signals and its stdio."""
 
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -12,6 +11,7 @@ from pathlib import Path
 
 from agents_dispatcher.adapters.system.decision_log import FileMcpLog
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals
+from tests.support.work_log import make_work_log, read_records
 
 CLAIM_SCRIPT = """
 import os, stat, subprocess, sys
@@ -40,26 +40,29 @@ class FileMcpLogTests(unittest.TestCase):
 
     def log(self) -> FileMcpLog:
         """Build the log over the folder."""
-        return FileMcpLog(str(self.directory), self.warnings.append)
+        return FileMcpLog(make_work_log(self.directory), self.warnings.append)
 
-    def test_an_event_is_one_line_with_the_mcp_marker(self) -> None:
-        """Time, MCP, event, detail."""
+    def test_an_event_is_one_record_with_the_mcp_component(self) -> None:
+        """The event and its detail, in a private file."""
         self.log().record("SERVE_START", "transport=own version=1.2.3")
-        text = (self.directory / "sdk.log").read_text(encoding="utf-8")
-        self.assertRegex(
-            text,
-            r"^\S+ MCP SERVE_START transport=own version=1\.2\.3\n$",
-            msg="line shape",
+        (record,) = read_records(self.directory)
+        self.assertEqual(record["action"], "mcp.event", msg="the action")
+        self.assertEqual(record["author"]["component"], "mcp", msg="the component")  # type: ignore[index]
+        self.assertEqual(
+            record["data"],
+            {"event": "SERVE_START", "detail": "transport=own version=1.2.3"},
+            msg="event and detail",
         )
-        mode = (self.directory / "sdk.log").stat().st_mode & 0o777
-        self.assertEqual(mode, 0o600, msg="private file")
+        (path,) = self.directory.glob("agentsd-*.log")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600, msg="private file")
 
     def test_a_detail_with_line_breaks_stays_on_one_line(self) -> None:
         """A log line is never split by its content."""
         self.log().record("TOOL", "a\nb\r\nc")
-        text = (self.directory / "sdk.log").read_text(encoding="utf-8")
-        self.assertEqual(len(text.splitlines()), 1, msg="one line")
-        self.assertIsNotNone(re.search(r"MCP TOOL a b c$", text.strip()), msg="collapsed")
+        (path,) = self.directory.glob("agentsd-*.log")
+        self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 1, msg="one line")
+        (record,) = read_records(self.directory)
+        self.assertEqual(record["data"]["detail"], "a\nb\r\nc", msg="kept, escaped")  # type: ignore[index]
 
     def test_an_unwritable_log_warns_once_and_never_raises(self) -> None:
         """The server must not die of its log, and the failure must not be silent."""
@@ -69,7 +72,7 @@ class FileMcpLogTests(unittest.TestCase):
         log.record("TOOL", "x")
         log.record("TOOL", "y")
         self.assertEqual(len(self.warnings), 1, msg="warned once")
-        self.assertIn("sdk.log", self.warnings[0], msg="names the file")
+        self.assertIn("agentsd-", self.warnings[0], msg="names the file")
 
 
 class ShutdownSignalsTests(unittest.TestCase):
@@ -122,9 +125,11 @@ class FileMcpLogHardeningTests(unittest.TestCase):
         """A lone surrogate in a client name must not raise."""
         collected: list[str] = []
         with tempfile.TemporaryDirectory() as directory:
-            FileMcpLog(directory, collected.append).record("INITIALIZED", "client=\ud800/1")
-            text = (Path(directory) / "sdk.log").read_text(encoding="utf-8")
-        self.assertIn("MCP INITIALIZED client=", text, msg="the line was written")
+            FileMcpLog(make_work_log(directory), collected.append).record(
+                "INITIALIZED", "client=\ud800/1"
+            )
+            (record,) = read_records(directory)
+        self.assertEqual(record["data"]["event"], "INITIALIZED", msg="the record was written")  # type: ignore[index]
 
     def test_a_warning_that_raises_is_not_propagated(self) -> None:
         """A closed standard error must not turn a log failure into a crash."""
@@ -135,7 +140,7 @@ class FileMcpLogHardeningTests(unittest.TestCase):
             def broken(text: str) -> None:
                 raise BrokenPipeError(text)
 
-            FileMcpLog(str(blocked), broken).record("TOOL", "x")
+            FileMcpLog(make_work_log(blocked), broken).record("TOOL", "x")
 
     def test_failures_after_the_first_are_still_reported_when_the_log_recovers(self) -> None:
         """The warning names how many lines were lost once a write succeeds again."""
@@ -143,13 +148,17 @@ class FileMcpLogHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "logs"
             target.write_text("blocker", encoding="utf-8")
-            log = FileMcpLog(str(target), warnings.append)
+            log = FileMcpLog(make_work_log(target), warnings.append)
             log.record("TOOL", "a")
             log.record("TOOL", "b")
             target.unlink()
             log.record("TOOL", "c")
-            text = (target / "sdk.log").read_text(encoding="utf-8")
-        self.assertIn("MCP LOG_GAP lost=2", text, msg="the gap is written to the log itself")
+            records = read_records(target)
+        gaps = [r for r in records if r["action"] == "mcp.log_gap"]
+        self.assertEqual(
+            [r["data"] for r in gaps], [{"lost": 2}], msg="the gap is written to the log itself"
+        )
+        self.assertEqual(gaps[0]["kind"], "log_failure", msg="as a log failure")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Tests of the quarantine lines in the SDK log and of the time text they carry."""
+"""Tests of the quarantine and residual records in the work log and of the time text of a note."""
 
 import stat
 import tempfile
@@ -9,34 +9,40 @@ from agents_dispatcher.adapters.system.decision_log import FileQuarantineLog, Fi
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.application.errors import DecisionLogError
 from tests.support.run_spies import RUN_ID
+from tests.support.work_log import make_work_log, read_records
 
 
 class QuarantineLogTests(unittest.TestCase):
-    """One line per event, in the private file the other SDK lines use."""
+    """One record per event, in the private file the other SDK records use."""
 
     def setUp(self) -> None:
         """Create a private place for the log folder."""
         self._root = tempfile.TemporaryDirectory()
         self.addCleanup(self._root.cleanup)
         self.folder = Path(self._root.name) / "logs"
-        self.log = FileQuarantineLog(str(self.folder))
+        self.log = FileQuarantineLog(make_work_log(self.folder))
 
-    def test_a_line_is_appended_whole_and_kept_private(self) -> None:
-        """The text arrives as one line and only the owner can read the file."""
+    def test_a_line_is_one_record_and_kept_private(self) -> None:
+        """The text arrives whole in the record and only the owner can read the file."""
         self.log.record("2026-11-21T10:00:00Z QUARANTINE_RELEASED run=abc")
         self.log.record("second\nline")
-        path = self.folder / "sdk.log"
+        first, second = read_records(self.folder)
+        (path,) = self.folder.glob("agentsd-*.log")
+        self.assertEqual(first["action"], "quarantine.event", msg="the action")
         self.assertEqual(
-            path.read_text(encoding="utf-8").splitlines(),
-            ["2026-11-21T10:00:00Z QUARANTINE_RELEASED run=abc", "second line"],
-            msg="two events are two lines and a line break inside one is flattened",
+            first["data"],
+            {"line": "2026-11-21T10:00:00Z QUARANTINE_RELEASED run=abc"},
+            msg="the text",
         )
+        self.assertEqual(second["data"], {"line": "second\nline"}, msg="a break stays inside")
+        self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 2, msg="two lines")
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, msg="private file")
 
     def test_control_characters_in_a_line_are_made_visible_not_written(self) -> None:
         """An error text from outside must not move the cursor or recolour a terminal."""
         self.log.record("error=\x1b[31mred\x07 end")
-        text = (self.folder / "sdk.log").read_text(encoding="utf-8")
+        (path,) = self.folder.glob("agentsd-*.log")
+        text = path.read_text(encoding="utf-8")
         self.assertNotIn("\x1b", text, msg="no escape character reaches the file")
         self.assertNotIn("\x07", text, msg="and no bell")
 
@@ -45,50 +51,54 @@ class QuarantineLogTests(unittest.TestCase):
         blocker = Path(self._root.name) / "file"
         blocker.write_text("x", encoding="utf-8")
         with self.assertRaises(DecisionLogError, msg="the failure surfaces"):
-            FileQuarantineLog(str(blocker / "logs")).record("line")
+            FileQuarantineLog(make_work_log(blocker / "logs")).record("line")
 
 
 class ResidualLogTests(unittest.TestCase):
-    """One line per process that could not be ruled out, with the run and the time."""
+    """One record per process that could not be ruled out, with the run and the time."""
 
-    def test_each_name_is_one_line_with_the_run_and_a_utc_time(self) -> None:
-        """A reader of the log can tie the line to the run and to the moment."""
+    def test_each_name_is_one_record_with_the_run_and_both_times(self) -> None:
+        """A reader of the log can tie the record to the run and to the moment."""
         with tempfile.TemporaryDirectory() as root:
-            log = FileResidualLog(root, epoch_s=lambda: 0.0, stamp=iso_utc)
-            log.unreadable(RUN_ID, ("pid 5", "pid 6"))
-            lines = (Path(root) / "sdk.log").read_text(encoding="utf-8").splitlines()
+            FileResidualLog(make_work_log(root)).unreadable(RUN_ID, ("pid 5", "pid 6"))
+            records = read_records(root)
         self.assertEqual(
-            lines,
+            [(r["action"], r["author"]["run_id"], r["data"]) for r in records],  # type: ignore[index]
             [
-                f"1970-01-01T00:00:00Z UNREADABLE_RESIDUAL run={RUN_ID.value} pid 5",
-                f"1970-01-01T00:00:00Z UNREADABLE_RESIDUAL run={RUN_ID.value} pid 6",
+                ("residual.unreadable", RUN_ID.value, {"name": "pid 5"}),
+                ("residual.unreadable", RUN_ID.value, {"name": "pid 6"}),
             ],
-            msg="one line each",
+            msg="one record each",
         )
+        self.assertEqual(records[0]["kind"], "observation", msg="an observation of the reaper")
+        self.assertEqual(records[0]["author"]["component"], "reaper", msg="the component")  # type: ignore[index]
 
-    def test_a_held_line_says_the_process_started_outside_the_runs_life(self) -> None:
+    def test_a_held_record_says_the_process_started_outside_the_runs_life(self) -> None:
         """The spared process may be older than the run or later than its last sign of life."""
         with tempfile.TemporaryDirectory() as root:
-            log = FileResidualLog(root, epoch_s=lambda: 0.0, stamp=iso_utc)
-            log.held(RUN_ID, ("pid 7",))
-            lines = (Path(root) / "sdk.log").read_text(encoding="utf-8").splitlines()
+            FileResidualLog(make_work_log(root)).held(RUN_ID, ("pid 7",))
+            (record,) = read_records(root)
+        self.assertEqual(record["action"], "residual.held", msg="the action")
         self.assertEqual(
-            lines,
-            [
-                (
-                    f"1970-01-01T00:00:00Z HELD_RESIDUAL run={RUN_ID.value} pid 7 "
-                    "started outside the run's life"
-                )
-            ],
+            record["data"],
+            {"name": "pid 7", "note": "started outside the run's life"},
             msg="neither claims it came late nor that it came early",
         )
 
+    def test_a_record_that_no_sign_of_life_was_found_names_the_run(self) -> None:
+        """The run left nothing the reaper could see."""
+        with tempfile.TemporaryDirectory() as root:
+            FileResidualLog(make_work_log(root)).unseen(RUN_ID)
+            (record,) = read_records(root)
+        self.assertEqual(record["action"], "residual.unseen", msg="the action")
+        self.assertEqual(record["author"]["run_id"], RUN_ID.value, msg="the run")  # type: ignore[index]
+
     def test_a_log_that_cannot_be_written_raises_the_log_error(self) -> None:
-        """The caller decides what a lost line means; the log never hides it."""
+        """The caller decides what a lost record means; the log never hides it."""
         with tempfile.TemporaryDirectory() as root:
             blocker = Path(root) / "file"
             blocker.write_text("x", encoding="utf-8")
-            log = FileResidualLog(str(blocker / "logs"), epoch_s=lambda: 0.0, stamp=iso_utc)
+            log = FileResidualLog(make_work_log(blocker / "logs"))
             with self.assertRaises(DecisionLogError, msg="surfaces"):
                 log.unreadable(RUN_ID, ("pid 5",))
 
