@@ -154,6 +154,30 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(removed, ["agentsd-2026-10-02.log"], msg="the other one went")
         self.assertEqual(failed, ["agentsd-2026-10-01.log"], msg="the stuck one is reported")
 
+    def test_a_name_with_a_non_ascii_digit_is_not_ours_and_stays(self) -> None:
+        """A digit of another script is not a date digit; only ASCII digits are."""
+        arabic = "agentsd-\u0662\u0660\u0662\u0666-10-01.log"
+        make(self.folder / arabic, OLD)
+        make(self.folder / "runs" / "r1" / "run.\u0661.log", OLD)
+        self.assertEqual(self.apply(), ([], []), msg="nothing removed")
+        self.assertEqual(len(list(self.folder.iterdir())), 2, msg="both entries stay")
+
+    def test_a_run_folder_that_cannot_be_removed_for_another_reason_is_reported(self) -> None:
+        """Only a folder that is not empty or already gone is the intent; any other error counts."""
+        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        real_rmdir = Path.rmdir
+
+        def rmdir(path: Path) -> None:
+            if path.name == "r1":
+                message = "denied"
+                raise PermissionError(message)
+            real_rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", rmdir):
+            removed, failed = self.apply()
+        self.assertEqual(removed, ["runs/r1/run.log"], msg="the file went")
+        self.assertEqual(failed, ["runs/r1"], msg="the folder error is reported")
+
     def test_a_log_folder_that_does_not_exist_is_nothing_to_do_and_is_not_created(self) -> None:
         """A fresh account."""
         missing = self.root / "never"
