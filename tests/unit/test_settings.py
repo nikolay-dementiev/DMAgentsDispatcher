@@ -279,6 +279,49 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key, self.refused(text), msg="the error names the key")
 
+    def test_the_work_log_settings_carry_their_defaults_and_can_be_changed(self) -> None:
+        """Level, excerpt bound, rotation size, retention, display zone and redaction patterns."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.logging_level, "info", msg="logging.level")
+        self.assertEqual(shipped.logging_excerpt_bytes, 4096, msg="logging.excerpt_bytes")
+        self.assertEqual(shipped.logging_rotate_bytes, 10485760, msg="logging.rotate_bytes")
+        self.assertEqual(shipped.logging_retention_days, 30, msg="logging.retention_days")
+        self.assertEqual(shipped.logging_display_time_zone, "", msg="the system zone")
+        self.assertGreaterEqual(
+            len(shipped.logging_redaction_patterns), 3, msg="the shipped redaction patterns"
+        )
+        changed = load_shipped(
+            '[logging]\nlevel = "debug"\nexcerpt_bytes = 100\nrotate_bytes = 2048\n'
+            'retention_days = 7\ndisplay_time_zone = "Europe/Kyiv"\n'
+            'redaction_patterns = ["abc[0-9]+"]\n'
+        )
+        self.assertEqual(
+            (
+                changed.logging_level,
+                changed.logging_excerpt_bytes,
+                changed.logging_rotate_bytes,
+                changed.logging_retention_days,
+                changed.logging_display_time_zone,
+                changed.logging_redaction_patterns,
+            ),
+            ("debug", 100, 2048, 7, "Europe/Kyiv", ("abc[0-9]+",)),
+            msg="every value can be changed",
+        )
+
+    def test_invalid_work_log_settings_are_refused_by_key(self) -> None:
+        """An unknown level, a zero bound, an unknown zone and a broken pattern name the key."""
+        cases = {
+            "logging.level": '[logging]\nlevel = "loud"\n',
+            "logging.excerpt_bytes": "[logging]\nexcerpt_bytes = 0\n",
+            "logging.rotate_bytes": "[logging]\nrotate_bytes = 0\n",
+            "logging.retention_days": "[logging]\nretention_days = 0\n",
+            "logging.display_time_zone": '[logging]\ndisplay_time_zone = "Nowhere/Land"\n',
+            "logging.redaction_patterns": '[logging]\nredaction_patterns = ["a("]\n',
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+
     def test_invalid_list_bounds_are_refused_by_key(self) -> None:
         """Zero is refused, and a default above the maximum is refused naming the default."""
         cases = {
