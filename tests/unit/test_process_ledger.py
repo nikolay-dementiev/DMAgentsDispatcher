@@ -117,6 +117,23 @@ class ProcessLedgerTests(unittest.TestCase):
         self.assertEqual(len(result["excerpt"].encode()), 12, msg="cut to the bound")
         self.assertNotIn("sk-", result["excerpt"], msg="redacted before the cut")
 
+    def test_a_look_at_the_process_table_is_one_record_of_the_ps_it_ran(self) -> None:
+        """The pid, status and duration the shim reported, with the id of the shim."""
+        spec = ProcessSpec("confinement", ("python", "shim.py"), run_id="run-1")
+        self.ledger.table_look(spec, PROCESS_ID, ps_pid=555, returncode=0, duration_s=0.012)
+        (record,) = self.records()
+        self.assertEqual(record["kind"], "process_end", msg="the kind")
+        self.assertEqual(record["action"], "process.shim_ps", msg="the action")
+        self.assertEqual(
+            record["exec"]["argv"], ["/bin/ps", "-ax", "-o", "pid=,pgid="], msg="what ran"
+        )
+        self.assertEqual(record["result"]["duration_s"], 0.012, msg="the duration")
+        self.assertEqual(
+            record["data"],
+            {"process_id": PROCESS_ID, "pid": 555, "reported_after_the_fact": True},
+            msg="whose look it was and that the write came after it",
+        )
+
     def test_a_start_record_that_cannot_be_written_is_a_work_log_error(self) -> None:
         """No record, no process: the starter relies on this being raised."""
         self.folder.parent.mkdir(exist_ok=True)

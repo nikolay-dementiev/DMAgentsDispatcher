@@ -1,0 +1,128 @@
+"""Tests of the work-log records of a confined run: the worker, the shim and the shim's looks."""
+
+import json
+import sys
+import tempfile
+import textwrap
+import uuid
+from datetime import UTC
+from pathlib import Path
+from typing import Any
+
+from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
+from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
+from agents_dispatcher.adapters.system.seatbelt_confinement import SeatbeltConfinement
+from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, ProviderProfile
+from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
+from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
+from agents_dispatcher.application.errors import WorkLogError
+from tests.process.test_seatbelt_confinement import ConfinementCase
+from tests.support.confinement_kit import real_confinement
+from tests.support.start_times import start_time_of
+
+NOW = 1796205005.25
+IDENTITY = LogIdentity(process_name="agentsd", pid=4242, process_start=1796200000.5, caller=None)
+DAILY = "agentsd-2026-12-02.log"
+REPORT = """
+    import os, pathlib, sys
+    print(os.getpid(), os.environ["AGENTSD_PROCESS_ID"], os.environ["AGENTSD_RUN_ID"])
+    """
+
+
+class ConfinementRecordsTests(ConfinementCase):
+    """What the log says about the processes of one confined run."""
+
+    def setUp(self) -> None:
+        """Wire the starter and the ledger over a work log in a temporary folder."""
+        super().setUp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.logs = Path(scratch.name) / "logs"
+        self.use_log(self.logs)
+
+    def use_log(self, folder: Path) -> None:
+        """Write the records of this test to `folder`."""
+        log = WorkLog(str(folder), UTC, 1048576, lambda: NOW, IDENTITY)
+        self.ledger = WorkLogProcessLedger(
+            log, argv_element_bytes=64, excerpt_bytes=64, redaction_patterns=()
+        )
+        table = LibprocProcessTable()
+        self.starter = SubprocessStarter(
+            self.ledger,
+            new_process_id=lambda: str(uuid.uuid4()),
+            start_time_of=lambda pid: start_time_of(table, pid),
+            monotonic=lambda: NOW,
+        )
+
+    def confinement(
+        self, *, denied: tuple[str, ...] = (), provider: ProviderProfile = CLAUDE_CODE
+    ) -> SeatbeltConfinement:
+        """Build the confinement over the recording starter and ledger."""
+        return real_confinement(
+            interpreter=sys.executable,
+            provider=provider,
+            term_grace_s=0.5,
+            kill_wait_s=1.0,
+            denied=denied,
+            table=self.table,
+            knobs=self.knobs,
+            starter=self.starter,
+            ledger=self.ledger,
+        )
+
+    def records(self) -> list[dict[str, Any]]:
+        """Return every record of the daily file."""
+        path = self.logs / DAILY
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_worker_has_a_start_a_started_and_an_end_record_that_agree_with_what_ran(
+        self,
+    ) -> None:
+        """The pid and the process id in the log are the worker's own."""
+        outcome = self.execute(textwrap.dedent(REPORT))
+        pid, process_id, marker = outcome.stdout.split()
+        workers = [r for r in self.records() if r["author"]["component"] == "worker"]
+        start, started, end = workers
+        self.assertEqual(
+            [r["action"] for r in workers],
+            ["process.start", "process.started", "process.end"],
+            msg="the three records of the worker",
+        )
+        self.assertEqual(start["data"]["process_id"], process_id, msg="the id the worker saw")
+        self.assertEqual(started["data"]["pid"], int(pid), msg="the pid of the worker")
+        self.assertEqual(end["result"]["exit_code"], 0, msg="its exit status")
+        self.assertEqual(
+            end["result"]["output_bytes"], len(outcome.stdout), msg="the size of what it wrote"
+        )
+        self.assertEqual(start["author"]["run_id"], marker, msg="the run")
+        self.assertEqual(start["exec"]["argv"][:2], ["/usr/bin/sandbox-exec", "-p"], msg="argv")
+        self.assertTrue(start["exec"]["argv"][2].startswith("<sandbox profile "), msg="profile")
+
+    def test_the_worker_is_recorded_before_the_shim_that_starts_it_exists(self) -> None:
+        """No record, no process: the worker's intent is on disk first."""
+        self.execute(textwrap.dedent(REPORT))
+        actions = [(r["author"]["component"], r["action"]) for r in self.records()]
+        self.assertLess(
+            actions.index(("worker", "process.start")),
+            actions.index(("confinement", "process.start")),
+            msg="worker intent before the shim start",
+        )
+
+    def test_the_shim_has_its_own_records_and_each_look_at_the_table_is_one_record(self) -> None:
+        """Start, started, end of the shim and the `ps` runs it reported."""
+        self.execute(textwrap.dedent(REPORT))
+        shim = [r for r in self.records() if r["author"]["component"] == "confinement"]
+        actions = [r["action"] for r in shim]
+        self.assertEqual(actions[:2], ["process.start", "process.started"], msg="the shim starts")
+        self.assertIn("process.shim_ps", actions, msg="the stop looked at the table")
+        self.assertEqual(actions[-1], "process.end", msg="the shim end closes its records")
+
+    def test_a_worker_start_record_that_cannot_be_written_starts_nothing(self) -> None:
+        """The brief is never run when the log refuses its first record."""
+        blocked = self.logs.parent / "blocked"
+        blocked.write_text("a file where the log folder should be", encoding="utf-8")
+        self.use_log(blocked)
+        marker = self.outside / "ran.txt"
+        with self.assertRaises(WorkLogError, msg="refused"):
+            self.execute(f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x')")
+        self.assertFalse(marker.exists(), msg="the worker never ran")

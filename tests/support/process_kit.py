@@ -27,6 +27,17 @@ class NullLedger:
     ) -> None:
         """Ignore the identity of the child."""
 
+    def table_look(
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        ps_pid: int,
+        returncode: int,
+        duration_s: float,
+    ) -> None:
+        """Ignore the look at the process table."""
+
     def ended(  # noqa: PLR0913 - mirrors the port signature
         self,
         spec: ProcessSpec,
