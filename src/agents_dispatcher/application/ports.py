@@ -266,6 +266,18 @@ class ToolStream(Protocol):
         ...
 
 
+class ToolCallLog(Protocol):
+    """The work log of the tool calls a worker made."""
+
+    def record(self, run_id: RunId, call: ToolCall) -> None:
+        """Write one call; raise `WorkLogError` when it cannot be written."""
+        ...
+
+    def unavailable(self, run_id: RunId, worker: str, reason: str) -> None:
+        """Write that this worker's calls cannot be read, and why."""
+        ...
+
+
 class Worker(Protocol):
     """One agent CLI behind the worker adapter interface."""
 
