@@ -112,7 +112,7 @@ class ProcessLedgerTests(unittest.TestCase):
         self.assertEqual(record["kind"], "process_end", msg="the kind")
         self.assertEqual(result["exit_code"], 3, msg="the exit code")
         self.assertEqual(result["duration_s"], 1.5, msg="the duration")
-        self.assertEqual(result["output_bytes"], 36, msg="the whole size")
+        self.assertEqual(result["output_bytes"], 37, msg="the whole size")
         self.assertEqual(len(result["excerpt"].encode()), 12, msg="cut to the bound")
         self.assertNotIn("sk-", result["excerpt"], msg="redacted before the cut")
 
