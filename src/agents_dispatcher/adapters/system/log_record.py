@@ -40,7 +40,7 @@ class RecordAuthor:
     component: str
     process_name: str
     pid: int
-    process_start: float
+    process_start: float | None
     boot_id: str | None
     run_id: str | None
     provider: str | None
