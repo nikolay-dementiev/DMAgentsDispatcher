@@ -1,0 +1,91 @@
+"""Tests of the work log as the components use it: one call, one record, in the right files."""
+
+import json
+import os
+import tempfile
+import unittest
+from datetime import UTC
+from pathlib import Path
+
+from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
+from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog, current_identity
+from agents_dispatcher.application.errors import WorkLogError
+
+NOW = 1796205005.25
+IDENTITY = LogIdentity(process_name="agentsd", pid=4242, process_start=1796200000.5, caller=None)
+ROTATE_BYTES = 1048576
+
+
+class WorkLogTests(unittest.TestCase):
+    """What one `write` puts on disk."""
+
+    def setUp(self) -> None:
+        """Make an empty place for the log folder."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.folder = Path(scratch.name) / "logs"
+        self.log = WorkLog(str(self.folder), UTC, ROTATE_BYTES, lambda: NOW, IDENTITY)
+
+    def lines(self, path: Path) -> list[dict[str, object]]:
+        """Return the records of one file."""
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_a_record_goes_to_the_daily_file_of_the_clock_with_the_identity_of_the_process(
+        self,
+    ) -> None:
+        """The author is this process and the component that wrote."""
+        self.log.write(RecordKind.ACTION, RecordLevel.INFO, "router", "route.decision")
+        (record,) = self.lines(self.folder / "agentsd-2026-12-02.log")
+        author = record["author"]
+        self.assertEqual(record["action"], "route.decision", msg="the action")
+        self.assertEqual(record["kind"], "action", msg="the kind")
+        self.assertEqual(author["component"], "router", msg="the component")  # type: ignore[index]
+        self.assertEqual(author["pid"], 4242, msg="the pid")  # type: ignore[index]
+        self.assertEqual(author["process_name"], "agentsd", msg="the process name")  # type: ignore[index]
+        self.assertEqual(author["process_start"], 1796200000.5, msg="the start")  # type: ignore[index]
+        self.assertIsNone(author["run_id"], msg="no run")  # type: ignore[index]
+
+    def test_a_record_of_a_run_goes_to_the_daily_file_and_to_the_file_of_the_run(self) -> None:
+        """Both files hold the same line."""
+        self.log.write(
+            RecordKind.ACTION, RecordLevel.INFO, "supervisor", "note", run_id="run-1", data={"a": 1}
+        )
+        daily = (self.folder / "agentsd-2026-12-02.log").read_text(encoding="utf-8")
+        per_run = (self.folder / "runs" / "run-1" / "run.log").read_text(encoding="utf-8")
+        self.assertEqual(daily, per_run, msg="the same record in both")
+        self.assertEqual(json.loads(daily)["author"]["run_id"], "run-1", msg="the run is named")
+
+    def test_provider_model_and_data_are_carried(self) -> None:
+        """Optional parts reach the record."""
+        self.log.write(
+            RecordKind.OBSERVATION,
+            RecordLevel.WARNING,
+            "reaper",
+            "residual.held",
+            provider="codex",
+            model="m1",
+            data={"name": "x"},
+        )
+        (record,) = self.lines(self.folder / "agentsd-2026-12-02.log")
+        self.assertEqual(record["author"]["provider"], "codex", msg="provider")  # type: ignore[index]
+        self.assertEqual(record["author"]["model"], "m1", msg="model")  # type: ignore[index]
+        self.assertEqual(record["data"], {"name": "x"}, msg="data")
+        self.assertEqual(record["level"], "warning", msg="level")
+
+    def test_a_file_that_cannot_be_written_raises_a_work_log_error(self) -> None:
+        """Never silent."""
+        self.folder.mkdir(mode=0o700)
+        (self.folder / "agentsd-2026-12-02.log").mkdir()
+        with self.assertRaises(WorkLogError, msg="refused"):
+            self.log.write(RecordKind.ACTION, RecordLevel.INFO, "router", "x")
+
+    def test_the_current_identity_names_this_process(self) -> None:
+        """Read from the process, with a caller when one is given."""
+        identity = current_identity("mcp-client")
+        self.assertEqual(identity.pid, os.getpid(), msg="this pid")
+        self.assertEqual(identity.caller, "mcp-client", msg="the caller")
+        self.assertTrue(identity.process_name, msg="a name")
+
+
+if __name__ == "__main__":
+    unittest.main()
