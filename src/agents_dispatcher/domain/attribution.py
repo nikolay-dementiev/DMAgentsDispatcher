@@ -9,6 +9,8 @@ from enum import Enum
 
 from agents_dispatcher.domain.process import ProcessKey
 
+PROCESS_ID_ENV = "AGENTSD_PROCESS_ID"  # the variable every started process finds its id in
+
 
 class Source(Enum):
     """Why a process is attributed to a run."""

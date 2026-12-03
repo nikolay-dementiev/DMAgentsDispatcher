@@ -12,11 +12,10 @@ from enum import Enum
 from typing import Protocol
 
 from agents_dispatcher.application.ports import CensusSnapshot
-from agents_dispatcher.domain.attribution import ProcessRow
+from agents_dispatcher.domain.attribution import PROCESS_ID_ENV, ProcessRow
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 
 MARKER_ENV = "AGENTSD_RUN_ID"
-PROCESS_ID_ENV = "AGENTSD_PROCESS_ID"
 ENVIRONMENT_READS = 6  # a process in the middle of its exec refuses its environment for a moment
 ENVIRONMENT_PAUSE_S = 0.002
 

@@ -23,8 +23,8 @@ from agents_dispatcher.application.ports import (
     StartedProcess,
     TextStream,
 )
+from agents_dispatcher.domain.attribution import PROCESS_ID_ENV
 
-PROCESS_ID_VARIABLE = "AGENTSD_PROCESS_ID"
 KILL_SIGNAL = 9
 WRITE_CHUNK = 65536
 
@@ -50,7 +50,7 @@ class SubprocessStarter:
         """Write the start record, start the child, wait for it and write its end record."""
         process_id = self._new_process_id()
         environment = dict(os.environ if spec.environment is None else spec.environment)
-        environment[PROCESS_ID_VARIABLE] = process_id
+        environment[PROCESS_ID_ENV] = process_id
         self._ledger.starting(spec, process_id, sorted(environment))
         began = self._monotonic()
         try:
@@ -86,7 +86,7 @@ class SubprocessStarter:
         """Write the start record, start the child with text pipes and return its handle."""
         process_id = self._new_process_id()
         environment = dict(os.environ if spec.environment is None else spec.environment)
-        environment[PROCESS_ID_VARIABLE] = process_id
+        environment[PROCESS_ID_ENV] = process_id
         self._ledger.starting(spec, process_id, sorted(environment))
         began = self._monotonic()
         try:
@@ -119,7 +119,7 @@ class SubprocessStarter:
         """Write the start record, start the child in its own session and return its handle."""
         process_id = self._new_process_id()
         environment = dict(os.environ if spec.environment is None else spec.environment)
-        environment[PROCESS_ID_VARIABLE] = process_id
+        environment[PROCESS_ID_ENV] = process_id
         self._ledger.starting(spec, process_id, sorted(environment))
         try:
             child = subprocess.Popen(  # noqa: S603 - argument array, no shell

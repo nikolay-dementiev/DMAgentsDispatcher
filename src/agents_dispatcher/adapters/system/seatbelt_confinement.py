@@ -27,7 +27,6 @@ from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProviderProfile,
     render_profile,
 )
-from agents_dispatcher.adapters.system.subprocess_starter import PROCESS_ID_VARIABLE
 from agents_dispatcher.application.containment import (
     CleanupVerdict,
     ContainmentCleanup,
@@ -52,7 +51,7 @@ from agents_dispatcher.application.ports import (
     WorkerCommand,
 )
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
-from agents_dispatcher.domain.attribution import RunFacts
+from agents_dispatcher.domain.attribution import PROCESS_ID_ENV, RunFacts
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import LimitKind, Limits
@@ -358,7 +357,7 @@ class SeatbeltConfinement:
         environment = {
             **command.environment,
             MARKER_ENV: marker,
-            PROCESS_ID_VARIABLE: process_id,
+            PROCESS_ID_ENV: process_id,
         }
         spec = ProcessSpec(
             component="worker",
