@@ -32,6 +32,7 @@ from tests.support.run_spies import (
     Journal,
     SpyConfinement,
     SpyEgress,
+    SpyLogGuard,
     SpyOwners,
     SpyResidualLog,
     SpyStops,
@@ -61,6 +62,7 @@ class Rig:
     stops: SpyStops
     watch: SpyWatch
     residuals: SpyResidualLog
+    guard: SpyLogGuard
 
 
 def make_rig() -> Rig:
@@ -75,6 +77,7 @@ def make_rig() -> Rig:
     stops = SpyStops(journal)
     watch = SpyWatch(journal)
     residuals = SpyResidualLog(journal)
+    guard = SpyLogGuard(journal)
     task = RunTask(
         workspace=workspace,
         egress=egress,
@@ -88,9 +91,20 @@ def make_rig() -> Rig:
         default_limits=DEFAULT_LIMITS,
         watch=watch,
         residuals=residuals,
+        log_guard=guard,
     )
     return Rig(
-        task, journal, workspace, egress, worker, confinement, store, stops, watch, residuals
+        task,
+        journal,
+        workspace,
+        egress,
+        worker,
+        confinement,
+        store,
+        stops,
+        watch,
+        residuals,
+        guard,
     )
 
 
@@ -388,6 +402,47 @@ class FailurePathTests(unittest.TestCase):
         rig.stops.reason = "enough"
         report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
         self.assertIn("stopped: enough", report.notes, msg="stop reason note")
+
+    def test_a_log_that_cannot_be_written_during_the_run_stops_it_as_log_unavailable(self) -> None:
+        """The watch loop's poll asks the guard; the run is stopped, marked, and ends with its reason."""
+        rig = make_rig()
+        rig.guard.cause = "cannot write the work log /logs/run.log: No space left on device"
+        rig.guard.asked_after_calls = 1  # the check before the launch still passed
+        rig.confinement.stop_polled_true_after = 0
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertIn("store.state STOPPING", rig.journal.events, msg="the run was marked STOPPING")
+        self.assertTrue(
+            any("No space left on device" in note for note in report.notes),
+            msg="the report says why",
+        )
+        self.assertIn("store.finish LOG_UNAVAILABLE", rig.journal.events, msg="stored with it")
+
+    def test_a_stop_asked_for_by_the_caller_wins_over_the_log(self) -> None:
+        """A person's stop is STOPPED even when the log is also failing."""
+        rig = make_rig()
+        rig.guard.cause = "disk full"
+        rig.guard.asked_after_calls = 1
+        rig.stops.requested_from_call = 2
+        rig.stops.reason = "enough"
+        rig.confinement.stop_polled_true_after = 0
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="the caller's stop")
+
+    def test_a_log_that_is_unavailable_before_the_worker_starts_ends_the_run_without_it(
+        self,
+    ) -> None:
+        """No worker process is started for a run that cannot be logged."""
+        rig = make_rig()
+        rig.guard.cause = "disk full"
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="the worker never started")
+        self.assertTrue(any("disk full" in note for note in report.notes), msg="and says why")
 
     def test_a_lost_launch_gives_launch_lost_and_cleans_up(self) -> None:
         """The worker never started: LAUNCH_LOST, proxy stopped, sandbox retired."""
