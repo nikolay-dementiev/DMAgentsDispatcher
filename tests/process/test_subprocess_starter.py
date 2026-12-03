@@ -223,6 +223,7 @@ class SubprocessStarterTests(HardTimeoutCase):
         self.assertEqual(process.stdout.readline().strip(), "got hello", msg="the text round trip")
         self.assertEqual(os.read(read_end, 100), b"through the inherited pipe", msg="the pipe")
         self.assertEqual(process.wait(10.0), 0, msg="the exit status")
+        self.assertEqual(process.wait(10.0), 0, msg="a second wait gives the same status")
         self.assertEqual(
             [r["action"] for r in self.records()],
             ["process.start", "process.started", "process.end"],
