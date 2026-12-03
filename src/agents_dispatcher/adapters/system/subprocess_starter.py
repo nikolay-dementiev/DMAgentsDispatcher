@@ -10,11 +10,13 @@ import os
 import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
-from agents_dispatcher.application.errors import ProcessStartError
+from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
     PipedProcess,
     ProcessLedger,
@@ -25,7 +27,6 @@ from agents_dispatcher.application.ports import (
 )
 from agents_dispatcher.domain.attribution import PROCESS_ID_ENV
 
-KILL_SIGNAL = 9
 WRITE_CHUNK = 65536
 
 
@@ -61,6 +62,7 @@ class SubprocessStarter:
                 stdin=subprocess.PIPE if spec.stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=True,
             )
         except OSError as error:
             message = f"{spec.argv[0]} could not be started: {error}"
@@ -68,18 +70,18 @@ class SubprocessStarter:
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
-            child.kill()
+            _kill_group(child)
             child.communicate()
             raise
         try:
             stdout, stderr = child.communicate(spec.stdin, timeout=spec.timeout_s)
         except subprocess.TimeoutExpired as error:
-            child.kill()
+            _kill_group(child)  # a grandchild would otherwise hold the pipes and outlive the run
             stdout, stderr = child.communicate()
-            self._end(spec, process_id, None, KILL_SIGNAL, began, stdout + stderr)
             message = f"{spec.argv[0]} did not end within {spec.timeout_s} seconds"
-            raise ProcessStartError(message) from error
-        self._end(spec, process_id, child.returncode, None, began, stdout + stderr)
+            lost = self._end_quietly(spec, process_id, None, signal.SIGKILL, began, stdout + stderr)
+            raise ProcessStartError(message + lost) from error
+        self._end_quietly(spec, process_id, child.returncode, None, began, stdout + stderr)
         return ProcessResult(child.returncode, stdout, stderr)
 
     def start_piped(self, spec: ProcessSpec) -> PipedProcess:
@@ -97,6 +99,8 @@ class SubprocessStarter:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",  # not the locale: the end record must describe what was written
+                errors="replace",
                 pass_fds=spec.pass_fds,
                 start_new_session=True,
             )
@@ -106,8 +110,7 @@ class SubprocessStarter:
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
-            child.kill()
-            child.wait()
+            _abandon(child)
             raise
         return _PipedChild(
             child,
@@ -138,28 +141,50 @@ class SubprocessStarter:
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
-            child.kill()
+            _abandon(child)
             raise
         return _DetachedChild(child)
+
+    def _end_quietly(  # noqa: PLR0913, PLR0917 - one value per member of the end record
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        returncode: int | None,
+        signal_number: int | None,
+        began: float,
+        output: bytes,
+    ) -> str:
+        """Write the end record of a child that already ran; return a text when it was lost.
+
+        The child's result is real whether or not the line about it could be written, so a log
+        fault here must not replace it. It goes to standard error, and a caller that has an error
+        of its own to raise appends the returned text to it.
+        """
+        try:
+            self._end(spec, process_id, returncode, signal_number, began, output)
+        except WorkLogError as error:
+            sys.stderr.write(f"the end of {spec.component} could not be recorded: {error}\n")
+            return f" (its end record could not be written: {error})"
+        return ""
 
     def _end(  # noqa: PLR0913, PLR0917 - one value per member of the end record
         self,
         spec: ProcessSpec,
         process_id: str,
         returncode: int | None,
-        signal: int | None,
+        signal_number: int | None,
         began: float,
         output: bytes,
     ) -> None:
         """Write the end record; a negative return code is the signal that ended the child."""
         exit_code = returncode
         if returncode is not None and returncode < 0:
-            exit_code, signal = None, -returncode
+            exit_code, signal_number = None, -returncode
         self._ledger.ended(
             spec,
             process_id,
             returncode=exit_code,
-            signal=signal,
+            signal=signal_number,
             duration_s=self._monotonic() - began,
             output=output,
         )
@@ -304,3 +329,19 @@ class _PipedChild:
         """Kill the whole group of the child."""
         with contextlib.suppress(ProcessLookupError):  # the group may have just ended
             os.killpg(self._child.pid, signal.SIGKILL)
+
+
+def _kill_group(child: "subprocess.Popen[Any]") -> None:
+    """Kill the child's whole process group; a group that has just ended is fine."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(child.pid, signal.SIGKILL)
+
+
+def _abandon(child: "subprocess.Popen[Any]") -> None:
+    """End a child that could not be recorded: kill its group, close its pipes and reap it."""
+    _kill_group(child)
+    for stream in (child.stdin, child.stdout, child.stderr):
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+    child.wait()

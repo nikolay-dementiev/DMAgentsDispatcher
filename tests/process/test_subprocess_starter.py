@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -10,6 +11,7 @@ import uuid
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
@@ -244,6 +246,88 @@ class SubprocessStarterTests(HardTimeoutCase):
         self.assertEqual(len(ends), 1, msg="one end record")
         self.assertEqual(ends[0]["result"]["signal"], 9, msg="the signal is recorded")
         process.stdout.close()
+
+    def test_a_timed_out_run_ends_the_whole_group_of_the_child_not_only_the_child(self) -> None:
+        """A grandchild that holds on after the child is killed is a process nobody owns."""
+        pidfile = self.root / "grandchild.pid"
+        script = f"sleep 300 & echo $! > {pidfile}; wait"
+        spec = ProcessSpec("probe", ("/bin/sh", "-c", script), timeout_s=1.5)
+        with self.assertRaises(ProcessStartError, msg="the time ran out"):
+            self.starter.run(spec)
+        grandchild = int(pidfile.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        os.kill(grandchild, 9)
+        self.fail("the grandchild was still alive after the run timed out")
+
+    def test_the_output_of_a_piped_child_is_read_as_utf_8_whatever_the_locale(self) -> None:
+        """The end record describes what the child wrote; a locale must not change the reading."""
+        real = subprocess.Popen
+        seen: list[dict[str, Any]] = []
+
+        def spy(*args: Any, **kwargs: Any) -> "subprocess.Popen[str]":  # noqa: ANN401
+            seen.append(kwargs)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(subprocess, "Popen", spy):
+            child = self.starter.start_piped(ProcessSpec("probe", (sys.executable, "-c", "pass")))
+        child.wait(10)
+        self.assertEqual(seen[0].get("encoding"), "utf-8", msg="the encoding is named")
+        self.assertEqual(seen[0].get("errors"), "replace", msg="bad bytes do not raise")
+
+
+class EndRecordFaultTests(HardTimeoutCase):
+    """A log that dies after the child ran must not discard what the child produced."""
+
+    def setUp(self) -> None:
+        """Make a starter whose ledger writes the start but cannot write an end."""
+        super().setUp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        table = LibprocProcessTable()
+        log = WorkLog(str(Path(scratch.name) / "logs"), UTC, 1048576, lambda: NOW, IDENTITY)
+        ledger = WorkLogProcessLedger(
+            log, argv_element_bytes=512, excerpt_bytes=64, redaction_patterns=()
+        )
+
+        class NoEnd:
+            """Delegates to the real ledger, except that the end cannot be written."""
+
+            def __init__(self, ledger: Any) -> None:  # noqa: ANN401
+                self._ledger = ledger
+
+            def __getattr__(self, name: str) -> Any:  # noqa: ANN401
+                return getattr(self._ledger, name)
+
+            def ended(self, *_args: Any, **_kwargs: Any) -> None:  # noqa: ANN401
+                message = "the log is full"
+                raise WorkLogError(message)
+
+        self.starter = SubprocessStarter(
+            NoEnd(ledger),
+            new_process_id=lambda: str(uuid.uuid4()),
+            start_time_of=lambda pid: start_time_of(table, pid),
+            monotonic=time.monotonic,
+        )
+
+    def test_a_result_is_returned_when_only_its_end_record_could_not_be_written(self) -> None:
+        """The child ran and produced a result; losing a line about it must not lose the result."""
+        result = self.starter.run(ProcessSpec("probe", (sys.executable, "-c", "print('done')")))
+        self.assertEqual(result.returncode, 0, msg="the status survives")
+        self.assertEqual(result.stdout.strip(), b"done", msg="the output survives")
+
+    def test_a_timeout_stays_a_timeout_when_its_end_record_could_not_be_written(self) -> None:
+        """The caller must see why the run ended, not the log fault that came after."""
+        spec = ProcessSpec(
+            "probe", (sys.executable, "-c", "import time; time.sleep(300)"), timeout_s=0.5
+        )
+        with self.assertRaises(ProcessStartError, msg="the time ran out"):
+            self.starter.run(spec)
 
 
 if __name__ == "__main__":
