@@ -394,6 +394,10 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     return code
 
 
+# `list` and `config` promise to create nothing on an account that never ran a command.
+UNLOGGED_COMMANDS = frozenset({"list", "config"})
+
+
 def _command_name(arguments: argparse.Namespace) -> str:
     """Return the command with its subcommand, as a person typed it."""
     parts = [arguments.command]
@@ -408,7 +412,7 @@ def _record_action(
     actions: ActionLog | None, arguments: argparse.Namespace, code: int, stderr: TextIO
 ) -> None:
     """Record that the command ran; a record that is lost is told, and the answer stands."""
-    if actions is None:
+    if actions is None or arguments.command in UNLOGGED_COMMANDS:
         return
     data: dict[str, object] = {"command": _command_name(arguments), "exit_code": code}
     run_id = getattr(arguments, "run_id", None)

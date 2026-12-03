@@ -231,7 +231,7 @@ and an excerpt of at most `logging.excerpt_bytes` bytes from which text matching
 What is recorded today: every routing decision, started or not, written before anything is
 created (`route.decision`); every look of the account inspector (`inspection.look`: the provider,
 the kind of look, its outcome and each proxy decision as `host:port=allow` or `=refuse`, never the
-account itself); every command that ran (`cli.command`: the command, the run id and the exit code);
+account itself); every command that ran except `list` and `config`, which create nothing (`cli.command`: the command, the run id and the exit code);
 the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
 server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
 rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
