@@ -64,7 +64,8 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
   again. `--state`, `--provider` and `--task` (a task type) narrow it and combine; `--limit` is
   `public.list_default_items` (20) when absent and at most `public.list_max_items` (200).
   `truncated` in the object says that older runs exist. It only reads the store: it creates no
-  file and works on an account that has never run anything.
+  store and works on an account that has never run anything; like every command it writes its
+  record to the work log.
 - `config init` writes the optional settings file of the account, `settings.toml`, with every
   setting present as a commented-out line, so the file changes nothing until a line is edited.
   It never overwrites: when a file exists the command fails and names it. The file and the
@@ -231,7 +232,7 @@ and an excerpt of at most `logging.excerpt_bytes` bytes from which text matching
 What is recorded today: every routing decision, started or not, written before anything is
 created (`route.decision`); every look of the account inspector (`inspection.look`: the provider,
 the kind of look, its outcome and each proxy decision as `host:port=allow` or `=refuse`, never the
-account itself); every command that ran except `list` and `config`, which create nothing (`cli.command`: the command, the run id and the exit code);
+account itself); every command that ran, `list` and `config` included (`cli.command`: the command, the run id and the exit code);
 the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
 server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
 rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
