@@ -148,7 +148,8 @@ class SupervisorCase(HardTimeoutCase):
         """Return the text of every note the supervisor wrote to the run's own file."""
         path = self.root / "state" / "logs" / "runs" / self.run_id.value / "run.log"
         records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        return "\n".join(str(record["data"]["text"]) for record in records)
+        notes = [record for record in records if record["action"] == "supervisor.note"]
+        return "\n".join(str(record["data"]["text"]) for record in notes)
 
 
 class SupervisorRunTests(SupervisorCase):
