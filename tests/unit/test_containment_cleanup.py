@@ -239,10 +239,6 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(result.unreadable, (), "not listed")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ObserverTests(unittest.TestCase):
     """What the cleanup tells the log about the processes it looks at and signals."""
 
@@ -298,3 +294,7 @@ class RefusalTests(unittest.TestCase):
         )
         self.assertEqual(world.signals, [], msg="a refused process is never signalled")
         self.assertGreater(result.rounds, 1, msg="and the cleanup looked more than once")
+
+
+if __name__ == "__main__":
+    unittest.main()

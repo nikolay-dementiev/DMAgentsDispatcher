@@ -91,8 +91,8 @@ allow_write_tasks = ["implement"]
 directory = "@state/logs"
 # The least important record that is written: debug, info, warning or error.
 level = "info"
-# The longest excerpt of a process output a record holds, in UTF-8 bytes. It applies to the
-# process records, which a later version writes.
+# The longest excerpt a record holds, in UTF-8 bytes: of a process output, of a tool call's
+# detail, name and result.
 excerpt_bytes = 4096
 # One argument of a process record longer than this many bytes is cut and its size is noted.
 argv_element_bytes = 512
