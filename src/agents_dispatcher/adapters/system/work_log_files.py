@@ -8,11 +8,15 @@ exists keeps its mode.
 import contextlib
 import os
 import stat
+import threading
 from datetime import datetime, tzinfo
 from pathlib import Path
 
 from agents_dispatcher.application.errors import WorkLogError
 
+# Threads of one process (the MCP server has several) must not rotate one file at once. Other
+# processes are not covered: a name another process took first means that process rotated.
+_APPEND_LOCK = threading.Lock()
 FOLDER_MODE = 0o700
 FILE_MODE = 0o600
 RUNS_FOLDER = "runs"
@@ -29,21 +33,27 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
         raise WorkLogError(message)
     data = f"{line}\n".encode()
     try:
-        _ensure_folders(path.parent, root)
-        _rotate_if_needed(path, len(data), rotate_bytes)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
-        descriptor = os.open(path, flags, FILE_MODE)
-        try:
-            _require_own_file(descriptor, path)
-            written = 0
-            while written < len(data):
-                written += os.write(descriptor, data[written:])
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        with _APPEND_LOCK:
+            _write_locked(path, data, root, rotate_bytes)
     except OSError as error:
         message = f"cannot write the work log {path}: {error}"
         raise WorkLogError(message) from error
+
+
+def _write_locked(path: Path, data: bytes, root: Path, rotate_bytes: int) -> None:
+    """Make the folders, rotate if the record would pass the bound, then append it."""
+    _ensure_folders(path.parent, root)
+    _rotate_if_needed(path, len(data), rotate_bytes)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    descriptor = os.open(path, flags, FILE_MODE)
+    try:
+        _require_own_file(descriptor, path)
+        written = 0
+        while written < len(data):
+            written += os.write(descriptor, data[written:])
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _require_own_file(descriptor: int, path: Path) -> None:
