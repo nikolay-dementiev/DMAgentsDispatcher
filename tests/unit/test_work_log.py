@@ -7,8 +7,14 @@ import unittest
 from datetime import UTC
 from pathlib import Path
 
-from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
+from agents_dispatcher.adapters.system.log_record import (
+    RecordExec,
+    RecordKind,
+    RecordLevel,
+    RecordResult,
+)
 from agents_dispatcher.adapters.system.work_log import (
+    FailurePolicy,
     LogIdentity,
     RunNotes,
     WorkLog,
@@ -134,6 +140,50 @@ class WorkLogTests(unittest.TestCase):
             {"text": "key [redacted]", "list": ["a [redacted]"], "n": 1},
             msg="redacted, other values kept",
         )
+
+    def test_the_executed_part_and_the_result_are_written_and_the_argv_is_redacted(self) -> None:
+        """A process record carries what ran and how it ended; a secret in argv is masked."""
+        log = WorkLog(
+            str(self.folder),
+            UTC,
+            ROTATE_BYTES,
+            lambda: NOW,
+            IDENTITY,
+            redaction_patterns=(r"sk-[A-Za-z0-9]{10,}",),
+        )
+        log.write(
+            RecordKind.PROCESS_START,
+            RecordLevel.INFO,
+            "git",
+            "process.git",
+            exec_part=RecordExec(("git", "--token=sk-ABCDEFGHIJKL1234"), "/work", ("HOME", "PATH")),
+            result=RecordResult(0, None, 1.5, 3, "ab" * 32, "ok"),
+        )
+        (record,) = self.lines(self.folder / "agentsd-2026-12-02.log")
+        self.assertEqual(
+            record["exec"],
+            {"argv": ["git", "--token=[redacted]"], "cwd": "/work", "env_names": ["HOME", "PATH"]},
+            msg="what ran, with the secret masked",
+        )
+        self.assertEqual(record["result"]["exit_code"], 0, msg="the result is written")  # type: ignore[index]
+
+    def test_a_record_that_may_not_be_held_is_an_error_under_buffered_active(self) -> None:
+        """A process start is never held in the outbox: no record, no process."""
+        scratch = Path(self.folder).parent
+        log = WorkLog(
+            str(scratch / "blocked"),
+            UTC,
+            ROTATE_BYTES,
+            lambda: NOW,
+            IDENTITY,
+            policy=FailurePolicy("buffered_active", outbox_directory=str(scratch / "outbox")),
+        )
+        (scratch / "blocked").write_text("a file where the folder should be", encoding="utf-8")
+        with self.assertRaises(WorkLogError, msg="refused, not held"):
+            log.write(
+                RecordKind.PROCESS_START, RecordLevel.INFO, "x", "y", run_id="run-1", hold=False
+            )
+        self.assertFalse((scratch / "outbox").exists(), msg="nothing was held")
 
     def test_a_record_below_the_configured_level_is_not_written(self) -> None:
         """`logging.level` decides what is written."""
