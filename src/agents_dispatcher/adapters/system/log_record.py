@@ -130,7 +130,7 @@ def build_record(  # noqa: PLR0913 - the members of a record are what the format
         "result": None if result is None else result.as_object(),
         "data": {} if data is None else dict(data),
     }
-    return json.dumps(record, separators=(",", ":"))
+    return json.dumps(record, separators=(",", ":"), allow_nan=False)
 
 
 def _utc(now_s: float) -> str:

@@ -22,6 +22,12 @@ def compile_patterns(patterns: Sequence[str]) -> tuple[re.Pattern[str], ...]:
         except re.error as error:
             message = f"redaction pattern {pattern!r} is not a regular expression: {error}"
             raise ValueError(message) from error
+    for pattern, expression in zip(patterns, compiled, strict=True):
+        if expression.search("") is not None:
+            message = (
+                f"redaction pattern {pattern!r} matches the empty text and would mark every gap"
+            )
+            raise ValueError(message)
     return tuple(compiled)
 
 

@@ -8,12 +8,14 @@ that fails raises `WorkLogError`; what a caller does about it is its own policy.
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
+from agents_dispatcher.adapters.system.log_excerpt import REDACTED, compile_patterns
 from agents_dispatcher.adapters.system.log_record import (
     RecordAuthor,
     RecordKind,
@@ -21,9 +23,12 @@ from agents_dispatcher.adapters.system.log_record import (
     build_record,
 )
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
-from agents_dispatcher.adapters.system.work_log_files import DailyLogFile, RunLogFile
+from agents_dispatcher.adapters.system.work_log_files import DailyLogFile, RunLogFile, check_run_id
+from agents_dispatcher.application.errors import WorkLogError
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.domain.process import ProcessBasics
+
+_LEVEL_ORDER = (RecordLevel.DEBUG, RecordLevel.INFO, RecordLevel.WARNING, RecordLevel.ERROR)
 
 
 @dataclass(frozen=True)
@@ -55,14 +60,23 @@ class WorkLog:
         rotate_bytes: int,
         clock: Callable[[], float],
         identity: LogIdentity,
+        *,
+        level: str = "info",
+        redaction_patterns: Sequence[str] = (),
     ) -> None:
-        """Remember where the files are and who is writing; nothing is created yet."""
+        """Remember where the files are and who is writing; nothing is created yet.
+
+        A record below `level` is not written. Text matching a redaction pattern is replaced in
+        every string of a record's data.
+        """
         self._directory = directory
         self._zone = zone
         self._rotate_bytes = rotate_bytes
         self._clock = clock
         self._identity = identity
         self._daily = DailyLogFile(directory, zone, rotate_bytes)
+        self._minimum = _LEVEL_ORDER.index(RecordLevel(level))
+        self._patterns = compile_patterns(redaction_patterns)
 
     def write(  # noqa: PLR0913 - the parts of a record are what the format names
         self,
@@ -76,7 +90,15 @@ class WorkLog:
         model: str | None = None,
         data: Mapping[str, object] | None = None,
     ) -> None:
-        """Write one record; raise `WorkLogError` when a file cannot be written."""
+        """Write one record; raise `WorkLogError` when it cannot be built or a file is unwritable.
+
+        Everything that can be refused is checked before the first file is touched, so a refused
+        record is never half written.
+        """
+        if _LEVEL_ORDER.index(level) < self._minimum:
+            return
+        if run_id is not None:
+            check_run_id(run_id)
         now = self._clock()
         author = RecordAuthor(
             component=component,
@@ -89,18 +111,34 @@ class WorkLog:
             model=model,
             caller=self._identity.caller,
         )
-        line = build_record(
-            now_s=now,
-            zone=self._zone,
-            kind=kind,
-            level=level,
-            author=author,
-            action=action,
-            data=data,
-        )
+        try:
+            line = build_record(
+                now_s=now,
+                zone=self._zone,
+                kind=kind,
+                level=level,
+                author=author,
+                action=action,
+                data=self._redacted(data),
+            )
+        except (TypeError, ValueError) as error:
+            message = f"cannot write the work log record {action!r}: {error}"
+            raise WorkLogError(message) from error
         self._daily.append(line, now)
         if run_id is not None:
             RunLogFile(self._directory, run_id, self._rotate_bytes).append(line)
+
+    def _redacted(self, value: object) -> Any:  # noqa: ANN401 - a JSON-shaped value of any depth
+        """Return `value` with every pattern replaced in every string, at every depth."""
+        if isinstance(value, str):
+            for pattern in self._patterns:
+                value = pattern.sub(REDACTED, value)
+            return value
+        if isinstance(value, Mapping):
+            return {key: self._redacted(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._redacted(item) for item in value]
+        return value
 
 
 class RunNotes:
@@ -140,4 +178,6 @@ def work_log_for(settings: Settings, *, caller: str | None = None) -> WorkLog:
         settings.logging_rotate_bytes,
         time.time,
         current_identity(caller),
+        level=settings.logging_level,
+        redaction_patterns=settings.logging_redaction_patterns,
     )

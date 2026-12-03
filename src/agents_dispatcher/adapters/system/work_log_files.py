@@ -34,6 +34,7 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
         descriptor = os.open(path, flags, FILE_MODE)
         try:
+            _require_own_file(descriptor, path)
             written = 0
             while written < len(data):
                 written += os.write(descriptor, data[written:])
@@ -43,6 +44,14 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
     except OSError as error:
         message = f"cannot write the work log {path}: {error}"
         raise WorkLogError(message) from error
+
+
+def _require_own_file(descriptor: int, path: Path) -> None:
+    """Refuse a file that has a second name or another owner: a record must land in our own file."""
+    status = os.fstat(descriptor)
+    if status.st_nlink != 1 or status.st_uid != os.geteuid():
+        message = f"{path} has another name or another owner than this SDK"
+        raise OSError(message)
 
 
 def rotated(path: Path, number: int) -> Path:
@@ -74,10 +83,11 @@ def _rotate_if_needed(path: Path, incoming: int, rotate_bytes: int) -> None:
 def _move(source: Path, target: Path) -> None:
     """Rename `source` to `target` without replacing a file that is already there."""
     try:
-        os.link(source, target)
+        os.link(source, target, follow_symlinks=False)
     except (FileExistsError, FileNotFoundError):
         return
-    source.unlink()
+    with contextlib.suppress(FileNotFoundError):
+        source.unlink()
 
 
 def _ensure_folders(folder: Path, root: Path) -> None:
@@ -95,6 +105,13 @@ def _ensure_folders(folder: Path, root: Path) -> None:
         if not stat.S_ISDIR(os.lstat(current).st_mode):
             message = f"{current} is not a folder this SDK made"
             raise OSError(message)
+
+
+def check_run_id(run_id: str) -> None:
+    """Refuse an id that could name anything but one folder directly below `runs`."""
+    if not run_id or run_id in {".", ".."} or "/" in run_id or "\x00" in run_id:
+        message = f"cannot write the work log of run {run_id!r}: not a run id"
+        raise WorkLogError(message)
 
 
 class DailyLogFile:
@@ -131,13 +148,6 @@ class RunLogFile:
 
     def append(self, line: str) -> None:
         """Write one record into the run's file."""
-        if (
-            not self._run_id
-            or self._run_id in {".", ".."}
-            or "/" in self._run_id
-            or "\x00" in self._run_id
-        ):
-            message = f"cannot write the work log of run {self._run_id!r}: not a run id"
-            raise WorkLogError(message)
+        check_run_id(self._run_id)
         path = self._directory / RUNS_FOLDER / self._run_id / RUN_FILE
         append_line(path, line, self._directory, self._rotate_bytes)

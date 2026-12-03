@@ -162,7 +162,6 @@ class FileMcpLog:
                         "mcp.log_gap",
                         data={"lost": self._lost},
                     )
-                    self._lost = 0
                 write_record(
                     self._log,
                     RecordKind.ACTION,
@@ -171,6 +170,7 @@ class FileMcpLog:
                     "mcp.event",
                     data={"event": event, "detail": detail},
                 )
+                self._lost = 0
             except DecisionLogError as error:
                 self._lost += 1
                 if self._lost == 1:
