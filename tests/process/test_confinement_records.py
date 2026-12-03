@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import textwrap
+import time
 import uuid
 from datetime import UTC
 from pathlib import Path
@@ -126,3 +127,42 @@ class ConfinementRecordsTests(ConfinementCase):
         with self.assertRaises(WorkLogError, msg="refused"):
             self.execute(f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x')")
         self.assertFalse(marker.exists(), msg="the worker never ran")
+
+
+class OutputSinkTests(ConfinementCase):
+    """The output of the worker reaches the sink while the worker still runs."""
+
+    def test_the_sink_gets_the_output_as_it_grows_and_all_of_it_by_the_end(self) -> None:
+        """The first line is delivered long before the worker ends; nothing is lost or doubled."""
+        arrivals: list[tuple[float, str]] = []
+
+        def sink(text: str) -> None:
+            arrivals.append((time.monotonic(), text))
+
+        outcome = self.execute(
+            """
+            import sys, time
+            print("first", flush=True)
+            time.sleep(1.5)
+            print("second", flush=True)
+            """,
+            sink=sink,
+        )
+        self.assertEqual(
+            "".join(text for _when, text in arrivals), outcome.stdout, msg="the same text, once"
+        )
+        first = next(when for when, text in arrivals if "first" in text)
+        last = arrivals[-1][0]
+        self.assertGreater(last - first, 1.0, msg="the first line came while the worker slept")
+
+    def test_a_sink_that_cannot_write_is_noted_and_the_run_goes_on(self) -> None:
+        """A log fault after the start never ends the worker; it is said in the supervisor notes."""
+
+        def broken(_text: str) -> None:
+            message = "the log is full"
+            raise WorkLogError(message)
+
+        outcome = self.execute('print("hello")', sink=broken)
+        self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
+        note = (self.sandbox / "logs" / "supervisor.txt").read_text(encoding="utf-8")
+        self.assertIn("the log is full", note, msg="the fault is in the supervisor notes")

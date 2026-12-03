@@ -19,6 +19,7 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskReading, DiskWatch
+from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.protection import never_signalled
 from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProfileInputs,
@@ -60,6 +61,7 @@ PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 SHIM_EXIT_MARGIN_S = 2.0
 CAPTURED_LOGS = ("stdout.txt", "stderr.txt")
+TAIL_CHUNK_BYTES = 1_048_576  # one look at the output of the worker reads at most this much
 STARTED_PREFIX = "STARTED "
 PS_PREFIX = "PS "
 PS_FIELDS = 3
@@ -133,6 +135,7 @@ class _Meters:
     observer: RunObserver
     disk: DiskWatch
     logs: Path
+    tail: OutputTail
 
 
 @dataclass(frozen=True)
@@ -212,15 +215,17 @@ class SeatbeltConfinement:
         observer = RunObserver(self._census, self._clock, self._config.observation, facts)
         disk = DiskWatch(self._disk_walk, self._clock, self._config.walk, facts.roots)
         disk.start()
+        tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
         end = _WatchEnd()  # replaced when the watch ends; an error leaves it as it is
         try:
             on_started(self._shim_identity(shim.pid, logs))
             end = self._watch(
-                shim, limits, _Meters(observer, disk, logs), should_stop, launched.worker
+                shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
             )
         finally:
             disk.stop()
             self._stop(launched, logs)
+            self._follow(tail, logs, everything=True)
             self._worker_ended(launched.worker, end, logs)
         cleanup = ContainmentCleanup(
             self._census, self._signaller, self._sleeper, self._config.observation
@@ -366,6 +371,17 @@ class SeatbeltConfinement:
         with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
             handle.write(f"a process record could not be written: {error}\n")
 
+    def _follow(self, tail: OutputTail, logs: Path, *, everything: bool) -> None:
+        """Hand the new output of the worker to its sink; a log fault is noted, never raised."""
+        try:
+            if everything:
+                tail.drain()
+            else:
+                tail.pump()
+        except WorkLogError as error:
+            with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+                handle.write(f"a tool call record could not be written: {error}\n")
+
     def _worker_started(self, worker: _Worker, pid: int, logs: Path) -> None:
         """Write the worker's pid and start time once the shim has reported its pid."""
         reading = self._table.basics(pid)
@@ -423,6 +439,7 @@ class SeatbeltConfinement:
                 if not line:
                     message = "the launcher shim ended without reporting"
                     raise LaunchError(message)
+            self._follow(meters.tail, meters.logs, everything=False)
             breach = self._breach(started, limits, meters)
             if breach is not None:
                 return breach
