@@ -17,6 +17,7 @@ from agents_dispatcher.application.errors import (
     StartInterruptedError,
     StorageFullError,
     UnknownTaskTypeError,
+    WorkLogError,
     WorkspaceNotGitError,
     WriteTaskNotAllowedError,
 )
@@ -507,6 +508,18 @@ class LaunchLostTests(_AfterTheAccept):
         assert isinstance(failure, LaunchLostError)  # noqa: S101 - narrows the type
         self.assertEqual(rig.sleeper.calls, [], msg="no wait")
         self.assertIn("no such file", str(failure), msg="the cause is kept")
+        self.assertEqual(rig.book.reasons[RUN_ID], TerminalReason.LAUNCH_LOST, msg="closed")
+
+    def test_a_start_record_that_cannot_be_written_ends_the_run_as_lost_naming_the_log(
+        self,
+    ) -> None:
+        """No process was started, so the run is not left waiting to be claimed."""
+        rig = make_rig()
+        rig.launcher.work_log_error = WorkLogError("the work log folder cannot be written")
+        failure = self.failure_of(rig)
+        assert isinstance(failure, LaunchLostError)  # noqa: S101 - narrows the type
+        self.assertEqual(rig.sleeper.calls, [], msg="no wait")
+        self.assertIn("work log", str(failure), msg="the cause names the log")
         self.assertEqual(rig.book.reasons[RUN_ID], TerminalReason.LAUNCH_LOST, msg="closed")
 
     def test_a_supervisor_that_claims_at_the_last_moment_wins(self) -> None:
