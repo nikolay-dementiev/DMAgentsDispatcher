@@ -2,6 +2,7 @@
 
 import stat
 import tempfile
+import threading
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -118,6 +119,32 @@ class RotationTests(unittest.TestCase):
         self.assertTrue((self.folder / f"{DAY}.1.log").is_symlink(), msg="the link moved whole")
         self.assertEqual(target.read_text(encoding="utf-8"), "mine\n", msg="the target is intact")
         self.assertEqual(self.text(f"{DAY}.log"), "a" * 9 + "\n", msg="a fresh file was started")
+
+    def test_threads_that_write_and_rotate_together_lose_no_record(self) -> None:
+        """The MCP server writes from several threads into one file with a small bound."""
+        log = DailyLogFile(str(self.folder), UTC, 200)
+        errors: list[Exception] = []
+
+        def work(letter: str) -> None:
+            for number in range(40):
+                try:
+                    log.append(f"{letter}{number:03d}", NOW)
+                except Exception as error:  # noqa: BLE001 - collected for the assertion
+                    errors.append(error)
+
+        threads = [threading.Thread(target=work, args=(letter,)) for letter in "abcdefgh"]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        written = sorted(
+            line
+            for path in self.folder.iterdir()
+            for line in path.read_text(encoding="utf-8").splitlines()
+        )
+        expected = sorted(f"{letter}{number:03d}" for letter in "abcdefgh" for number in range(40))
+        self.assertEqual(errors, [], msg="no write failed")
+        self.assertEqual(written, expected, msg="every record is in some file, once")
 
 
 if __name__ == "__main__":
