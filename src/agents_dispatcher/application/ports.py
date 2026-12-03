@@ -689,6 +689,42 @@ class Sleeper(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Sighting:
+    """One process of a run that a cleanup round saw, and why it belongs to the run."""
+
+    pid: int
+    ppid: int
+    pgid: int
+    start_time: float
+    sources: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A logged process that the cleanup would not signal, and the reason."""
+
+    pid: int
+    start_time: float | None
+    reason: str
+
+
+class CleanupObserver(Protocol):
+    """Tells the work log what a cleanup looked at and what it signalled."""
+
+    def looked(self, marker: str, round_number: int, sightings: Sequence[Sighting]) -> None:
+        """Write one observation per sighting; `DecisionLogError` when one cannot be written."""
+        ...
+
+    def signalled(self, marker: str, key: ProcessKey, signal: str, result: "SignalResult") -> None:
+        """Write one signal and what came of it."""
+        ...
+
+    def refused(self, marker: str, refusal: Refusal) -> None:
+        """Write that a logged process was not signalled, and why."""
+        ...
+
+
 class SignalResult(Enum):
     """What came of a signal to one identified process."""
 

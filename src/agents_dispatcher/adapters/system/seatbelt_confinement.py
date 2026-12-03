@@ -34,6 +34,7 @@ from agents_dispatcher.application.containment import (
 )
 from agents_dispatcher.application.errors import LaunchError, ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
+    CleanupObserver,
     Clock,
     DiskWalk,
     EgressEndpoint,
@@ -176,6 +177,7 @@ class SeatbeltConfinement:
         starter: ProcessStarter,
         ledger: ProcessLedger,
         new_process_id: Callable[[], str],
+        observer: CleanupObserver,
     ) -> None:
         """Keep the settings and the collaborators.
 
@@ -190,6 +192,7 @@ class SeatbeltConfinement:
         self._sleeper = sleeper
         self._disk_walk = disk_walk
         self._protected = protected
+        self._observer = observer
         self._starter = starter
         self._ledger = ledger
         self._new_process_id = new_process_id
@@ -228,9 +231,10 @@ class SeatbeltConfinement:
             self._follow(tail, logs, everything=True)
             self._worker_ended(launched.worker, end, logs)
         cleanup = ContainmentCleanup(
-            self._census, self._signaller, self._sleeper, self._config.observation
+            self._census, self._signaller, self._sleeper, self._config.observation, self._observer
         )
         result = cleanup.run(replace(facts, remembered=observer.remembered))
+        self._note_cleanup_faults(logs, result.log_faults)
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
@@ -370,6 +374,15 @@ class SeatbeltConfinement:
         """Say in the run's supervisor notes that a process record could not be written."""
         with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
             handle.write(f"a process record could not be written: {error}\n")
+
+    @staticmethod
+    def _note_cleanup_faults(logs: Path, faults: tuple[str, ...]) -> None:
+        """Say in the run's supervisor notes which records of the cleanup were not written."""
+        if not faults:
+            return
+        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+            for fault in faults:
+                handle.write(f"a cleanup record could not be written: {fault}\n")
 
     def _follow(self, tail: OutputTail, logs: Path, *, everything: bool) -> None:
         """Hand the new output of the worker to its sink; a log fault is noted, never raised."""

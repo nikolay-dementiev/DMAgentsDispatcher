@@ -13,7 +13,11 @@ from agents_dispatcher.adapters.system.account_observers import (
 from agents_dispatcher.adapters.system.claude_worker import ClaudeCodeWorker
 from agents_dispatcher.adapters.system.codex_account import BOUND_BUCKET, CodexAccountDialogue
 from agents_dispatcher.adapters.system.codex_worker import CodexWorker
-from agents_dispatcher.adapters.system.decision_log import FileInspectionLog, FileResidualLog
+from agents_dispatcher.adapters.system.decision_log import (
+    FileCleanupObserver,
+    FileInspectionLog,
+    FileResidualLog,
+)
 from agents_dispatcher.adapters.system.detached_launcher import DetachedLauncherConfig
 from agents_dispatcher.adapters.system.egress_proxy import ConnectAllowlistProxy, ProxyConfig
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
@@ -143,6 +147,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
             starter=starter,
             ledger=build_process_ledger(settings, work_log),
             new_process_id=new_process_id,
+            observer=FileCleanupObserver(work_log),
         ),
         store=store,
         clock=clock,
@@ -346,6 +351,7 @@ def _inspector(  # noqa: PLR0913, PLR0917 - the composition root wires exactly t
         starter=starter,
         ledger=build_process_ledger(settings, work_log),
         new_process_id=new_process_id,
+        observer=FileCleanupObserver(work_log),
     )
     return ConfinedLoginInspector(
         confinement=confinement,

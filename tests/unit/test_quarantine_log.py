@@ -5,9 +5,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agents_dispatcher.adapters.system.decision_log import FileQuarantineLog, FileResidualLog
+from agents_dispatcher.adapters.system.decision_log import (
+    FileCleanupObserver,
+    FileQuarantineLog,
+    FileResidualLog,
+)
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.application.errors import DecisionLogError
+from agents_dispatcher.application.ports import Refusal, Sighting, SignalResult
+from agents_dispatcher.domain.process import ProcessKey
 from tests.support.run_spies import RUN_ID
 from tests.support.work_log import make_work_log, read_records
 
@@ -117,3 +123,72 @@ class TimestampTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CleanupObserverLogTests(unittest.TestCase):
+    """What the reaper writes about the processes of a run and the signals it sends."""
+
+    def setUp(self) -> None:
+        """Create a private place for the log folder."""
+        self._root = tempfile.TemporaryDirectory()
+        self.addCleanup(self._root.cleanup)
+        self.folder = Path(self._root.name) / "logs"
+        self.observer = FileCleanupObserver(make_work_log(self.folder))
+
+    def test_a_sighting_is_one_observation_with_the_identity_and_the_reasons(self) -> None:
+        """A reader can tell which process it was, and why the run was held to answer for it."""
+        self.observer.looked(
+            RUN_ID.value,
+            2,
+            [Sighting(pid=4200, ppid=4101, pgid=4101, start_time=12.5, sources=("group", "path"))],
+        )
+        (record,) = read_records(self.folder)
+        self.assertEqual(record["kind"], "observation", msg="the kind")
+        self.assertEqual(record["action"], "reaper.observe", msg="the action")
+        self.assertEqual(record["author"]["run_id"], RUN_ID.value, msg="the run")  # type: ignore[index]
+        self.assertEqual(
+            record["data"],
+            {
+                "round": 2,
+                "pid": 4200,
+                "ppid": 4101,
+                "pgid": 4101,
+                "start_time": 12.5,
+                "sources": ["group", "path"],
+            },
+            msg="the identity and the reasons",
+        )
+
+    def test_a_signal_names_the_process_the_signal_and_its_result(self) -> None:
+        """A denied signal is a warning; one that was sent is not."""
+        key = ProcessKey(4200, 12.5)
+        self.observer.signalled(RUN_ID.value, key, "kill", SignalResult.SENT)
+        self.observer.signalled(RUN_ID.value, key, "stop", SignalResult.DENIED)
+        sent, denied = read_records(self.folder)
+        self.assertEqual(
+            sent["data"],
+            {"pid": 4200, "start_time": 12.5, "signal": "kill", "result": "SENT"},
+            msg="what was sent",
+        )
+        self.assertEqual(
+            (sent["level"], denied["level"]), ("info", "warning"), msg="levels by outcome"
+        )
+
+    def test_a_refusal_gives_the_reason(self) -> None:
+        """A process left alone is said to be left alone, with the part that did not match."""
+        self.observer.refused(RUN_ID.value, Refusal(pid=4200, start_time=None, reason="no boot id"))
+        (record,) = read_records(self.folder)
+        self.assertEqual(record["action"], "reaper.refused", msg="the action")
+        self.assertEqual(
+            record["data"],
+            {"pid": 4200, "start_time": None, "reason": "no boot id"},
+            msg="the reason",
+        )
+
+    def test_a_log_that_cannot_be_written_raises_the_log_error(self) -> None:
+        """The cleanup counts it as a fault; the log never hides it."""
+        blocker = Path(self._root.name) / "file"
+        blocker.write_text("x", encoding="utf-8")
+        broken = FileCleanupObserver(make_work_log(blocker / "logs"))
+        with self.assertRaises(DecisionLogError, msg="the failure surfaces"):
+            broken.signalled(RUN_ID.value, ProcessKey(1, 1.0), "stop", SignalResult.SENT)

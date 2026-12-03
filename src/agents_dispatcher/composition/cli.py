@@ -9,6 +9,7 @@ from agents_dispatcher.adapters.system.claude_provider import ClaudeCodeProvider
 from agents_dispatcher.adapters.system.claude_worker import DEFAULT_PATH
 from agents_dispatcher.adapters.system.codex_provider import CodexProvider
 from agents_dispatcher.adapters.system.decision_log import (
+    FileCleanupObserver,
     FileDecisionLog,
     FileQuarantineLog,
     FileResidualLog,
@@ -149,7 +150,11 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     status = RunStatus(reader=store, owner=owners, summary_bytes=settings.public_summary_bytes)
     table = LibprocProcessTable()
     cleanup = ContainmentCleanup(
-        LibprocCensus(table), OsSignaller(table), sleeper, settings.observation
+        LibprocCensus(table),
+        OsSignaller(table),
+        sleeper,
+        settings.observation,
+        FileCleanupObserver(work_log),
     ).run
     protected = live_run_identities(store)
     closer = OrphanSweeper(

@@ -19,6 +19,7 @@ from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.ports import DiskWalk, ProcessLedger, ProcessStarter, Signaller
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
 from agents_dispatcher.domain.process import ProcessKey
+from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.process_kit import NullLedger, plain_starter
 
 # Looks every 0.1 s and path looks every 0.2 s keep the real-process tests quick.
@@ -58,6 +59,7 @@ def real_cleanup(
         signaller if signaller is not None else OsSignaller(table),
         SystemSleeper(),
         FAST_OBSERVATION,
+        SpyCleanupObserver(),
     )
 
 
@@ -105,4 +107,5 @@ def real_confinement(  # noqa: PLR0913 - one keyword per thing a process test va
         starter=starter if starter is not None else plain_starter(),
         ledger=ledger if ledger is not None else NullLedger(),
         new_process_id=lambda: str(uuid.uuid4()),
+        observer=SpyCleanupObserver(),
     )

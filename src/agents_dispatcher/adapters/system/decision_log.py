@@ -6,11 +6,13 @@ error the caller sees; the MCP log alone shows it and goes on, so the server doe
 """
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
 from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
+from agents_dispatcher.application.ports import Refusal, Sighting, SignalResult
+from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.routing import (
     Decision,
     Evaluation,
@@ -255,4 +257,59 @@ class FileResidualLog:
             action,
             run_id=run_id.value,
             data=data,
+        )
+
+
+class FileCleanupObserver:
+    """Writes what a cleanup looked at and signalled: the reaper's account of a run."""
+
+    def __init__(self, log: RecordWriter) -> None:
+        """Remember the work log."""
+        self._log = log
+
+    def looked(self, marker: str, round_number: int, sightings: Sequence[Sighting]) -> None:
+        """Write one observation per process of the round; the first failure raises."""
+        for item in sightings:
+            self._write(
+                RecordLevel.INFO,
+                "reaper.observe",
+                marker,
+                {
+                    "round": round_number,
+                    "pid": item.pid,
+                    "ppid": item.ppid,
+                    "pgid": item.pgid,
+                    "start_time": item.start_time,
+                    "sources": list(item.sources),
+                },
+            )
+
+    def signalled(self, marker: str, key: ProcessKey, signal: str, result: SignalResult) -> None:
+        """Write one signal and what came of it; a refusal of the system is a warning."""
+        level = RecordLevel.WARNING if result is SignalResult.DENIED else RecordLevel.INFO
+        self._write(
+            level,
+            "reaper.signal",
+            marker,
+            {
+                "pid": key.pid,
+                "start_time": key.start_time,
+                "signal": signal,
+                "result": result.value,
+            },
+        )
+
+    def refused(self, marker: str, refusal: Refusal) -> None:
+        """Write that a logged process was left alone, and why."""
+        self._write(
+            RecordLevel.WARNING,
+            "reaper.refused",
+            marker,
+            {"pid": refusal.pid, "start_time": refusal.start_time, "reason": refusal.reason},
+        )
+
+    def _write(self, level: RecordLevel, action: str, marker: str, data: dict[str, object]) -> None:
+        """Write one observation of the reaper about the run `marker` names."""
+        write_record(
+            self._log, RecordKind.OBSERVATION, level, "reaper", action, run_id=marker, data=data
         )

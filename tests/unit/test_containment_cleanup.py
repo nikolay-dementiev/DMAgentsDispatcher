@@ -6,6 +6,7 @@ from agents_dispatcher.application.containment import CleanupVerdict, Containmen
 from agents_dispatcher.application.settings import ObservationSettings
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
+from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.clock import FakeClock
 from tests.support.fake_world import FakeProcess, FakeWorld
 from tests.support.run_book import FakeSleeper
@@ -46,10 +47,22 @@ def straggler(pid: int, *, forks: bool = False, **flags: bool) -> FakeProcess:
 LATE = 300  # the pid of the process that appears while the stops are being sent
 
 
-def cleanup_over(world: FakeWorld, *, empty: int = 2, rounds: int = 8) -> ContainmentCleanup:
+def cleanup_over(
+    world: FakeWorld,
+    *,
+    empty: int = 2,
+    rounds: int = 8,
+    observer: SpyCleanupObserver | None = None,
+) -> ContainmentCleanup:
     """Build the cleanup over a fake world with a fake sleeper."""
     settings = ObservationSettings(1.0, 2.0, 2.0, 5.0, empty, rounds)
-    return ContainmentCleanup(world, world, FakeSleeper(FakeClock()), settings)
+    return ContainmentCleanup(
+        world,
+        world,
+        FakeSleeper(FakeClock()),
+        settings,
+        observer if observer is not None else SpyCleanupObserver(),
+    )
 
 
 class RoundsTests(unittest.TestCase):
@@ -226,3 +239,41 @@ class SafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ObserverTests(unittest.TestCase):
+    """What the cleanup tells the log about the processes it looks at and signals."""
+
+    def test_each_found_process_is_observed_in_each_round_with_its_identity(self) -> None:
+        """The pid, the parent, the group, the start time and the reasons are reported."""
+        world = FakeWorld()
+        world.add(straggler(200))
+        observer = SpyCleanupObserver()
+        cleanup_over(world, observer=observer).run(facts())
+        (marker, number, sighting) = observer.sightings[0]
+        self.assertEqual((marker, number), (MARKER, 1), msg="the run and the round")
+        self.assertEqual(
+            (sighting.pid, sighting.pgid, sighting.start_time, sighting.sources),
+            (200, 200, LATER, ("marker",)),
+            msg="who it is and why it belongs to the run",
+        )
+
+    def test_every_signal_is_reported_with_its_result_in_the_order_sent(self) -> None:
+        """A stop before a kill, each with what came of it."""
+        world = FakeWorld()
+        world.add(straggler(200))
+        observer = SpyCleanupObserver()
+        cleanup_over(world, observer=observer).run(facts())
+        self.assertEqual(
+            [(key.pid, signal, result.value) for _marker, key, signal, result in observer.signals],
+            [(200, "stop", "SENT"), (200, "kill", "SENT")],
+            msg="the signals of the round",
+        )
+
+    def test_a_log_that_cannot_be_written_never_stops_the_cleanup(self) -> None:
+        """The process is still ended, and the fault is in the result."""
+        world = FakeWorld()
+        world.add(straggler(200))
+        result = cleanup_over(world, observer=SpyCleanupObserver(broken=True)).run(facts())
+        self.assertEqual(world.signals, [("STOP", 200), ("KILL", 200)], msg="still signalled")
+        self.assertIn("the log is full", " ".join(result.log_faults), msg="the fault is reported")

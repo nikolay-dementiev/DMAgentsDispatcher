@@ -14,6 +14,7 @@ from agents_dispatcher.application.settings import ObservationSettings
 from agents_dispatcher.composition.wiring import live_run_identities
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import Limits, RunId, RunState, TerminalReason
+from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.clock import FakeClock
 from tests.support.fake_world import FakeProcess, FakeWorld
 from tests.support.routing import ROUTING
@@ -85,7 +86,11 @@ class ComposedCleanupTests(IdentityCase):
             key = ProcessKey(identity.pgid, identity.start_time_s or 0.0)
             world.add(FakeProcess(key=key, ppid=1, pgid=key.pid, cwd=sandbox))
         cleanup = ContainmentCleanup(
-            world, world, FakeSleeper(FakeClock()), ObservationSettings(1.0, 2.0, 2.0, 5.0, 2, 8)
+            world,
+            world,
+            FakeSleeper(FakeClock()),
+            ObservationSettings(1.0, 2.0, 2.0, 5.0, 2, 8),
+            SpyCleanupObserver(),
         )
         look = QuarantineLook(
             self.store,

@@ -7,18 +7,28 @@ them. The run counts as empty after `empty_rounds` consecutive complete looks th
 a look that could not read the whole table proves nothing and resets the count.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
 
+from agents_dispatcher.application.errors import DecisionLogError
 from agents_dispatcher.application.ports import (
+    CleanupObserver,
     Clock,
     ProcessCensus,
+    Sighting,
     Signaller,
     SignalResult,
     Sleeper,
 )
 from agents_dispatcher.application.settings import ObservationSettings
-from agents_dispatcher.domain.attribution import Attributed, Attribution, RunFacts, attribute
+from agents_dispatcher.domain.attribution import (
+    Attributed,
+    Attribution,
+    ProcessRow,
+    RunFacts,
+    attribute,
+)
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import Survivor
 
@@ -43,6 +53,7 @@ class CleanupResult:
     residual: tuple[ProcessKey, ...]  # path matches that must never be signalled
     remembered: frozenset[ProcessKey]
     unreadable: tuple[ProcessKey, ...] = ()  # later processes whose paths were refused
+    log_faults: tuple[str, ...] = ()  # records the work log would not take; the cleanup went on
 
     def unresolved(self) -> tuple[Survivor, ...]:
         """Name the processes that were left alive, with why each one belongs to the run."""
@@ -65,15 +76,19 @@ class ContainmentCleanup:
         signaller: Signaller,
         sleeper: Sleeper,
         settings: ObservationSettings,
+        observer: CleanupObserver,
     ) -> None:
-        """Keep the table reader, the signaller, the sleeper and the round bounds."""
+        """Keep the table reader, the signaller, the sleeper, the round bounds and the log."""
         self._census = census
         self._signaller = signaller
         self._sleeper = sleeper
         self._settings = settings
+        self._observer = observer
+        self._faults: list[str] = []
 
     def run(self, facts: RunFacts) -> CleanupResult:
         """Repeat rounds until the run is observed empty or `cleanup_rounds` rounds are spent."""
+        self._faults = []
         remembered = facts.remembered
         empty_streak = 0
         killed: list[ProcessKey] = []
@@ -85,6 +100,7 @@ class ContainmentCleanup:
             snapshot = self._census.look(paths=True, marker_since=facts.shim.start_time)
             last = attribute(snapshot.rows, replace(facts, remembered=remembered))
             remembered = last.remembered
+            self._observe(facts.marker, number, snapshot.rows, last)
             if not last.found:
                 empty_streak = empty_streak + 1 if snapshot.complete else 0
                 if empty_streak >= self._settings.empty_rounds:
@@ -111,18 +127,49 @@ class ContainmentCleanup:
         refused: dict[ProcessKey, Attributed] = {}
         targets = {item.key: item for item in seen.found}
         for item in seen.found:
-            self._note(self._signaller.stop(item.key), item, refused)
+            self._note(self._send(facts, item.key, "stop"), item, refused)
         again = self._census.look(paths=True, marker_since=facts.shim.start_time)
         for item in attribute(again.rows, replace(facts, remembered=seen.remembered)).found:
             if item.key not in targets:
                 targets[item.key] = item
-                self._note(self._signaller.stop(item.key), item, refused)
+                self._note(self._send(facts, item.key, "stop"), item, refused)
         for key, item in targets.items():
-            result = self._signaller.kill(key)
+            result = self._send(facts, key, "kill")
             if result is SignalResult.SENT:
                 killed.append(key)
             self._note(result, item, refused)
         return refused
+
+    def _send(self, facts: RunFacts, key: ProcessKey, signal: str) -> SignalResult:
+        """Send one signal, then say in the log what came of it; a log fault is kept, not raised."""
+        result = self._signaller.stop(key) if signal == "stop" else self._signaller.kill(key)
+        try:
+            self._observer.signalled(facts.marker, key, signal, result)
+        except DecisionLogError as error:
+            self._faults.append(str(error))
+        return result
+
+    def _observe(
+        self, marker: str, number: int, rows: Iterable[ProcessRow], seen: Attribution
+    ) -> None:
+        """Write one observation for each process the round found; a fault is kept, not raised."""
+        by_key = {row.key: row for row in rows}
+        sightings = [
+            Sighting(
+                pid=item.key.pid,
+                ppid=by_key[item.key].ppid if item.key in by_key else -1,
+                pgid=by_key[item.key].pgid if item.key in by_key else -1,
+                start_time=item.key.start_time,
+                sources=tuple(sorted(source.value.lower() for source in item.sources)),
+            )
+            for item in seen.found
+        ]
+        if not sightings:
+            return
+        try:
+            self._observer.looked(marker, number, sightings)
+        except DecisionLogError as error:
+            self._faults.append(str(error))
 
     @staticmethod
     def _note(
@@ -132,8 +179,8 @@ class ContainmentCleanup:
         if result is SignalResult.DENIED:
             refused[item.key] = item
 
-    @staticmethod
     def _result(
+        self,
         verdict: CleanupVerdict,
         rounds: int,
         killed: list[ProcessKey],
@@ -149,6 +196,7 @@ class ContainmentCleanup:
             residual=last.residual if last is not None else (),
             remembered=last.remembered if last is not None else frozenset(),
             unreadable=last.unreadable if last is not None else (),
+            log_faults=tuple(self._faults),
         )
 
 
