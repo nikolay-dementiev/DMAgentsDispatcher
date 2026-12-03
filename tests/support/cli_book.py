@@ -2,7 +2,7 @@
 
 import io
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -369,6 +369,21 @@ def listed_run(
     )
 
 
+class SpyActions:
+    """Remembers the actions the command line recorded; can be told to fail."""
+
+    def __init__(self) -> None:
+        """Start with nothing recorded."""
+        self.recorded: list[tuple[str, dict[str, object]]] = []
+        self.error: Exception | None = None
+
+    def record(self, action: str, data: Mapping[str, object]) -> None:
+        """Remember one action, or raise the error the test set."""
+        if self.error is not None:
+            raise self.error
+        self.recorded.append((action, dict(data)))
+
+
 @dataclass
 class Book:
     """All fakes of one command run, the services built from them and the scope."""
@@ -380,6 +395,7 @@ class Book:
     report: FakeReport = field(default_factory=FakeReport)
     quarantine: FakeQuarantine = field(default_factory=FakeQuarantine)
     scope: Scope = field(default_factory=Scope)
+    actions: SpyActions = field(default_factory=SpyActions)
     settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
     run_listing: FakeRunListing = field(default_factory=FakeRunListing)
     factory_error: Exception | None = None
@@ -439,6 +455,7 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         book.scope,
         settings_admin=book.admin,
         run_listing=book.listing,
+        actions=book.actions,
     )
     assert_listed(argv, code)
     assert_conforms(argv, stdout.getvalue())
