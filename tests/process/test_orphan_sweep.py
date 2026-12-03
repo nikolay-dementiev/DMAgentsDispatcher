@@ -224,6 +224,23 @@ class OrphanSweepTests(HardTimeoutCase):
             present(kept).terminal_reason, TerminalReason.ORPHANED, msg="orphaned, once released"
         )
 
+    def test_a_cleanup_record_that_could_not_be_written_becomes_a_report_note(self) -> None:
+        """The cleanup went on without the record; the report of the run says it was lost."""
+        self.register(None)
+
+        def finished(facts: RunFacts) -> CleanupResult:  # noqa: ARG001 - the facts are not read
+            return CleanupResult(
+                CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset(), log_faults=("disk full",)
+            )
+
+        with self.assertRaises(DecisionLogError, msg="the fail-closed policy applies"):
+            self.sweeper_using(finished).close_if_orphaned(self.run_id)
+        notes = json.loads(str(self.store.get(self.run_id).report_json))["notes"]
+        self.assertTrue(
+            any("the SDK log could not be written: disk full" in note for note in notes),
+            msg="the lost record is a note of the report, after the run was closed",
+        )
+
     def test_a_dead_run_whose_table_could_not_be_shown_empty_is_quarantined_without_survivors(
         self,
     ) -> None:

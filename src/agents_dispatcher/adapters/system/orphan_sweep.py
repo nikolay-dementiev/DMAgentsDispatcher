@@ -229,7 +229,10 @@ class OrphanSweeper:
         self._stop_group(run)
         result = self._containment(self._facts(run, bound))
         held = tuple(f"pid {key.pid}" for key in result.residual)
-        notes = self._log_held(run, held)
+        notes = (
+            *self._log_held(run, held),
+            *(self._log_failed(run, DecisionLogError(fault)) for fault in result.log_faults),
+        )
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
