@@ -5,15 +5,25 @@ started. A child gets a fresh `AGENTSD_PROCESS_ID` in its environment, which a l
 match against the log. A command is an argument array, never a shell line.
 """
 
+import contextlib
 import os
+import select
 import subprocess
+import threading
+import time
 from collections.abc import Callable
 
 from agents_dispatcher.application.errors import ProcessStartError
-from agents_dispatcher.application.ports import ProcessLedger, ProcessResult, ProcessSpec
+from agents_dispatcher.application.ports import (
+    ProcessLedger,
+    ProcessResult,
+    ProcessSpec,
+    StartedProcess,
+)
 
 PROCESS_ID_VARIABLE = "AGENTSD_PROCESS_ID"
 KILL_SIGNAL = 9
+WRITE_CHUNK = 65536
 
 
 class SubprocessStarter:
@@ -69,6 +79,33 @@ class SubprocessStarter:
         self._end(spec, process_id, child.returncode, None, began, stdout + stderr)
         return ProcessResult(child.returncode, stdout, stderr)
 
+    def start_detached(self, spec: ProcessSpec) -> StartedProcess:
+        """Write the start record, start the child in its own session and return its handle."""
+        process_id = self._new_process_id()
+        environment = dict(os.environ if spec.environment is None else spec.environment)
+        environment[PROCESS_ID_VARIABLE] = process_id
+        self._ledger.starting(spec, process_id, sorted(environment))
+        try:
+            child = subprocess.Popen(  # noqa: S603 - argument array, no shell
+                list(spec.argv),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=environment,
+                cwd=spec.cwd,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            message = f"{spec.argv[0]} could not be started: {error}"
+            raise ProcessStartError(message) from error
+        try:
+            self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
+        except BaseException:
+            child.kill()
+            raise
+        return _DetachedChild(child)
+
     def _end(  # noqa: PLR0913, PLR0917 - one value per member of the end record
         self,
         spec: ProcessSpec,
@@ -90,3 +127,55 @@ class SubprocessStarter:
             duration_s=self._monotonic() - began,
             output=output,
         )
+
+
+class _DetachedChild:
+    """The handle of a detached child: its pid and the bounded hand-over of its input."""
+
+    def __init__(self, child: "subprocess.Popen[bytes]") -> None:
+        """Keep the child and reap it in a thread if it ends while the caller still lives."""
+        self._child = child
+        threading.Thread(target=child.wait, daemon=True).start()
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child."""
+        return self._child.pid
+
+    def hand_over(self, data: bytes, timeout_s: float) -> None:
+        """Write all of `data` within the bound, then close standard input."""
+        stream = self._child.stdin
+        if stream is None:
+            message = "the child has no standard input"
+            raise ProcessStartError(message)
+        try:
+            self._write_all(stream.fileno(), data, timeout_s)
+        except BaseException as error:
+            # Closing the input would end the data early, and the child would run on a part of
+            # it. Whatever stops the hand-over, kill the child first; one that is already gone
+            # is fine. The failure goes on, an interrupt unchanged.
+            with contextlib.suppress(OSError):
+                self._child.kill()
+            if isinstance(error, OSError):
+                message = f"the input of the child could not be written: {error}"
+                raise ProcessStartError(message) from error
+            raise
+        finally:
+            with contextlib.suppress(OSError):  # a child that died closed the pipe already
+                stream.close()
+
+    @staticmethod
+    def _write_all(descriptor: int, data: bytes, timeout_s: float) -> None:
+        """Write all of the data to a pipe within the bound; raise `OSError` otherwise."""
+        os.set_blocking(descriptor, False)
+        deadline = time.monotonic() + timeout_s
+        view = memoryview(data)
+        while view:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                message = "the child did not read its input in time"
+                raise OSError(message)
+            _, writable, _ = select.select([], [descriptor], [], min(left, 1.0))
+            if writable:
+                written = os.write(descriptor, view[:WRITE_CHUNK])
+                view = view[written:]

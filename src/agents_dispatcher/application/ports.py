@@ -437,6 +437,23 @@ class ProcessResult:
     stderr: bytes
 
 
+class StartedProcess(Protocol):
+    """A process that runs on its own after it was started; nobody waits for it."""
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child."""
+        ...
+
+    def hand_over(self, data: bytes, timeout_s: float) -> None:
+        """Write all of `data` to its standard input within the bound, then close the input.
+
+        When that fails, or is interrupted, the child is killed before its input is closed, so it
+        never sees the end of a part of the data; `ProcessStartError` is raised on a failure.
+        """
+        ...
+
+
 class ProcessStarter(Protocol):
     """The one place that starts a process; each start and each end is written to the work log."""
 
@@ -445,6 +462,15 @@ class ProcessStarter(Protocol):
 
         Raises `WorkLogError` before any process exists when the start record cannot be written,
         and `ProcessStartError` when the process cannot be started or does not end in time.
+        """
+        ...
+
+    def start_detached(self, spec: ProcessSpec) -> StartedProcess:
+        """Start the process in a session of its own with a pipe on standard input; do not wait.
+
+        Its output is discarded. The start and started records are written, the end record is
+        not: the caller may be gone before the child ends, so its end belongs to whoever waits.
+        Raises `WorkLogError` before any process exists when the start record cannot be written.
         """
         ...
 

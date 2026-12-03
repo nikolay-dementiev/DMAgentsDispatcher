@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
 from agents_dispatcher.application.errors import ProcessStartError
-from agents_dispatcher.application.ports import ProcessResult, ProcessSpec
+from agents_dispatcher.application.ports import ProcessResult, ProcessSpec, StartedProcess
 
 
 class NullLedger:
@@ -58,3 +58,19 @@ class SpyStarter:
         if self.failure is not None:
             raise self.failure
         return self.result
+
+    def start_detached(self, spec: ProcessSpec) -> StartedProcess:
+        """Keep the spec; fail as configured or hand back a child that takes any input."""
+        self.specs.append(spec)
+        if self.failure is not None:
+            raise self.failure
+        return _SpyChild()
+
+
+class _SpyChild:
+    """A detached child that exists only on paper."""
+
+    pid = 1
+
+    def hand_over(self, data: bytes, timeout_s: float) -> None:
+        """Accept the input."""
