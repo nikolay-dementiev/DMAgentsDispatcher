@@ -1,7 +1,6 @@
 """Tests of the failure policy of the work log: what a record that cannot be written means."""
 
 import json
-import os
 import stat
 import tempfile
 import unittest
@@ -38,6 +37,7 @@ class PolicyTestCase(unittest.TestCase):
         self.root = Path(scratch.name)
         self.folder = self.root / "logs"
         self.outbox = self.root / "outbox"
+        self.moved = self.root / "logs-moved"
         self.folder.mkdir(mode=0o700)
         self.clock = Clock()
         self.addCleanup(self.allow)
@@ -62,12 +62,17 @@ class PolicyTestCase(unittest.TestCase):
         )
 
     def deny(self) -> None:
-        """Make the log folder impossible to write."""
-        os.chmod(self.folder, 0o500)
+        """Make the log folder impossible to use: a plain file takes its name."""
+        if self.folder.is_dir():
+            self.folder.rename(self.moved)
+        self.folder.write_text("not a folder", encoding="utf-8")
 
     def allow(self) -> None:
-        """Make the log folder writable again."""
-        os.chmod(self.folder, 0o700)
+        """Give the log folder back."""
+        if self.folder.is_file():
+            self.folder.unlink()
+        if self.moved.exists():
+            self.moved.rename(self.folder)
 
     def note(self, log: WorkLog, text: str, run_id: str | None = RUN) -> None:
         """Write one note record."""
@@ -110,7 +115,7 @@ class FailClosedTests(PolicyTestCase):
 
 
 class BufferedActiveTests(PolicyTestCase):
-    """A run that is already active may go on for a bounded time while an outbox holds its records."""
+    """An active run may go on for a bounded time while an outbox holds its records."""
 
     def test_a_record_of_a_run_is_held_in_a_private_outbox_and_delivered_in_order(self) -> None:
         """Held records come before the record that finds the log working again."""

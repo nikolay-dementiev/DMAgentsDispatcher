@@ -45,7 +45,7 @@ from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.tool_lookup import resolve_tool
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
-from agents_dispatcher.adapters.system.work_log import work_log_for
+from agents_dispatcher.adapters.system.work_log import WorkLog, WorkLogGuard, work_log_for
 from agents_dispatcher.application.account_gates import AccountReader, ProviderAccountGate
 from agents_dispatcher.application.account_watch import ProviderAccountWatch
 from agents_dispatcher.application.ports import StopPoll, Worker
@@ -93,6 +93,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
     table: LibprocProcessTable,
     owners: FileRunOwners,
     stops: StopPoll,
+    work_log: WorkLog,
     provider: str,
 ) -> RunParts:
     """Wire every adapter of one run into the `RunTask` use case."""
@@ -140,7 +141,8 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
         renderer=JsonReportRenderer(),
         default_limits=Limits(hard_s=settings.hard_s, memory_bytes=settings.memory_bytes),
         watch=_watch(settings, environment, provider, executable, store, table),
-        residuals=FileResidualLog(work_log_for(settings)),
+        residuals=FileResidualLog(work_log),
+        log_guard=WorkLogGuard(work_log),
     )
     return RunParts(task, proxy)
 

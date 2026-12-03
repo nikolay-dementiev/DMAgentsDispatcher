@@ -7,6 +7,7 @@ that fails raises `WorkLogError`; what a caller does about it is its own policy.
 
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -24,9 +25,11 @@ from agents_dispatcher.adapters.system.log_record import (
 )
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.work_log_files import DailyLogFile, RunLogFile, check_run_id
+from agents_dispatcher.adapters.system.work_log_outbox import RunOutbox
 from agents_dispatcher.application.errors import WorkLogError
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.domain.process import ProcessBasics
+from agents_dispatcher.domain.run import RunId
 
 _LEVEL_ORDER = (RecordLevel.DEBUG, RecordLevel.INFO, RecordLevel.WARNING, RecordLevel.ERROR)
 
@@ -50,6 +53,26 @@ def current_identity(caller: str | None = None) -> LogIdentity:
     return LogIdentity(process_name=name, pid=pid, process_start=start, caller=caller)
 
 
+FAIL_CLOSED = "fail_closed"
+BUFFERED_ACTIVE = "buffered_active"
+
+
+@dataclass(frozen=True)
+class FailurePolicy:
+    """What a record that cannot be written means (`logging.failure_policy`).
+
+    `fail_closed` makes it an error. `buffered_active` lets a record that belongs to a run go
+    into the outbox for at most `window_s` seconds and `outbox_bytes` bytes; a record that
+    belongs to no run (the start of one) is an error under both.
+    """
+
+    name: str = FAIL_CLOSED
+    window_s: float = 5.0
+    outbox_bytes: int = 67108864
+    batch_records: int = 128
+    outbox_directory: str = ""
+
+
 class WorkLog:
     """Writes records to `<directory>/agentsd-YYYY-MM-DD.log` and `runs/<run id>/run.log`."""
 
@@ -63,6 +86,7 @@ class WorkLog:
         *,
         level: str = "info",
         redaction_patterns: Sequence[str] = (),
+        policy: FailurePolicy = FailurePolicy(),  # noqa: B008 - a frozen value
     ) -> None:
         """Remember where the files are and who is writing; nothing is created yet.
 
@@ -77,6 +101,10 @@ class WorkLog:
         self._daily = DailyLogFile(directory, zone, rotate_bytes)
         self._minimum = _LEVEL_ORDER.index(RecordLevel(level))
         self._patterns = compile_patterns(redaction_patterns)
+        self._policy = policy
+        self._outbox = RunOutbox(policy.outbox_directory, policy.outbox_bytes, policy.batch_records)
+        self._failing_since: dict[str, float] = {}
+        self._state = threading.Lock()
 
     def write(  # noqa: PLR0913 - the parts of a record are what the format names
         self,
@@ -124,9 +152,65 @@ class WorkLog:
         except (TypeError, ValueError) as error:
             message = f"cannot write the work log record {action!r}: {error}"
             raise WorkLogError(message) from error
+        if run_id is None or self._policy.name != BUFFERED_ACTIVE:
+            self._append(line, now, run_id)
+            return
+        with self._state:
+            self._write_buffered(line, now, run_id)
+
+    def unavailable(self, run_id: str) -> str | None:
+        """Return why the log of `run_id` cannot be written and the policy allows no more.
+
+        The files are opened as a record would be, without writing one. Under `buffered_active`
+        the answer stays None for `window_s` seconds after the first failure, and a log that
+        works again delivers what the outbox holds and opens a new window for the next failure.
+        """
+        now = self._clock()
+        with self._state:
+            try:
+                self._probe(now, run_id)
+                if self._policy.name == BUFFERED_ACTIVE:
+                    self._deliver_held(run_id, now)
+            except WorkLogError as error:
+                if self._policy.name != BUFFERED_ACTIVE:
+                    return str(error)
+                since = self._failing_since.setdefault(run_id, now)
+                return str(error) if now - since > self._policy.window_s else None
+            self._failing_since.pop(run_id, None)
+            return None
+
+    def _append(self, line: str, now: float, run_id: str | None) -> None:
+        """Write one built line to the daily file and, for a run, to the run's file."""
         self._daily.append(line, now)
         if run_id is not None:
             RunLogFile(self._directory, run_id, self._rotate_bytes).append(line)
+
+    def _probe(self, now: float, run_id: str) -> None:
+        """Open the daily file and the run's file the way a record would, writing nothing."""
+        self._daily.probe(now)
+        RunLogFile(self._directory, run_id, self._rotate_bytes).probe()
+
+    def _write_buffered(self, line: str, now: float, run_id: str) -> None:
+        """Write a run's record behind what is held; hold it when the log still fails."""
+        try:
+            self._deliver_held(run_id, now)
+            self._append(line, now, run_id)
+        except WorkLogError as error:
+            since = self._failing_since.setdefault(run_id, now)
+            if now - since > self._policy.window_s:
+                message = (
+                    f"the work log of run {run_id} has been unwritable for more than "
+                    f"{self._policy.window_s:g} s: {error}"
+                )
+                raise WorkLogError(message) from error
+            self._outbox.hold(run_id, line)
+            return
+        self._failing_since.pop(run_id, None)
+
+    def _deliver_held(self, run_id: str, now: float) -> None:
+        """Write the records the outbox holds for the run, oldest first."""
+        if self._outbox.has_records(run_id):
+            self._outbox.deliver(run_id, lambda held: self._append(held, now, run_id))
 
     def _redacted(self, value: object) -> Any:  # noqa: ANN401 - a JSON-shaped value of any depth
         """Return `value` with every pattern replaced in every string, at every depth."""
@@ -139,6 +223,18 @@ class WorkLog:
         if isinstance(value, (list, tuple)):
             return [self._redacted(item) for item in value]
         return value
+
+
+class WorkLogGuard:
+    """Tells the supervisor, through the `LogGuard` port, whether the run's log still works."""
+
+    def __init__(self, log: WorkLog) -> None:
+        """Remember the work log whose policy decides."""
+        self._log = log
+
+    def unavailable(self, run_id: RunId) -> str | None:
+        """Return why the run's log cannot be written and the policy allows no more, else None."""
+        return self._log.unavailable(run_id.value)
 
 
 class RunNotes:
@@ -180,4 +276,11 @@ def work_log_for(settings: Settings, *, caller: str | None = None) -> WorkLog:
         current_identity(caller),
         level=settings.logging_level,
         redaction_patterns=settings.logging_redaction_patterns,
+        policy=FailurePolicy(
+            name=settings.logging_failure_policy,
+            window_s=settings.logging_buffered_active_s,
+            outbox_bytes=settings.logging_outbox_bytes,
+            batch_records=settings.logging_delivery_batch_records,
+            outbox_directory=f"{settings.store_path}/outbox",
+        ),
     )

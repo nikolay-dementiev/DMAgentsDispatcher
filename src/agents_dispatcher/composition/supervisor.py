@@ -16,7 +16,7 @@ from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.signal_interrupts import restore_handler
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
-from agents_dispatcher.adapters.system.work_log import RunNotes, work_log_for
+from agents_dispatcher.adapters.system.work_log import RunNotes, WorkLog, work_log_for
 from agents_dispatcher.application.errors import RunNotClaimableError, WorkLogError
 from agents_dispatcher.application.ports import ProcessIdentity, StopPoll
 from agents_dispatcher.application.settings import Settings, SettingsError
@@ -116,9 +116,10 @@ def run_supervisor(argv: Sequence[str], stdin: TextIO) -> int:
         sys.stderr.write(f"agentsd-supervisor: {message}\n")
         _record_fault(arguments, run_id, message, FAULT_FALLBACK_BYTES, FAULT_FALLBACK_BUSY_S)
         return EXIT_FAILED
-    log = RunNotes(work_log_for(settings), run_id.value)
+    work_log = work_log_for(settings)
+    log = RunNotes(work_log, run_id.value)
     try:
-        return _supervise(arguments, run_id, brief, settings, log)
+        return _supervise(arguments, run_id, brief, settings, log, work_log)
     except BaseException as error:  # noqa: BLE001 - the last boundary: record it, then exit
         text = f"{type(error).__name__}: {error}"
         _note_if_possible(log, f"supervisor failed: {text}", RecordLevel.ERROR)
@@ -214,12 +215,13 @@ def build_owners(store_path: str, on_beat_failure: Callable[[str], None]) -> Fil
     return FileRunOwners(f"{store_path}/{CONTROL_DIR}", on_beat_failure=on_beat_failure)
 
 
-def _supervise(
+def _supervise(  # noqa: PLR0913, PLR0917 - the arguments are what the run needs, as in `_refuse_brief`
     arguments: argparse.Namespace,
     run_id: RunId,
     brief: str,
     settings: Settings,
     log: RunNotes,
+    work_log: WorkLog,
 ) -> int:
     """Wire the use case, run it and log what the caller cannot see."""
     package_root = Path(agents_dispatcher.__file__).resolve().parent.parent
@@ -246,6 +248,7 @@ def _supervise(
         table=table,
         owners=owners,
         stops=stops,
+        work_log=work_log,
         provider=stored.routing.provider,
     )
     _log_route(log, stored.routing)

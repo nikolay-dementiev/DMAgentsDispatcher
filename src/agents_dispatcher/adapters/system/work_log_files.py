@@ -33,7 +33,11 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
     if "\n" in line or "\r" in line:
         message = f"cannot write the work log {path}: a record must be one line"
         raise WorkLogError(message)
-    data = f"{line}\n".encode()
+    append_line_bytes(path, f"{line}\n".encode(), root, rotate_bytes)
+
+
+def append_line_bytes(path: Path, data: bytes, root: Path, rotate_bytes: int) -> None:
+    """Append `data` to `path` below `root` under the locks; an empty `data` only opens the file."""
     try:
         with _APPEND_LOCK:
             _make_root(root)
@@ -46,6 +50,11 @@ def append_line(path: Path, line: str, root: Path, rotate_bytes: int) -> None:
     except OSError as error:
         message = f"cannot write the work log {path}: {error}"
         raise WorkLogError(message) from error
+
+
+def probe_line_file(path: Path, root: Path, rotate_bytes: int) -> None:
+    """Open `path` as a record is written but write nothing; `WorkLogError` when it cannot be."""
+    append_line_bytes(path, b"", root, rotate_bytes)
 
 
 def _write_locked(path: Path, data: bytes, root: Path, rotate_bytes: int) -> None:
@@ -165,6 +174,10 @@ class DailyLogFile:
         """Write one record into the file of its local date."""
         append_line(self.path_at(now_s), line, self._directory, self._rotate_bytes)
 
+    def probe(self, now_s: float) -> None:
+        """Open the file of the local date as a record would and write nothing."""
+        probe_line_file(self.path_at(now_s), self._directory, self._rotate_bytes)
+
 
 class RunLogFile:
     """Appends each record of one run to `<directory>/runs/<run id>/run.log`.
@@ -181,6 +194,13 @@ class RunLogFile:
 
     def append(self, line: str) -> None:
         """Write one record into the run's file."""
+        append_line(self._path(), line, self._directory, self._rotate_bytes)
+
+    def probe(self) -> None:
+        """Open the run's file as a record would and write nothing."""
+        probe_line_file(self._path(), self._directory, self._rotate_bytes)
+
+    def _path(self) -> Path:
+        """Return the run's file; a run id that could leave `runs` is refused."""
         check_run_id(self._run_id)
-        path = self._directory / RUNS_FOLDER / self._run_id / RUN_FILE
-        append_line(path, line, self._directory, self._rotate_bytes)
+        return self._directory / RUNS_FOLDER / self._run_id / RUN_FILE
