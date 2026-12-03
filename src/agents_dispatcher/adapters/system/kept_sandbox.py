@@ -4,15 +4,21 @@ from pathlib import Path
 
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
 from agents_dispatcher.application.errors import WorkspaceError
-from agents_dispatcher.application.ports import HeldRun, PreparedWorkspace, SealedResult
+from agents_dispatcher.application.ports import (
+    HeldRun,
+    PreparedWorkspace,
+    ProcessStarter,
+    SealedResult,
+)
 
 
 class KeptSandbox:
     """A `KeptWorkspace` that re-adopts the sandbox from the repository's own records."""
 
-    def __init__(self, run_area: str) -> None:
-        """Keep the run area the sandboxes live under."""
+    def __init__(self, run_area: str, starter: ProcessStarter) -> None:
+        """Keep the run area the sandboxes live under and the starter of Git calls."""
         self._run_area = run_area
+        self._starter = starter
 
     def seal(self, run: HeldRun) -> SealedResult:
         """Publish the result branch once; a repeated call returns the branch already there."""
@@ -37,5 +43,5 @@ class KeptSandbox:
         if run.base_commit is None:
             message = f"run {run.run_id.value} has no recorded base commit"
             raise WorkspaceError(message)
-        workspace = GitWorkspace(self._run_area)
+        workspace = GitWorkspace(self._run_area, self._starter)
         return workspace, workspace.adopt(run.repo, run.run_id, run.base_commit)

@@ -49,6 +49,7 @@ from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
 from agents_dispatcher.composition.mcp import serve_account
+from agents_dispatcher.composition.processes import build_process_starter
 from agents_dispatcher.composition.wiring import (
     CONTROL_DIR,
     STORE_FILE,
@@ -137,6 +138,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
     work_log = work_log_for(settings, caller="cli")
+    starter = build_process_starter(settings, work_log)
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
     )
@@ -173,7 +175,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
             containment=cleanup,
             protected=protected,
         ),
-        workspace=KeptSandbox(settings.run_area_path),
+        workspace=KeptSandbox(settings.run_area_path, starter),
         amender=JsonReportAmender(),
         events=FileQuarantineLog(work_log),
         epoch_s=time.time,
@@ -182,7 +184,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     )
     return Services(
         start=StartRun(
-            repository=GitWorkspace(settings.run_area_path),
+            repository=GitWorkspace(settings.run_area_path, starter),
             ids=UuidRunIds(),
             store=store,
             sweeper=SweepAndRecheck(closer, quarantine),

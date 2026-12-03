@@ -52,6 +52,7 @@ from agents_dispatcher.application.ports import StopPoll, Worker
 from agents_dispatcher.application.routing import AccountGate
 from agents_dispatcher.application.run_task import RunTask
 from agents_dispatcher.application.settings import Settings, SettingsError
+from agents_dispatcher.composition.processes import build_process_starter
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.quota import QuotaMode
 from agents_dispatcher.domain.run import Limits
@@ -106,7 +107,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
     clock = SuspendInclusiveClock()
     proxy = ConnectAllowlistProxy(proxy_config(settings, provider))
     task = RunTask(
-        workspace=GitWorkspace(settings.run_area_path),
+        workspace=GitWorkspace(settings.run_area_path, build_process_starter(settings, work_log)),
         egress=proxy,
         worker=build_worker(settings, environment, provider, executable),
         confinement=SeatbeltConfinement(
