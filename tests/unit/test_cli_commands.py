@@ -304,6 +304,7 @@ class WaitTests(unittest.TestCase):
             TerminalReason.ORPHANED: 14,
             TerminalReason.RESOURCE_LIMIT: 16,
             TerminalReason.LAUNCH_LOST: 17,
+            TerminalReason.LOG_UNAVAILABLE: 18,
         }
         for reason, code in expected.items():
             with self.subTest(reason=reason.name):

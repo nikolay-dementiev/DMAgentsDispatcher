@@ -49,7 +49,7 @@ TABLE: tuple[tuple[Exception, FailureKind, str, str], ...] = (
         "AUTHORITY_VIOLATION",
         "AUTHORITY_VIOLATION: x",
     ),
-    (DecisionLogError("x"), FailureKind.FAILURE, "DECISION_LOG_ERROR", "x"),
+    (DecisionLogError("x"), FailureKind.FAILURE, "LOG_UNAVAILABLE", "x"),
     (StorageFullError("x"), FailureKind.FAILURE, "STORAGE_FULL", "STORAGE_FULL: x"),
     (UnknownRunError("x"), FailureKind.UNKNOWN_RUN, "UNKNOWN_RUN", "x"),
     (ReportUnavailableError("x"), FailureKind.REPORT_UNAVAILABLE, "REPORT_UNAVAILABLE", "x"),

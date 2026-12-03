@@ -93,6 +93,7 @@ class VocabularyTests(unittest.TestCase):
             "STOPPED",
             "ORPHANED",
             "LAUNCH_LOST",
+            "LOG_UNAVAILABLE",
         }
         self.assertEqual({reason.name for reason in TerminalReason}, expected, msg="reason names")
 
