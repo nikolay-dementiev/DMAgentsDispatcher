@@ -25,9 +25,13 @@ class OutputTail:
         self._deliver(self._chunk_bytes)
 
     def drain(self) -> None:
-        """Deliver all the text that is left."""
+        """Deliver all the text that is left, even a character the file ends in the middle of."""
         while self._deliver(self._chunk_bytes):
             pass
+        if self._sink is not None:
+            text = self._decoder.decode(b"", final=True)
+            if text:
+                self._sink(text)
 
     def _deliver(self, limit: int) -> bool:
         """Read up to `limit` new bytes and give them to the sink; return whether any came."""

@@ -57,6 +57,12 @@ class OutputTailTests(unittest.TestCase):
         self.tail.pump()
         self.assertEqual("".join(self.got), "é", msg="the character is whole")
 
+    def test_a_character_the_file_ends_in_the_middle_of_is_given_at_the_final_drain(self) -> None:
+        """The last text of the file is the file's own: it is not dropped for being cut short."""
+        self.append("é".encode()[:1])
+        self.tail.drain()
+        self.assertEqual("".join(self.got), "\ufffd", msg="the cut character is not lost")
+
     def test_without_a_sink_the_file_is_never_read(self) -> None:
         """A worker whose calls cannot be read costs nothing per scan."""
         self.append(b"abc")
