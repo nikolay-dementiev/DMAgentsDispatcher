@@ -11,6 +11,7 @@ from agents_dispatcher.adapters.system.work_log_files import RunLogFile
 from agents_dispatcher.application.errors import WorkLogError
 
 RUN_ID = "run-20261202-0001"
+ROTATE_BYTES = 1048576
 
 
 def mode_of(path: Path) -> int:
@@ -30,7 +31,7 @@ class RunLogFileTests(unittest.TestCase):
 
     def run_log(self, run_id: str = RUN_ID) -> RunLogFile:
         """Return the writer under test."""
-        return RunLogFile(str(self.folder), run_id)
+        return RunLogFile(str(self.folder), run_id, ROTATE_BYTES)
 
     def test_records_go_below_runs_and_the_run_id_in_the_log_folder(self) -> None:
         """`<logging.directory>/runs/<run id>/run.log`, never inside the run's sandbox."""

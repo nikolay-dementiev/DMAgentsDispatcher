@@ -14,6 +14,7 @@ from agents_dispatcher.application.errors import WorkLogError
 
 EAST = timezone(timedelta(hours=2))
 KYIV = ZoneInfo("Europe/Kyiv")
+ROTATE_BYTES = 1048576
 
 
 def instant(text: str) -> float:
@@ -37,7 +38,7 @@ class DailyLogFileTests(unittest.TestCase):
 
     def daily(self, zone: tzinfo = EAST) -> DailyLogFile:
         """Return the writer under test."""
-        return DailyLogFile(str(self.folder), zone)
+        return DailyLogFile(str(self.folder), zone, ROTATE_BYTES)
 
     def test_a_record_is_appended_as_one_line_to_the_file_of_its_local_date(self) -> None:
         """The name is `agentsd-YYYY-MM-DD.log`; a second record goes below the first."""
