@@ -84,14 +84,24 @@ class RunningShim:
         present(self.process.stdin).write(json.dumps(spec))
         present(self.process.stdin).close()
 
-    def first_line(self) -> str:
-        """Read the first line the shim reports; fail the test instead of hanging (F7)."""
+    def raw_line(self) -> str:
+        """Read the next line the shim reports; fail the test instead of hanging (F7)."""
         stream = present(self.process.stdout)
         readable, _, _ = select.select([stream], [], [], WAIT_S)
         if not readable:
             message = f"the shim reported nothing within {WAIT_S} s"
             raise AssertionError(message)
         return stream.readline().strip()
+
+    def first_line(self) -> str:
+        """Read the first line that is not the worker's pid; the pid line has its own tests."""
+        line = self.raw_line()
+        return self.raw_line() if line.startswith("STARTED ") else line
+
+    def remaining_lines(self) -> list[str]:
+        """Close the control pipe, wait for the shim to end and return what is left to read."""
+        self.finish()
+        return present(self.process.stdout).read().splitlines()
 
     def close_control(self) -> None:
         """Close our end of the control pipe: the shim sees end-of-file."""
@@ -185,6 +195,27 @@ class LauncherShimTests(HardTimeoutCase):
         shim.first_line()
         output = shim.stdout_file.read_text(encoding="utf-8")
         self.assertTrue(output.endswith("(200, 200)\n"), msg=f"descriptors clamped: {output!r}")
+
+    def test_it_reports_the_pid_of_the_worker_before_anything_else(self) -> None:
+        """`STARTED <pid>` is the first line, and the pid is the worker's own."""
+        shim = self.start([sys.executable, "-c", "import os; print(os.getpid())"])
+        line = shim.raw_line()
+        self.assertEqual(shim.raw_line(), "EXIT 0", msg="the end follows the start")
+        self.assertRegex(line, r"^STARTED \d+$", msg="the first line names the worker")
+        self.assertEqual(
+            line.removeprefix("STARTED "),
+            shim.stdout_file.read_text(encoding="utf-8").strip(),
+            msg="the pid is the worker's, not the shim's",
+        )
+
+    def test_every_ps_the_shim_runs_is_reported_with_its_pid_status_and_duration(self) -> None:
+        """One `PS <pid> <status> <seconds>` line per look at the process table."""
+        shim = self.start([sys.executable, "-c", "pass"])
+        shim.first_line()
+        lines = [line for line in shim.remaining_lines() if line.startswith("PS ")]
+        self.assertTrue(lines, msg="the stop looked at the group at least once")
+        for line in lines:
+            self.assertRegex(line, r"^PS \d+ 0 \d+\.\d+$", msg=line)
 
     def test_it_runs_the_worker_and_reports_its_exit_status(self) -> None:
         """The first line carries the exit status; the output lands in the named file."""
