@@ -67,7 +67,7 @@ class RecordExec:
     """What was executed: the argument vector, the working directory, the environment names."""
 
     argv: tuple[str, ...]
-    cwd: str
+    cwd: str | None
     env_names: tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod

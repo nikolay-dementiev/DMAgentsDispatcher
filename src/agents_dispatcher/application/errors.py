@@ -116,6 +116,10 @@ class WorkLogError(Exception):
     """The work log cannot take a record; the message names the file."""
 
 
+class ProcessStartError(Exception):
+    """A process could not be started or did not end in time; the message names the command."""
+
+
 class NoProviderEligibleError(Exception):
     """Every link refused and the chain has no handoff; nothing was created (exit 20)."""
 

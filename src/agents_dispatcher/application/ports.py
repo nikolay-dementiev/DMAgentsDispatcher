@@ -410,6 +410,71 @@ class StopPoll(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ProcessSpec:
+    """One process the SDK starts: what to run, where, with what, and for whom.
+
+    `environment` is added to the base environment of the starter; `component` names the part of
+    the SDK that asks and is written in the work log; `run_id` ties the records to a run.
+    """
+
+    component: str
+    argv: tuple[str, ...]
+    cwd: str | None = None
+    environment: Mapping[str, str] | None = None
+    stdin: bytes | None = None
+    timeout_s: float | None = None
+    run_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ProcessResult:
+    """What a finished process left: its exit status and everything it wrote."""
+
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
+class ProcessStarter(Protocol):
+    """The one place that starts a process; each start and each end is written to the work log."""
+
+    def run(self, spec: ProcessSpec) -> ProcessResult:
+        """Start the process, wait for it and return its result.
+
+        Raises `WorkLogError` before any process exists when the start record cannot be written,
+        and `ProcessStartError` when the process cannot be started or does not end in time.
+        """
+        ...
+
+
+class ProcessLedger(Protocol):
+    """Writes the work-log records of one process: before it starts, once it runs, when it ends."""
+
+    def starting(self, spec: ProcessSpec, process_id: str, env_names: Sequence[str]) -> None:
+        """Record the intent to start; raises `WorkLogError` and then no process may be started."""
+        ...
+
+    def started(
+        self, spec: ProcessSpec, process_id: str, pid: int, start_time_s: float | None
+    ) -> None:
+        """Record the pid and the start time of the process that now exists."""
+        ...
+
+    def ended(  # noqa: PLR0913 - one value per member of the result the format names
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        returncode: int | None,
+        signal: int | None,
+        duration_s: float,
+        output: bytes,
+    ) -> None:
+        """Record how the process ended: exit or signal, duration, size, hash, a bounded excerpt."""
+        ...
+
+
 class LogGuard(Protocol):
     """Tells the supervisor whether the work log of a run can still be written."""
 
