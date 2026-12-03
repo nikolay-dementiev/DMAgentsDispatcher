@@ -330,6 +330,19 @@ class ValidationTests(unittest.TestCase):
             msg="every value can be changed",
         )
 
+    def test_the_argv_element_bound_has_a_default_and_can_be_changed_but_not_to_zero(self) -> None:
+        """A longer argument is cut in a process record; the bound is a setting."""
+        self.assertEqual(
+            load_shipped().logging_argv_element_bytes, 512, msg="logging.argv_element_bytes"
+        )
+        changed = load_shipped("[logging]\nargv_element_bytes = 64\n")
+        self.assertEqual(changed.logging_argv_element_bytes, 64, msg="it can be changed")
+        self.assertIn(
+            "logging.argv_element_bytes",
+            self.refused("[logging]\nargv_element_bytes = 0\n"),
+            msg="a zero bound names the key",
+        )
+
     def test_invalid_failure_policy_settings_are_refused_by_key(self) -> None:
         """An unknown policy, a zero window, a zero outbox and a zero batch name the key."""
         cases = {
