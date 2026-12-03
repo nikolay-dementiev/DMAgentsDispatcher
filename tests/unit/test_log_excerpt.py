@@ -1,6 +1,8 @@
 """Tests of the log excerpt: bounded in bytes, redacted before it is cut, hashed whole."""
 
 import hashlib
+import re
+import tomllib
 import unittest
 
 from agents_dispatcher.adapters.system.log_excerpt import (
@@ -8,6 +10,7 @@ from agents_dispatcher.adapters.system.log_excerpt import (
     excerpt_of,
     result_of_output,
 )
+from agents_dispatcher.adapters.system.settings_loader import shipped_defaults_text
 
 PATTERNS = compile_patterns((r"sk-[A-Za-z0-9]{10,}", r"(?i)bearer\s+[A-Za-z0-9._-]+"))
 
@@ -105,6 +108,50 @@ class ResultTests(unittest.TestCase):
             with self.subTest(pattern=bad), self.assertRaises(ValueError, msg="refused") as caught:
                 compile_patterns((bad,))
             self.assertIn(bad, str(caught.exception), msg="the pattern is named")
+
+
+class ShippedPatternTests(unittest.TestCase):
+    """The patterns that ship catch the usual shapes of a secret, quoted or not."""
+
+    def patterns(self) -> tuple[re.Pattern[str], ...]:
+        """Compile the shipped defaults."""
+        shipped = tomllib.loads(shipped_defaults_text())
+        return compile_patterns(tuple(shipped["logging"]["redaction_patterns"]))
+
+    def test_a_secret_in_a_common_shape_does_not_survive(self) -> None:
+        """Each sample holds one secret value; none may remain in the excerpt."""
+        samples = {
+            "json key": '{"password":"hunter2hunter2"}',
+            "json token": '{"access_token": "abcDEF123456"}',
+            "key=value": "api_key=abcDEF123456",
+            "quoted value": 'secret: "abcDEF123456"',
+            "bearer": "Authorization: Bearer abcDEF123456.xyz",
+            "basic": "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+            "aws": "key AKIAIOSFODNN7EXAMPLE here",
+            "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r",
+            "pem": "-----BEGIN RSA PRIVATE KEY-----",
+        }
+        secrets = {
+            "json key": "hunter2hunter2",
+            "json token": "abcDEF123456",
+            "key=value": "abcDEF123456",
+            "quoted value": "abcDEF123456",
+            "bearer": "abcDEF123456",
+            "basic": "dXNlcjpwYXNzd29yZA",
+            "aws": "AKIAIOSFODNN7EXAMPLE",
+            "jwt": "dBjftJeZ4CVPmB92K27uhbUJU1p1r",
+            "pem": "PRIVATE KEY",
+        }
+        for name, text in samples.items():
+            with self.subTest(sample=name):
+                self.assertNotIn(
+                    secrets[name], excerpt_of(text, 4096, self.patterns()), msg="the secret is gone"
+                )
+
+    def test_ordinary_text_is_left_alone(self) -> None:
+        """A sentence about passwords is not a password."""
+        text = "the build finished in 12 seconds"
+        self.assertEqual(excerpt_of(text, 4096, self.patterns()), text, msg="unchanged")
 
 
 if __name__ == "__main__":
