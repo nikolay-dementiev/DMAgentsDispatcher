@@ -42,8 +42,8 @@ class RunLogProcessReader:
     def _read(path: Path, found: list[LoggedProcess], problems: list[str]) -> None:
         """Add the processes of one file; name each line that is not a record of this format."""
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError) as error:
+            lines = path.read_bytes().splitlines()
+        except OSError as error:
             problems.append(f"cannot read {path.name}: {error}")
             return
         for number, line in enumerate(lines, start=1):
@@ -54,11 +54,15 @@ class RunLogProcessReader:
                 found.append(entry)
 
 
-def _entry_of(line: str) -> LoggedProcess | bool | None:
-    """Return the process a line reports, None for another record, False for a damaged line."""
+def _entry_of(line: bytes) -> LoggedProcess | bool | None:
+    """Return the process a line reports, None for another record, False for a damaged line.
+
+    A line is judged alone: bytes that are not text, a number too long to read and a nesting too
+    deep to parse each cost that one line, never the records around it.
+    """
     try:
-        record = json.loads(line)
-    except json.JSONDecodeError:
+        record = json.loads(line.decode("utf-8"))
+    except (ValueError, RecursionError):
         return False
     if not isinstance(record, dict):
         return False
@@ -74,13 +78,27 @@ def _entry_of(line: str) -> LoggedProcess | bool | None:
         data.get("process_id"),
         author.get("boot_id"),
     )
-    if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(process_id, str):
+    start_time = _start_time_of(start)
+    if (
+        not isinstance(pid, int)
+        or isinstance(pid, bool)
+        or not isinstance(process_id, str)
+        or start_time is False
+    ):
         return False
     return LoggedProcess(
         pid=pid,
-        start_time=float(start)
-        if isinstance(start, int | float) and not isinstance(start, bool)
-        else None,
+        start_time=start_time,
         boot_id=boot if isinstance(boot, str) else None,
         process_id=process_id,
     )
+
+
+def _start_time_of(start: object) -> float | bool | None:
+    """Return the start time as a float, None when the record has none, False when unreadable."""
+    if not isinstance(start, int | float) or isinstance(start, bool):
+        return None
+    try:
+        return float(start)
+    except OverflowError:
+        return False

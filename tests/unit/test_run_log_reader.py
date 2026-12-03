@@ -73,6 +73,40 @@ class RunLogReaderTests(unittest.TestCase):
         self.assertEqual([item.pid for item in found.processes], [300], msg="the good line stays")
         self.assertIn("run.log", str(found.problem), msg="the problem names the file")
 
+    def append(self, data: bytes) -> None:
+        """Append raw bytes to the run's log file."""
+        path = self.folder / "runs" / RUN.value / "run.log"
+        with path.open("ab") as handle:
+            handle.write(data)
+
+    def test_lines_that_make_the_parser_fail_in_other_ways_are_named_and_the_rest_is_kept(
+        self,
+    ) -> None:
+        """A huge number, deep nesting or an overflowing time never stop the reader."""
+        self.started(RUN, 300, 1.0, "p-1")
+        started = b'{"action": "process.started", "author": {}, "data": '
+        self.append(b'{"action": "x", "v": ' + b"9" * 5000 + b"}\n")
+        self.append(b"[" * 100000 + b"]" * 100000 + b"\n")
+        self.append(
+            started + b'{"pid": 5, "process_start": ' + b"9" * 400 + b', "process_id": "p"}}\n'
+        )
+        found = self.reader.logged(RUN)
+        self.assertEqual([item.pid for item in found.processes], [300], msg="the good line stays")
+        self.assertIn("line 2", str(found.problem), msg="the huge number is named")
+        self.assertIn("line 3", str(found.problem), msg="the deep nesting is named")
+        self.assertIn("line 4", str(found.problem), msg="the overflowing time is named")
+
+    def test_a_byte_that_is_not_text_costs_one_line_not_the_file(self) -> None:
+        """The valid records around an invalid byte are still read."""
+        self.started(RUN, 300, 1.0, "p-1")
+        self.append(b"\xff\xfe not text\n")
+        self.started(RUN, 301, 2.0, "p-2")
+        found = self.reader.logged(RUN)
+        self.assertEqual(
+            sorted(item.pid for item in found.processes), [300, 301], msg="both good lines"
+        )
+        self.assertIn("line 2", str(found.problem), msg="the damaged line is named")
+
     def test_a_rotated_file_is_read_too(self) -> None:
         """A long run's early records are in the file that was closed."""
         self.started(RUN, 300, 1.0, "p-1")
