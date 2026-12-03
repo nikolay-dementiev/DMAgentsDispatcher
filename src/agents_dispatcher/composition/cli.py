@@ -217,7 +217,12 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
                 settings.providers,
                 occupancy=store,
                 gates=build_account_gates(
-                    settings, environment, store=store, table=LibprocProcessTable()
+                    settings,
+                    environment,
+                    store=store,
+                    table=LibprocProcessTable(),
+                    work_log=work_log,
+                    starter=starter,
                 ),
                 recommendation_model=settings.recommendation_model,
                 recommendation_effort=settings.recommendation_effort,

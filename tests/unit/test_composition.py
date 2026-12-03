@@ -18,6 +18,7 @@ from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, VendorWrite
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.account_gates import ProviderAccountGate
 from agents_dispatcher.application.errors import (
     InputTooLargeError,
@@ -212,7 +213,12 @@ class AccountGateWiringTests(CompositionCase):
         environment = WorkerEnvironment(str(self.home), "example", "/usr/bin/python3", path)
         return dict(
             build_account_gates(
-                settings, environment, store=self.store(settings), table=LibprocProcessTable()
+                settings,
+                environment,
+                store=self.store(settings),
+                table=LibprocProcessTable(),
+                work_log=work_log_for(settings),
+                starter=plain_starter(),
             )
         )
 

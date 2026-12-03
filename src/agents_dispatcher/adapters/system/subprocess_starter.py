@@ -110,7 +110,9 @@ class SubprocessStarter:
             child.wait()
             raise
         return _PipedChild(
-            child, lambda status, output: self._end(spec, process_id, status, None, began, output)
+            child,
+            process_id,
+            lambda status, output: self._end(spec, process_id, status, None, began, output),
         )
 
     def start_detached(self, spec: ProcessSpec) -> StartedProcess:
@@ -244,10 +246,12 @@ class _PipedChild:
     def __init__(
         self,
         child: "subprocess.Popen[str]",
+        process_id: str,
         on_end: Callable[[int, bytes], None],
     ) -> None:
-        """Keep the child and what to do when its end is first known."""
+        """Keep the child, its id and what to do when its end is first known."""
         self._child = child
+        self._process_id = process_id
         self._on_end = on_end
         self._ended = False
         self._output = _Recording(child.stdout) if child.stdout is not None else None
@@ -256,6 +260,11 @@ class _PipedChild:
     def pid(self) -> int:
         """Return the process id of the child."""
         return self._child.pid
+
+    @property
+    def process_id(self) -> str:
+        """Return the id of the child."""
+        return self._process_id
 
     @property
     def stdout(self) -> TextStream:

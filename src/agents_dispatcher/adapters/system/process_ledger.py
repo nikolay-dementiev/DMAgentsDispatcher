@@ -13,11 +13,17 @@ from agents_dispatcher.adapters.system.log_excerpt import (
     compile_patterns,
     result_of_output,
 )
-from agents_dispatcher.adapters.system.log_record import RecordExec, RecordKind, RecordLevel
+from agents_dispatcher.adapters.system.log_record import (
+    RecordExec,
+    RecordKind,
+    RecordLevel,
+    RecordResult,
+)
 from agents_dispatcher.adapters.system.work_log import WorkLog
 from agents_dispatcher.application.ports import ProcessSpec
 
 PROFILE_FLAG = "-p"
+PS_ARGV = ("/bin/ps", "-ax", "-o", "pid=,pgid=")
 SANDBOX_COMMAND = "sandbox-exec"
 
 
@@ -62,6 +68,27 @@ class WorkLogProcessLedger:
             "process.started",
             run_id=spec.run_id,
             data={"process_id": process_id, "pid": pid, "process_start": start_time_s},
+        )
+
+    def table_look(
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        ps_pid: int,
+        returncode: int,
+        duration_s: float,
+    ) -> None:
+        """Write one record for a run of `ps`, which its parent reported after the fact."""
+        self._log.write(
+            RecordKind.PROCESS_END,
+            RecordLevel.INFO,
+            spec.component,
+            "process.shim_ps",
+            run_id=spec.run_id,
+            exec_part=RecordExec(PS_ARGV, None, ()),
+            result=RecordResult(returncode, None, duration_s, None, None, None),
+            data={"process_id": process_id, "pid": ps_pid, "reported_after_the_fact": True},
         )
 
     def ended(  # noqa: PLR0913 - one value per member of the result the format names

@@ -110,6 +110,7 @@ class _SpyPiped:
     """A piped child that exists only on paper."""
 
     pid = 1
+    process_id = "spy"
     stdout = _SpyStream()
 
     def send(self, text: str) -> None:

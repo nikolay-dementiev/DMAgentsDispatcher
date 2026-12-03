@@ -480,6 +480,11 @@ class PipedProcess(Protocol):
         ...
 
     @property
+    def process_id(self) -> str:
+        """Return the id the starter gave the child, the one in its environment and its records."""
+        ...
+
+    @property
     def stdout(self) -> TextStream:
         """Return what the child writes to its standard output."""
         ...
@@ -541,6 +546,18 @@ class ProcessLedger(Protocol):
         self, spec: ProcessSpec, process_id: str, pid: int, start_time_s: float | None
     ) -> None:
         """Record the pid and the start time of the process that now exists."""
+        ...
+
+    def table_look(
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        ps_pid: int,
+        returncode: int,
+        duration_s: float,
+    ) -> None:
+        """Record one run of `ps` that the process `process_id` made, written after the fact."""
         ...
 
     def ended(  # noqa: PLR0913 - one value per member of the result the format names
