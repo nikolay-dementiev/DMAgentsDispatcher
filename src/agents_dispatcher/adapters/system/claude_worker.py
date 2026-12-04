@@ -1,7 +1,8 @@
 """The Claude Code worker adapter (PLAN-4 section 4).
 
-It builds the command line and the environment, reads the installed version and reads the JSON
-result that `--output-format json` prints. The brief goes on standard input, never into the
+It builds the command line and the environment, reads the installed version and reads the
+`result` event that is the last line of the `--output-format stream-json` events; the same events
+carry the tool calls, which `tool_stream` reads. The brief goes on standard input, never into the
 argument array. The environment is built from scratch so nothing of the supervisor's shell leaks
 into the worker; the proxy variables are set in both spellings and no proxy exemption is passed on.
 """
@@ -11,6 +12,7 @@ import re
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
+from agents_dispatcher.adapters.system.tool_streams import ClaudeToolStream
 from agents_dispatcher.application.errors import LaunchError, ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
@@ -45,7 +47,8 @@ _READ_FLAGS = ("--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit")
 _TAIL_FLAGS = (
     "--no-session-persistence",
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",  # the print mode refuses stream-json without it
     "--permission-mode",
     "bypassPermissions",
 )
@@ -153,20 +156,21 @@ class ClaudeCodeWorker:
         )
 
     def tool_stream(self) -> ToolStream | None:
-        """Return None: `--output-format json` prints one result, with no tool events to read."""
-        return None
+        """Return a fresh reader of the `stream-json` events."""
+        return ClaudeToolStream()
 
     def parse(self, outcome: ExecutionOutcome) -> WorkerOutcome:
-        """Read the result object; anything but a clean success is a failure with its text."""
+        """Read the last `result` event; anything but a clean success is a failure with its text."""
         raw = outcome.stdout.strip()
         kept = bounded_text(raw, self._kept_bytes)
-        try:
-            body = json.loads(raw)
-        except json.JSONDecodeError:
+        events = _events_of(raw)
+        if not events:
             return WorkerOutcome(
                 succeeded=False, result_text=f"the worker printed no JSON result: {kept}"
             )
-        if not isinstance(body, dict) or "is_error" not in body or "result" not in body:
+        results = [event for event in events if event.get("type") == "result"]
+        body = results[-1] if results else None
+        if body is None or "is_error" not in body or "result" not in body:
             return WorkerOutcome(
                 succeeded=False,
                 result_text=f"the worker printed an unexpected result: {kept}",
@@ -177,6 +181,19 @@ class ClaudeCodeWorker:
             status = f"the worker exited with status {outcome.exit_status}"
             return WorkerOutcome(succeeded=False, result_text=f"{status}: {text}", model=model)
         return WorkerOutcome(succeeded=body["is_error"] is False, result_text=text, model=model)
+
+
+def _events_of(raw: str) -> list[dict[str, object]]:
+    """Return the JSON objects among the lines of the output; other lines are not events."""
+    events: list[dict[str, object]] = []
+    for line in raw.splitlines():
+        try:
+            value = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(value, dict):
+            events.append(value)
+    return events
 
 
 def _model_of(body: dict[str, object]) -> str | None:

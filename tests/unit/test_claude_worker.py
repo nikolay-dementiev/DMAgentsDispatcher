@@ -1,8 +1,9 @@
 """Tests of the Claude Code worker adapter: argv, environment, brief handling and parsing.
 
-The JSON result shape is the documented `--output-format json` result object of Claude Code
-(`type`, `subtype`, `is_error`, `result`). It is checked against a live capture in the manual
-run of slice 9; until then the fixtures below are spec excerpts, not captures.
+The worker runs Claude Code with `--output-format stream-json --verbose`: one JSON event per
+line, the last of type `result` (`subtype`, `is_error`, `result`, `modelUsage`). The fixture
+`tests/fixtures/claude/stream_json_live.jsonl` is a capture of one real run, reduced and scrubbed
+(see the README beside it); the other bodies here are built from the members that capture shows.
 """
 
 import json
@@ -12,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.claude_worker import ClaudeCodeWorker
+from agents_dispatcher.adapters.system.tool_streams import ClaudeToolStream
 from agents_dispatcher.application.errors import LaunchError, ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
@@ -44,6 +46,9 @@ USAGE_FIELDS = {
     "webSearchRequests": 0,
     "costUSD": 0.0,
 }
+LIVE_CAPTURE = (
+    Path(__file__).parents[1] / "fixtures" / "claude" / "stream_json_live.jsonl"
+).read_text(encoding="utf-8")
 SUCCESS = {
     "type": "result",
     "subtype": "success",
@@ -82,9 +87,22 @@ class ClaudeWorkerCase(unittest.TestCase):
 class CommandTests(ClaudeWorkerCase):
     """What is started, with which arguments and environment."""
 
-    def test_the_json_result_has_no_tool_events_to_read(self) -> None:
-        """`--output-format json` prints one result, so the worker offers no reader."""
-        self.assertIsNone(self.worker.tool_stream(), msg="no reader until the stream format")
+    def test_the_stream_json_events_have_a_fresh_tool_call_reader_for_each_run(self) -> None:
+        """The events carry the tool uses and results, so each run gets a reader of its own."""
+        first, second = self.worker.tool_stream(), self.worker.tool_stream()
+        self.assertIsInstance(first, ClaudeToolStream, msg="the reader of Claude's events")
+        self.assertIsNot(first, second, msg="no state is shared between two runs")
+
+    def test_the_live_capture_yields_its_one_tool_call(self) -> None:
+        """A real run listed the directory with one shell command; the reader finds exactly that."""
+        reader = self.worker.tool_stream()
+        assert reader is not None  # noqa: S101 - narrows the type for the checker in a test
+        (call,) = reader.feed(LIVE_CAPTURE)
+        self.assertEqual(
+            (call.name, call.detail, call.failed),
+            ("Bash", "ls -A | wc -l; ls -A", False),
+            msg="the call of the capture",
+        )
 
     def test_the_argument_array_has_the_fixed_isolation_flags(self) -> None:
         """No shell, every flag a separate element, the empty MCP config inside the sandbox."""
@@ -106,7 +124,8 @@ class CommandTests(ClaudeWorkerCase):
                 str(self.sandbox / "mcp-empty.json"),
                 "--no-session-persistence",
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
                 "--permission-mode",
                 "bypassPermissions",
             ),
@@ -285,15 +304,47 @@ class ParseTests(ClaudeWorkerCase):
         verdict = self.worker.parse(ExecutionOutcome(exit_status=exit_status, stdout=stdout))
         return verdict.succeeded, verdict.result_text
 
+    @staticmethod
+    def stream_of(body: dict[str, object]) -> str:
+        """Return the output of a run: two events before the result line, as a real run prints."""
+        events = [
+            {"type": "system", "subtype": "init", "session_id": "session-1"},
+            {"type": "assistant", "message": {"role": "assistant", "content": []}},
+            body,
+        ]
+        return "".join(json.dumps(event) + "\n" for event in events)
+
+    def test_the_live_capture_is_a_success_with_its_text_and_its_model(self) -> None:
+        """A real run: the result line is the last of nine events of other kinds."""
+        verdict = self.worker.parse(ExecutionOutcome(exit_status=0, stdout=LIVE_CAPTURE))
+        self.assertEqual(
+            (verdict.succeeded, verdict.result_text, verdict.model),
+            (True, "3", "claude-sonnet-5-5"),
+            msg="what the capture says",
+        )
+
+    def test_the_last_result_event_decides_when_more_than_one_is_printed(self) -> None:
+        """A run that is resumed prints a result per turn; the last one is the run's."""
+        first = {**SUCCESS, "result": "first"}
+        stdout = self.stream_of(first) + json.dumps({**SUCCESS, "result": "second"}) + "\n"
+        self.assertEqual(self.parse(stdout), (True, "second"), msg="the last result")
+
+    def test_events_without_a_result_event_are_a_failure_that_keeps_the_text(self) -> None:
+        """A worker that was cut off prints events but no result: nothing is guessed."""
+        stdout = json.dumps({"type": "assistant", "message": {"content": []}}) + "\n"
+        succeeded, text = self.parse(stdout)
+        self.assertFalse(succeeded, msg="no result event is not a success")
+        self.assertIn("assistant", text, msg="the output is kept for the report")
+
     def test_a_success_result_is_a_success_with_its_text(self) -> None:
         """Exit 0 and a non-error result."""
         self.assertEqual(
-            self.parse(json.dumps(SUCCESS)), (True, "Added the function."), msg="success"
+            self.parse(self.stream_of(SUCCESS)), (True, "Added the function."), msg="success"
         )
 
     def model_of(self, body: dict[str, object]) -> str | None:
         """Parse a result body and return the model the adapter read from it."""
-        outcome = ExecutionOutcome(exit_status=0, stdout=json.dumps(body))
+        outcome = ExecutionOutcome(exit_status=0, stdout=self.stream_of(body))
         return self.worker.parse(outcome).model
 
     def test_the_model_is_the_key_of_model_usage_in_the_result(self) -> None:
@@ -347,17 +398,17 @@ class ParseTests(ClaudeWorkerCase):
     def test_an_error_result_is_a_failure_even_with_exit_status_zero(self) -> None:
         """`is_error` decides, not the exit status."""
         body = {**SUCCESS, "subtype": "error_max_turns", "is_error": True, "result": "Out of turns"}
-        succeeded, text = self.parse(json.dumps(body))
+        succeeded, text = self.parse(self.stream_of(body))
         self.assertFalse(succeeded, msg="an error result is not a success")
         self.assertIn("Out of turns", text, msg="the reason is kept")
 
     def test_a_non_zero_exit_status_is_a_failure(self) -> None:
         """Even with a success-looking body."""
-        self.assertFalse(self.parse(json.dumps(SUCCESS), exit_status=1)[0], msg="exit 1")
+        self.assertFalse(self.parse(self.stream_of(SUCCESS), exit_status=1)[0], msg="exit 1")
 
     def test_a_missing_exit_status_is_a_failure(self) -> None:
         """A worker that was stopped has no status."""
-        self.assertFalse(self.parse(json.dumps(SUCCESS), exit_status=None)[0], msg="no status")
+        self.assertFalse(self.parse(self.stream_of(SUCCESS), exit_status=None)[0], msg="no status")
 
     def test_output_that_is_not_json_is_a_failure_with_the_text_kept(self) -> None:
         """Nothing is guessed from unparseable output."""

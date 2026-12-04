@@ -42,8 +42,10 @@ SPEC = SourceRef(
     cli_name="claude",
     cli_version="2.1.304",
     excerpt=(
-        "claude -p --output-format json prints one result object with type, subtype, is_error "
-        "and result; claude --version prints '<version> (Claude Code)'."
+        "claude -p --output-format stream-json --verbose prints one event per line, the last one a "
+        "result event with type, subtype, is_error and result "
+        "(tests/fixtures/claude/stream_json_live.jsonl); "
+        "claude --version prints '<version> (Claude Code)'."
     ),
 )
 BODY = (

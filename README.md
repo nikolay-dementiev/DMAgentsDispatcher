@@ -273,8 +273,9 @@ written stops the start with `LOG_UNAVAILABLE`.
 - **Tool calls.** The tool calls of a worker are read from its output while it runs and written as
   `tool.call` records (the tool name, a redacted and cut detail, whether it failed, and the size,
   hash and excerpt of its result; level `WARNING` when it failed). A worker whose output carries no
-  readable tool events gets one `worker.tools_unavailable` record instead; this is the case for
-  Claude with the `json` output format.
+  readable tool events gets one `worker.tools_unavailable` record instead. Claude runs with the
+  `stream-json` output format and its tool calls are read from the events; its result is the last
+  `result` event of the output.
 - **The reaper.** The cleanup of a run writes `reaper.observe` for what it saw of the run's
   processes, `reaper.signal` for every signal it sent and its outcome (`WARNING` when it was
   denied) and `reaper.refused` for a process it declined to attribute to the run, with the

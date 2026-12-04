@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "init", "session_id": "session-1", "model": "claude-sonnet-5-5", "claude_code_version": "2.1.304"}
+{"type": "assistant", "message": {"model": "claude-sonnet-5-5", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "ls -A | wc -l; ls -A"}}]}, "parent_tool_use_id": null, "session_id": "session-1"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}, "session_id": "session-1"}
+{"type": "system", "subtype": "task_summary", "detail": "Running ls -A | wc -l; ls -A", "session_id": "session-1"}
+{"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_01", "type": "tool_result", "content": "       3\n.git\na.txt\nb.txt", "is_error": false}]}, "parent_tool_use_id": null, "session_id": "session-1"}
+{"type": "assistant", "message": {"model": "claude-sonnet-5-5", "role": "assistant", "content": [{"type": "text", "text": "3"}]}, "parent_tool_use_id": null, "session_id": "session-1"}
+{"type": "result", "subtype": "success", "is_error": false, "result": "3", "num_turns": 2, "stop_reason": "end_turn", "terminal_reason": "completed", "session_id": "session-1", "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 4, "outputTokens": 63, "cacheReadInputTokens": 29336, "cacheCreationInputTokens": 29416, "webSearchRequests": 0, "contextWindow": 1000000, "maxOutputTokens": 128000, "thinkingTokens": 0}}}
