@@ -217,7 +217,8 @@ before the call returns. Folders are private (0700) and files owner-only (0600).
   sandbox. A record of a run is written to both files.
 - A file that would pass `logging.rotate_bytes` is closed as `agentsd-YYYY-MM-DD.1.log` (older
   rotated files move up one number) and a new file is started; nothing is lost or replaced.
-- Files older than `logging.retention_days` are removed when a run is started. Only files this
+- Files older than `logging.retention_days` are removed when a run is started, by the command line (`start`, `run`) and by the MCP server (at its
+  start and before each `start` call). Only files this
   SDK named are removed, never a link, a folder or a file of another name, and the pass records
   how many files it removed and every file it could not remove.
 
