@@ -514,14 +514,30 @@ class LogLostDuringTheRunTests(SupervisorCase):
             self.assertLess(time.monotonic(), deadline, msg=f"the run never reached {state.name}")
             time.sleep(0.1)
 
+    def replace_logs_with_a_file(self) -> None:
+        """Put a plain file where the log folder was; the running supervisor may remake it first.
+
+        A record written between the move and the file makes the folder again, so the move is
+        repeated until the file takes the name.
+        """
+        logs = self.root / "state" / "logs"
+        for attempt in range(200):
+            if logs.is_dir():
+                logs.rename(self.root / "state" / f"logs-moved-{attempt}")
+            try:
+                with logs.open("x", encoding="utf-8") as handle:
+                    handle.write("a file where the folder was")
+            except OSError:
+                continue
+            return
+        self.fail("the log folder could not be replaced by a file")
+
     def test_a_log_folder_that_stops_working_ends_the_run_as_log_unavailable(self) -> None:
         """The watch loop asks the log on every poll: the worker is stopped and the reason named."""
         FakeExecutable("claude", SLOW_BODY, SPEC).write_to(self.bin)
         process = self.start_supervisor()
         self.wait_for_state(RunState.RUNNING)
-        logs = self.root / "state" / "logs"
-        logs.rename(self.root / "state" / "logs-moved")
-        logs.write_text("a file where the folder was", encoding="utf-8")
+        self.replace_logs_with_a_file()
         process.wait(timeout=60)
         found = self.store.get(self.run_id)
         assert process.stderr is not None  # noqa: S101 - narrows the type for the checker in a test
