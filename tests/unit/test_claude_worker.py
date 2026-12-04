@@ -329,6 +329,13 @@ class ParseTests(ClaudeWorkerCase):
         stdout = self.stream_of(first) + json.dumps({**SUCCESS, "result": "second"}) + "\n"
         self.assertEqual(self.parse(stdout), (True, "second"), msg="the last result")
 
+    def test_lines_that_are_not_json_objects_before_the_result_do_not_hide_it(self) -> None:
+        """A warning line, a bare number and a list come before the result; it is still read."""
+        stdout = "warning: something printed\n42\n[1, 2]\n" + json.dumps(SUCCESS) + "\n"
+        self.assertEqual(
+            self.parse(stdout), (True, "Added the function."), msg="the result after odd lines"
+        )
+
     def test_events_without_a_result_event_are_a_failure_that_keeps_the_text(self) -> None:
         """A worker that was cut off prints events but no result: nothing is guessed."""
         stdout = json.dumps({"type": "assistant", "message": {"content": []}}) + "\n"
