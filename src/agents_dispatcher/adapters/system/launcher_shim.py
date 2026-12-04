@@ -12,8 +12,9 @@ Protocol:
   - the control pipe (the descriptor given as the only argument): the supervisor holds the write
     end. End-of-file on it means "stop the group", whether the supervisor closed the pipe on
     purpose or died;
-  - standard output: `EXIT <status>` when the worker ends (a negative status is a signal), or
-    `LAUNCH_FAILED <reason>` when it could not be started.
+  - standard output: `STARTED <pid>` once the worker exists, `EXIT <status>` when it ends (a
+    negative status is a signal), `PS <pid> <status> <seconds>` for each look at the process table
+    that the stop makes, or `LAUNCH_FAILED <reason>` when the worker could not be started.
 """
 
 import json
@@ -52,6 +53,7 @@ def main(argv: list[str]) -> int:
     except OSError as error:
         _report(f"LAUNCH_FAILED {error}")
         return 1
+    _report(f"STARTED {worker.pid}")
     reported = False
     while True:
         readable, _, _ = select.select([control_fd], [], [], POLL_S)
@@ -121,10 +123,12 @@ def _stop_group(worker: subprocess.Popen[bytes], term_grace_s: float) -> int:
 
 def _others_in_group(group: int) -> bool:
     """Return whether any process other than this shim is still in the group."""
+    began = time.monotonic()
     listing = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
         [PS, "-ax", "-o", "pid=,pgid="], stdout=subprocess.PIPE, text=True
     )
     output, _ = listing.communicate()
+    _report(f"PS {listing.pid} {listing.returncode} {time.monotonic() - began:.3f}")
     mine = {os.getpid(), listing.pid}
     for line in output.splitlines():
         fields = line.split()

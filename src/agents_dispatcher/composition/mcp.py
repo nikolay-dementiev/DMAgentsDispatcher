@@ -8,7 +8,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TextIO
 
 from agents_dispatcher.adapters.system.decision_log import FileMcpLog
@@ -17,12 +17,16 @@ from agents_dispatcher.adapters.system.mcp_stdio import FdInput, FdOutput
 from agents_dispatcher.adapters.system.package_version import PackageMetadataVersionSource
 from agents_dispatcher.adapters.system.settings_loader import account_home_dir
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals, claim_stdio
+from agents_dispatcher.adapters.system.work_log import work_log_for
+from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import McpSettings, Settings
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
+from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.composition.retention import apply_account_retention
 from agents_dispatcher.composition.wiring import load_account_settings
 from agents_dispatcher.interfaces.mcp.framing import FrameLimits
-from agents_dispatcher.interfaces.mcp.ports import McpEventLog
+from agents_dispatcher.interfaces.mcp.ports import McpEventLog, ToolEndpoint
 from agents_dispatcher.interfaces.mcp.server import ServerLimits
 from agents_dispatcher.interfaces.mcp.stream_transport import StreamTransport, Timings
 
@@ -31,6 +35,29 @@ EXIT_INVALID_INPUT = 2
 # Room for the protocol answers (errors, pings) that are queued beside the largest tool answers.
 OUTBOX_HEADROOM_BYTES = 1_048_576
 POLL_S = 0.05
+RETAINED_TOOLS = frozenset({"start"})
+
+
+class RetainingEndpoint:
+    """Applies the retention pass before a tool that starts a run, then runs the tool.
+
+    A start is the one call that makes the log grow for a long time; the other tools add no run.
+    """
+
+    def __init__(self, inner: ToolEndpoint, retain: Callable[[], None]) -> None:
+        """Keep the wrapped endpoint and the pass."""
+        self._inner = inner
+        self._retain = retain
+
+    def tools(self) -> Sequence[dict[str, object]]:
+        """Return the tool descriptions of the wrapped endpoint."""
+        return self._inner.tools()
+
+    def call(self, name: str, arguments: object, cancelled: Callable[[], bool]) -> ToolOutcome:
+        """Apply the pass for a start, then run the tool."""
+        if name in RETAINED_TOOLS:
+            self._retain()
+        return self._inner.call(name, arguments, cancelled)
 
 
 def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.stderr) -> int:
@@ -57,21 +84,46 @@ def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.s
     stdio = claim_stdio()
     shutdown = threading.Event()
     with ShutdownSignals(shutdown):
+        fail_closed = settings.logging_failure_policy == "fail_closed"
+        mcp_log = FileMcpLog(
+            work_log_for(settings, caller="mcp"),
+            lambda text: _show(stderr, text),
+            on_failure=shutdown.set if fail_closed else None,
+        )
+        _retain(settings, mcp_log, stderr)
         code = serve(
             settings,
             build_services(),
             version=version,
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
-            log=FileMcpLog(settings.logging_directory, lambda text: _show(stderr, text)),
+            log=mcp_log,
             shutdown=shutdown,
+            retain=lambda: _retain(settings, mcp_log, stderr),
         )
+        if fail_closed and mcp_log.failed:
+            stderr.write(
+                f"agentsd: error: LOG_UNAVAILABLE: the work log in {settings.logging_directory} "
+                "could not be written, so the server stopped (logging.failure_policy is "
+                "fail_closed)\n"
+            )
+            return EXIT_FAILURE
     if code != 0:
         stderr.write(
-            f"agentsd: error: the MCP server ended abnormally; see {settings.logging_directory}"
-            "/sdk.log for the reason\n"
+            f"agentsd: error: the MCP server ended abnormally; see the work log in "
+            f"{settings.logging_directory} for the reason\n"
         )
     return code
+
+
+def _retain(settings: Settings, mcp_log: FileMcpLog, stderr: TextIO) -> None:
+    """Apply the retention pass; a fault is shown on standard error and never stops a start."""
+    try:
+        apply_account_retention(settings, work_log_for(settings, caller="mcp"))
+    except (DecisionLogError, WorkLogError, OSError) as error:
+        message = f"the log retention pass failed: {error}"
+        _show(stderr, message)
+        mcp_log.record("RETENTION_FAILED", f"error={type(error).__name__}")
 
 
 def _show(stderr: TextIO, text: str) -> None:
@@ -88,6 +140,7 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
     output_fd: int,
     log: McpEventLog,
     shutdown: threading.Event,
+    retain: Callable[[], None],
 ) -> int:
     """Serve over two descriptors until the input ends or `shutdown` is set."""
     mcp = settings.mcp
@@ -113,7 +166,7 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
     endpoint = ServicesToolEndpoint(
         services=services, wait_max_s=mcp.wait_max_s, parse_json=json.loads
     )
-    return transport.serve(endpoint, shutdown)
+    return transport.serve(RetainingEndpoint(endpoint, retain), shutdown)
 
 
 def _limits(mcp: McpSettings) -> ServerLimits:

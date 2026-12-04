@@ -14,7 +14,7 @@ from pathlib import Path
 from agents_dispatcher.adapters.system.git_cli import GitCli
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
 from agents_dispatcher.application.errors import WorkspaceError, WorkspaceNotGitError
-from agents_dispatcher.application.ports import PreparedWorkspace, SealedResult
+from agents_dispatcher.application.ports import PreparedWorkspace, ProcessStarter, SealedResult
 from agents_dispatcher.domain.run import RunId
 
 _FULL_HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -36,10 +36,10 @@ MODE_GITLINK = "160000"
 class GitWorkspace:
     """A `Workspace` backed by `git worktree` under a run area."""
 
-    def __init__(self, run_area: str, *, git: GitCli | None = None) -> None:
-        """Keep the run area (created on first use) and the Git wrapper."""
+    def __init__(self, run_area: str, starter: ProcessStarter) -> None:
+        """Keep the run area (created on first use) and the Git wrapper over the starter."""
         self._run_area = run_area
-        self._git = git or GitCli()
+        self._git = GitCli(starter)
         self._repos: dict[str, str] = {}
         self._gitdirs: dict[str, str] = {}
 

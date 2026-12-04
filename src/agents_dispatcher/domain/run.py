@@ -65,6 +65,7 @@ class TerminalReason(Enum):
     STOPPED = "STOPPED"
     ORPHANED = "ORPHANED"
     LAUNCH_LOST = "LAUNCH_LOST"
+    LOG_UNAVAILABLE = "LOG_UNAVAILABLE"
 
 
 @dataclass(frozen=True)

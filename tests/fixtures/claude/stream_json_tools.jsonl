@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init", "session_id": "s1"}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "I will list files."}, {"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "ls -la", "description": "list"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "total 0\nfile.txt\n", "is_error": false}]}}
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_02", "name": "Read", "input": {"file_path": "/work/missing.txt"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_02", "content": [{"type": "text", "text": "File does not exist."}], "is_error": true}]}}
+{"type": "result", "subtype": "success", "is_error": false, "result": "done"}

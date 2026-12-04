@@ -279,6 +279,96 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key, self.refused(text), msg="the error names the key")
 
+    def test_the_work_log_settings_carry_their_defaults_and_can_be_changed(self) -> None:
+        """Level, excerpt bound, rotation size, retention, display zone and redaction patterns."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.logging_level, "info", msg="logging.level")
+        self.assertEqual(shipped.logging_excerpt_bytes, 4096, msg="logging.excerpt_bytes")
+        self.assertEqual(shipped.logging_rotate_bytes, 10485760, msg="logging.rotate_bytes")
+        self.assertEqual(shipped.logging_retention_days, 30, msg="logging.retention_days")
+        self.assertEqual(shipped.logging_display_time_zone, "", msg="the system zone")
+        self.assertGreaterEqual(
+            len(shipped.logging_redaction_patterns), 3, msg="the shipped redaction patterns"
+        )
+        changed = load_shipped(
+            '[logging]\nlevel = "debug"\nexcerpt_bytes = 100\nrotate_bytes = 2048\n'
+            'retention_days = 7\ndisplay_time_zone = "Europe/Kyiv"\n'
+            'redaction_patterns = ["abc[0-9]+"]\n'
+        )
+        self.assertEqual(
+            (
+                changed.logging_level,
+                changed.logging_excerpt_bytes,
+                changed.logging_rotate_bytes,
+                changed.logging_retention_days,
+                changed.logging_display_time_zone,
+                changed.logging_redaction_patterns,
+            ),
+            ("debug", 100, 2048, 7, "Europe/Kyiv", ("abc[0-9]+",)),
+            msg="every value can be changed",
+        )
+
+    def test_the_failure_policy_settings_carry_their_defaults_and_can_be_changed(self) -> None:
+        """A closed log by default; the buffered window, outbox bound and batch are settings."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.logging_failure_policy, "fail_closed", msg="the default policy")
+        self.assertEqual(shipped.logging_buffered_active_s, 5.0, msg="logging.buffered_active_s")
+        self.assertEqual(shipped.logging_outbox_bytes, 67108864, msg="logging.outbox_bytes")
+        self.assertEqual(shipped.logging_delivery_batch_records, 128, msg="the batch")
+        changed = load_shipped(
+            '[logging]\nfailure_policy = "buffered_active"\nbuffered_active_s = "2"\n'
+            "outbox_bytes = 4096\ndelivery_batch_records = 8\n"
+        )
+        self.assertEqual(
+            (
+                changed.logging_failure_policy,
+                changed.logging_buffered_active_s,
+                changed.logging_outbox_bytes,
+                changed.logging_delivery_batch_records,
+            ),
+            ("buffered_active", 2.0, 4096, 8),
+            msg="every value can be changed",
+        )
+
+    def test_the_argv_element_bound_has_a_default_and_can_be_changed_but_not_to_zero(self) -> None:
+        """A longer argument is cut in a process record; the bound is a setting."""
+        self.assertEqual(
+            load_shipped().logging_argv_element_bytes, 512, msg="logging.argv_element_bytes"
+        )
+        changed = load_shipped("[logging]\nargv_element_bytes = 64\n")
+        self.assertEqual(changed.logging_argv_element_bytes, 64, msg="it can be changed")
+        self.assertIn(
+            "logging.argv_element_bytes",
+            self.refused("[logging]\nargv_element_bytes = 0\n"),
+            msg="a zero bound names the key",
+        )
+
+    def test_invalid_failure_policy_settings_are_refused_by_key(self) -> None:
+        """An unknown policy, a zero window, a zero outbox and a zero batch name the key."""
+        cases = {
+            "logging.failure_policy": '[logging]\nfailure_policy = "continue"\n',
+            "logging.buffered_active_s": '[logging]\nbuffered_active_s = "0"\n',
+            "logging.outbox_bytes": "[logging]\noutbox_bytes = 0\n",
+            "logging.delivery_batch_records": "[logging]\ndelivery_batch_records = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+
+    def test_invalid_work_log_settings_are_refused_by_key(self) -> None:
+        """An unknown level, a zero bound, an unknown zone and a broken pattern name the key."""
+        cases = {
+            "logging.level": '[logging]\nlevel = "loud"\n',
+            "logging.excerpt_bytes": "[logging]\nexcerpt_bytes = 0\n",
+            "logging.rotate_bytes": "[logging]\nrotate_bytes = 0\n",
+            "logging.retention_days": "[logging]\nretention_days = 0\n",
+            "logging.display_time_zone": '[logging]\ndisplay_time_zone = "Nowhere/Land"\n',
+            "logging.redaction_patterns": '[logging]\nredaction_patterns = ["a("]\n',
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+
     def test_invalid_list_bounds_are_refused_by_key(self) -> None:
         """Zero is refused, and a default above the maximum is refused naming the default."""
         cases = {

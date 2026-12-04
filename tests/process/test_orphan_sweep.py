@@ -22,15 +22,19 @@ from agents_dispatcher.application.containment import CleanupResult, CleanupVerd
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
+    BootIdentity,
     FinishRecord,
+    LoggedProcesses,
     ProcessIdentity,
+    ProcessLogReader,
     SignalResult,
 )
-from agents_dispatcher.domain.attribution import Attributed, RunFacts, Source
+from agents_dispatcher.domain.attribution import Attributed, LoggedProcess, RunFacts, Source
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
 from tests.support.confinement_kit import nobody_protected, real_cleanup
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.logged_kit import FixedBoot, FixedReader
 from tests.support.narrow import present
 from tests.support.routing import ROUTING
 from tests.support.start_times import start_time_of
@@ -71,6 +75,7 @@ class RecordingResiduals:
         self.held_calls: list[tuple[RunId, tuple[str, ...]]] = []
         self.unseen_calls: list[RunId] = []
         self.fail_held_with: str | None = None
+        self.fail_unseen_with: str | None = None
 
     def unreadable(self, run_id: RunId, names: tuple[str, ...]) -> None:
         """Ignore processes that could not be read; these tests do not look at them."""
@@ -83,6 +88,8 @@ class RecordingResiduals:
 
     def unseen(self, run_id: RunId) -> None:
         """Keep the run whose sign of life could not be found."""
+        if self.fail_unseen_with is not None:
+            raise DecisionLogError(self.fail_unseen_with)
         self.unseen_calls.append(run_id)
 
 
@@ -151,11 +158,13 @@ class OrphanSweepTests(HardTimeoutCase):
         if identity is not None:
             self.store.set_process(self.run_id, identity)
 
-    def sweeper(self) -> OrphanSweeper:
+    def sweeper(self, *, fail_closed: bool = False) -> OrphanSweeper:
         """Build the sweeper under test."""
-        return self.sweeper_at(time.time)
+        return self.sweeper_at(time.time, fail_closed=fail_closed)
 
-    def sweeper_at(self, epoch_s: Callable[[], float]) -> OrphanSweeper:
+    def sweeper_at(
+        self, epoch_s: Callable[[], float], *, fail_closed: bool = False
+    ) -> OrphanSweeper:
         """Build the sweeper under test with this wall clock and a 35 s unclaimed bound."""
         return OrphanSweeper(
             self.store,
@@ -170,9 +179,16 @@ class OrphanSweepTests(HardTimeoutCase):
             epoch_s=epoch_s,
             notify=self.notices.append,
             residuals=self.residuals,
+            fail_closed=fail_closed,
         )
 
-    def sweeper_using(self, containment: Callable[[RunFacts], CleanupResult]) -> OrphanSweeper:
+    def sweeper_using(
+        self,
+        containment: Callable[[RunFacts], CleanupResult],
+        *,
+        logged: ProcessLogReader | None = None,
+        boot: BootIdentity | None = None,
+    ) -> OrphanSweeper:
         """Build the sweeper under test over this cleanup instead of the real one."""
         return OrphanSweeper(
             self.store,
@@ -186,6 +202,8 @@ class OrphanSweepTests(HardTimeoutCase):
             protected=nobody_protected,
             notify=self.notices.append,
             residuals=self.residuals,
+            logged=logged,
+            boot=boot,
         )
 
     def test_a_dead_run_with_a_process_that_cannot_be_ended_is_quarantined_not_orphaned(
@@ -216,6 +234,48 @@ class OrphanSweepTests(HardTimeoutCase):
         self.assertIsNotNone(kept, msg="the outcome it would have ended with is kept")
         self.assertEqual(
             present(kept).terminal_reason, TerminalReason.ORPHANED, msg="orphaned, once released"
+        )
+
+    def test_a_cleanup_record_that_could_not_be_written_becomes_a_report_note(self) -> None:
+        """The cleanup went on without the record; the report of the run says it was lost."""
+        self.register(None)
+
+        def finished(facts: RunFacts) -> CleanupResult:  # noqa: ARG001 - the facts are not read
+            return CleanupResult(
+                CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset(), log_faults=("disk full",)
+            )
+
+        with self.assertRaises(DecisionLogError, msg="the fail-closed policy applies"):
+            self.sweeper_using(finished).close_if_orphaned(self.run_id)
+        notes = json.loads(str(self.store.get(self.run_id).report_json))["notes"]
+        self.assertTrue(
+            any("the SDK log could not be written: disk full" in note for note in notes),
+            msg="the lost record is a note of the report, after the run was closed",
+        )
+
+    def test_the_cleanup_is_given_the_logged_processes_and_a_gap_in_the_log_is_a_note(self) -> None:
+        """The run's own log is read before the cleanup, and what was missing is said."""
+        self.register(None)
+        seen: list[RunFacts] = []
+
+        def capture(facts: RunFacts) -> CleanupResult:
+            seen.append(facts)
+            return CleanupResult(CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset())
+
+        entry = LoggedProcess(pid=300, start_time=5.0, boot_id="boot-1", process_id="p-1")
+        sweeper = self.sweeper_using(
+            capture,
+            logged=FixedReader(LoggedProcesses((entry,), "run.log line 2 is not a record")),
+            boot=FixedBoot("boot-1"),
+        )
+        sweeper.close_if_orphaned(self.run_id)
+        self.assertEqual(
+            (seen[0].logged, seen[0].boot_id), ((entry,), "boot-1"), msg="the layer is fed"
+        )
+        notes = json.loads(str(self.store.get(self.run_id).report_json))["notes"]
+        self.assertTrue(
+            any("could not be read whole: run.log line 2" in note for note in notes),
+            msg="the gap is a note of the report",
         )
 
     def test_a_dead_run_whose_table_could_not_be_shown_empty_is_quarantined_without_survivors(
@@ -436,10 +496,19 @@ class OrphanSweepTests(HardTimeoutCase):
         self.assertIsNone(bystander.poll(), msg="the unverifiable group survives")
         self.assertEqual(self.store.get(self.run_id).state, RunState.TERMINAL, msg="run closed")
 
+    def own_group_start(self) -> float:
+        """Return a start time for this process's group, even when its leader has already gone.
+
+        A test runner started from a shell that exited leads a group nobody is left to lead; the
+        row only needs a real start time, so this process's own is the fallback.
+        """
+        leader = start_time_of(self.table, os.getpgrp())
+        return present(leader if leader is not None else start_time_of(self.table, os.getpid()))
+
     def test_the_system_groups_and_the_sweeping_process_own_group_are_never_signalled(self) -> None:
         """A damaged row must not make the sweep signal pgid 0, pgid 1 or its own group."""
         own = os.getpgrp()
-        own_start = present(start_time_of(self.table, own))
+        own_start = self.own_group_start()
         for pgid, start in ((0, own_start), (1, 1.0), (own, own_start)):
             with self.subTest(pgid=pgid), mock.patch("os.killpg") as killpg:
                 scratch = tempfile.TemporaryDirectory()
@@ -564,6 +633,43 @@ class OrphanSweepTests(HardTimeoutCase):
             self.store.get(self.run_id).state, RunState.QUARANTINED, msg="and the run is held"
         )
 
+    def test_under_fail_closed_a_held_line_that_cannot_be_written_is_raised_after_the_run_is_closed(
+        self,
+    ) -> None:
+        """The run is closed and the visitor spared first; then the log failure is not swallowed."""
+        worktree = self.run_folder()
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.show_alive_until(time.time())
+        time.sleep(0.3)
+        visitor = self.spawn(marker=False, cwd=worktree)
+        self.residuals.fail_held_with = "disk full"
+        with self.assertRaises(DecisionLogError, msg="the policy applies") as caught:
+            self.sweeper(fail_closed=True).sweep()
+        self.assertIn("disk full", str(caught.exception), msg="the cause is named")
+        self.assertIs(
+            self.store.get(self.run_id).state, RunState.QUARANTINED, msg="the run is still held"
+        )
+        self.assertIsNone(visitor.poll(), msg="and the visitor was not touched")
+
+    def test_under_fail_closed_a_run_with_no_sign_of_life_is_closed_and_the_failure_raised(
+        self,
+    ) -> None:
+        """An unseen line that cannot be written does not leave the run open."""
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.residuals.fail_unseen_with = "disk full"
+        with self.assertRaises(DecisionLogError, msg="the policy applies"):
+            self.sweeper(fail_closed=True).sweep()
+        self.assertIs(
+            self.store.get(self.run_id).state, RunState.TERMINAL, msg="the run was closed anyway"
+        )
+
+    def test_under_buffered_active_a_lost_unseen_line_is_told_and_the_sweep_goes_on(self) -> None:
+        """The buffered policy keeps today's behaviour: one notice, no error."""
+        self.register(ProcessIdentity(pgid=2**22, start_time_s=1.0))
+        self.residuals.fail_unseen_with = "disk full"
+        self.sweeper(fail_closed=False).sweep()
+        self.assertTrue(any("disk full" in note for note in self.notices), msg="the notice")
+
     def test_a_resolve_of_a_swept_run_never_signals_the_visitor_and_settles_once_it_leaves(
         self,
     ) -> None:
@@ -652,7 +758,7 @@ class OrphanSweepTests(HardTimeoutCase):
             captured.append(facts)
             return CleanupResult(CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset())
 
-        own_start = present(start_time_of(self.table, os.getpgrp()))
+        own_start = self.own_group_start()
         for pgid, start in ((0, own_start), (1, 1.0), (os.getpgrp(), own_start)):
             self.run_id = RunId(str(uuid.uuid4()))
             self.register(ProcessIdentity(pgid=pgid, start_time_s=start))

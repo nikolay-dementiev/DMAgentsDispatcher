@@ -1,7 +1,8 @@
 """End-to-end tests of `agentsd run` through the real Seatbelt profile, proxy and Git worktree.
 
-The worker is a fake `claude` script. Its output shape is the documented `--output-format json`
-result object of Claude Code 2.1.304 (spec excerpt); the one real run is a separate, manual step.
+The worker is a fake `claude` script. Its output shape is the `--output-format stream-json` result
+event of Claude Code 2.1.304 (see tests/fixtures/claude/stream_json_live.jsonl); it prints the
+result line only.
 """
 
 import io
@@ -31,8 +32,10 @@ SPEC = SourceRef(
     cli_name="claude",
     cli_version="2.1.304",
     excerpt=(
-        "claude -p --output-format json prints one result object with type, subtype, is_error "
-        "and result; claude --version prints '<version> (Claude Code)'; claude auth status "
+        "claude -p --output-format stream-json --verbose prints one event per line, the last one a "
+        "result event with type, subtype, is_error and result "
+        "(tests/fixtures/claude/stream_json_live.jsonl); "
+        "claude --version prints '<version> (Claude Code)'; claude auth status "
         "prints one JSON object with loggedIn and exits 0 when logged in "
         "(tests/fixtures/claude/auth_status_in.json)."
     ),

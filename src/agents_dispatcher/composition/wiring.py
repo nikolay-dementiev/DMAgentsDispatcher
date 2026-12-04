@@ -1,6 +1,5 @@
 """Shared wiring of the CLI and the supervisor: settings, confinement paths and the use case."""
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +13,11 @@ from agents_dispatcher.adapters.system.account_observers import (
 from agents_dispatcher.adapters.system.claude_worker import ClaudeCodeWorker
 from agents_dispatcher.adapters.system.codex_account import BOUND_BUCKET, CodexAccountDialogue
 from agents_dispatcher.adapters.system.codex_worker import CodexWorker
-from agents_dispatcher.adapters.system.decision_log import FileInspectionLog, FileResidualLog
+from agents_dispatcher.adapters.system.decision_log import (
+    FileCleanupObserver,
+    FileInspectionLog,
+    FileResidualLog,
+)
 from agents_dispatcher.adapters.system.detached_launcher import DetachedLauncherConfig
 from agents_dispatcher.adapters.system.egress_proxy import ConnectAllowlistProxy, ProxyConfig
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
@@ -44,15 +47,21 @@ from agents_dispatcher.adapters.system.settings_loader import (
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
-from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.tool_lookup import resolve_tool
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
+from agents_dispatcher.adapters.system.work_log import WorkLog, WorkLogGuard
 from agents_dispatcher.application.account_gates import AccountReader, ProviderAccountGate
 from agents_dispatcher.application.account_watch import ProviderAccountWatch
-from agents_dispatcher.application.ports import StopPoll, Worker
+from agents_dispatcher.application.ports import ProcessStarter, StopPoll, Worker
 from agents_dispatcher.application.routing import AccountGate
 from agents_dispatcher.application.run_task import RunTask
 from agents_dispatcher.application.settings import Settings, SettingsError
+from agents_dispatcher.composition.processes import (
+    build_process_ledger,
+    build_process_starter,
+    build_tool_call_log,
+    new_process_id,
+)
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.quota import QuotaMode
 from agents_dispatcher.domain.run import Limits
@@ -94,6 +103,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
     table: LibprocProcessTable,
     owners: FileRunOwners,
     stops: StopPoll,
+    work_log: WorkLog,
     provider: str,
 ) -> RunParts:
     """Wire every adapter of one run into the `RunTask` use case."""
@@ -105,10 +115,11 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
     )
     clock = SuspendInclusiveClock()
     proxy = ConnectAllowlistProxy(proxy_config(settings, provider))
+    starter = build_process_starter(settings, work_log)
     task = RunTask(
-        workspace=GitWorkspace(settings.run_area_path),
+        workspace=GitWorkspace(settings.run_area_path, starter),
         egress=proxy,
-        worker=build_worker(settings, environment, provider, executable),
+        worker=build_worker(settings, environment, provider, executable, starter),
         confinement=SeatbeltConfinement(
             ConfinementConfig(
                 denied_reads=denied_read_paths(settings, provider),
@@ -133,6 +144,10 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
             sleeper=SystemSleeper(),
             disk_walk=OsDiskWalk(),
             protected=live_run_identities(store),
+            starter=starter,
+            ledger=build_process_ledger(settings, work_log),
+            new_process_id=new_process_id,
+            observer=FileCleanupObserver(work_log),
         ),
         store=store,
         clock=clock,
@@ -140,14 +155,20 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
         stops=stops,
         renderer=JsonReportRenderer(),
         default_limits=Limits(hard_s=settings.hard_s, memory_bytes=settings.memory_bytes),
-        watch=_watch(settings, environment, provider, executable, store, table),
-        residuals=FileResidualLog(settings.logging_directory, epoch_s=time.time, stamp=iso_utc),
+        watch=_watch(settings, environment, provider, executable, store, table, work_log, starter),
+        residuals=FileResidualLog(work_log),
+        log_guard=WorkLogGuard(work_log),
+        tool_log=build_tool_call_log(settings, work_log),
     )
     return RunParts(task, proxy)
 
 
 def build_worker(
-    settings: Settings, environment: WorkerEnvironment, provider: str, executable: str
+    settings: Settings,
+    environment: WorkerEnvironment,
+    provider: str,
+    executable: str,
+    starter: ProcessStarter,
 ) -> Worker:
     """Return the worker adapter of the implementation that runs `provider`."""
     implementation = settings.providers[provider].implementation
@@ -163,6 +184,7 @@ def build_worker(
         home=environment.account_home,
         user=environment.account_user,
         kept_bytes=settings.public_summary_bytes,
+        starter=starter,
         path=environment.path,
     )
 
@@ -290,12 +312,14 @@ def live_run_identities(store: SqliteRunStore) -> Callable[[str], frozenset[Proc
     return identities
 
 
-def _inspector(
+def _inspector(  # noqa: PLR0913, PLR0917 - the composition root wires exactly these
     settings: Settings,
     environment: WorkerEnvironment,
     provider: str,
     profile: ProviderProfile,
     table: LibprocProcessTable,
+    work_log: WorkLog,
+    starter: ProcessStarter,
 ) -> ConfinedLoginInspector:
     """Return an inspector that runs commands of `provider` under `profile`."""
     confinement = SeatbeltConfinement(
@@ -324,6 +348,10 @@ def _inspector(
         # The inspector works in its own scratch folder under a fresh marker: no other run's
         # process can match it by group, ancestry, marker or folder.
         protected=lambda _marker: frozenset(),
+        starter=starter,
+        ledger=build_process_ledger(settings, work_log),
+        new_process_id=new_process_id,
+        observer=FileCleanupObserver(work_log),
     )
     return ConfinedLoginInspector(
         confinement=confinement,
@@ -338,12 +366,14 @@ def _inspector(
     )
 
 
-def build_account_gates(
+def build_account_gates(  # noqa: PLR0913 - the composition root wires exactly these
     settings: Settings,
     environment: WorkerEnvironment,
     *,
     store: SqliteRunStore,
     table: LibprocProcessTable,
+    work_log: WorkLog,
+    starter: ProcessStarter,
 ) -> dict[str, AccountGate]:
     """Build the account gate of each provider whose tool can be found.
 
@@ -361,7 +391,9 @@ def build_account_gates(
             )
         except SettingsError:
             continue
-        login, account = _observers(settings, environment, provider, executable, table)
+        login, account = _observers(
+            settings, environment, provider, executable, table, work_log, starter
+        )
         gates[provider] = ProviderAccountGate(
             login=login,
             account=account,
@@ -374,23 +406,31 @@ def build_account_gates(
     return gates
 
 
-def _observers(
+def _observers(  # noqa: PLR0913, PLR0917 - the composition root wires exactly these
     settings: Settings,
     environment: WorkerEnvironment,
     provider: str,
     executable: str,
     table: LibprocProcessTable,
+    work_log: WorkLog,
+    starter: ProcessStarter,
 ) -> tuple[BoundLoginObserver, AccountReader | None]:
     """Return the confined login observer of `provider` and, if its tool has one, its reader."""
     implementation = settings.providers[provider].implementation
-    log = FileInspectionLog(settings.logging_directory)
+    log = FileInspectionLog(work_log)
     probe: LoginProbe
     account: AccountReader | None = None
     if implementation == "builtin.codex":
         probe = CodexLoginProbe(executable)
         account = ConfinedAccountReader(
             _inspector(
-                settings, environment, provider, inspector_profile(settings, provider), table
+                settings,
+                environment,
+                provider,
+                inspector_profile(settings, provider),
+                table,
+                work_log,
+                starter,
             ),
             CodexAccountDialogue(executable, settings.bound_buckets.get(provider, BOUND_BUCKET)),
             lambda: ConnectAllowlistProxy(proxy_config(settings, provider)),
@@ -400,7 +440,15 @@ def _observers(
     else:
         probe = ClaudeLoginProbe(executable)
     login = BoundLoginObserver(
-        _inspector(settings, environment, provider, provider_profile(settings, provider), table),
+        _inspector(
+            settings,
+            environment,
+            provider,
+            provider_profile(settings, provider),
+            table,
+            work_log,
+            starter,
+        ),
         probe,
         provider,
         log,
@@ -415,7 +463,11 @@ def _watch(  # noqa: PLR0913, PLR0917 - the composition root wires exactly these
     executable: str,
     store: SqliteRunStore,
     table: LibprocProcessTable,
+    work_log: WorkLog,
+    starter: ProcessStarter,
 ) -> ProviderAccountWatch:
     """Return the watch over the account of `provider` for one supervised run."""
-    login, account = _observers(settings, environment, provider, executable, table)
+    login, account = _observers(
+        settings, environment, provider, executable, table, work_log, starter
+    )
     return ProviderAccountWatch(login=login, account=account, ledger=store, fingerprint=fingerprint)

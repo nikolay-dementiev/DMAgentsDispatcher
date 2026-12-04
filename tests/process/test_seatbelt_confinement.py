@@ -123,6 +123,7 @@ class ConfinementCase(HardTimeoutCase):
         mode: TaskMode = TaskMode.WRITE,
         should_stop: Callable[[], bool] = lambda: False,
         provider: ProviderProfile = CLAUDE_CODE,
+        sink: Callable[[str], None] | None = None,
     ) -> ExecutionOutcome:
         """Run Python `code` (or `argv`) as the worker and return the outcome."""
         workspace = PreparedWorkspace(
@@ -137,6 +138,7 @@ class ConfinementCase(HardTimeoutCase):
             environment={"PATH": "/usr/bin:/bin", "HOME": str(self.outside)},
             stdin="the brief",
             cwd=str(self.worktree),
+            output_sink=sink,
         )
         egress = EgressEndpoint(host="127.0.0.1", port=self.proxy_port)
         return self.confinement(denied=denied, provider=provider).run(

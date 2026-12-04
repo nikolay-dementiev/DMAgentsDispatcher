@@ -30,6 +30,7 @@ from agents_dispatcher.domain.views import StopDisposition
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.supervisors import wait_for_supervisors
 
@@ -41,14 +42,20 @@ SPEC = SourceRef(
     cli_name="claude",
     cli_version="2.1.304",
     excerpt=(
-        "claude -p --output-format json prints one result object with type, subtype, is_error "
-        "and result; claude --version prints '<version> (Claude Code)'."
+        "claude -p --output-format stream-json --verbose prints one event per line, the last one a "
+        "result event with type, subtype, is_error and result "
+        "(tests/fixtures/claude/stream_json_live.jsonl); "
+        "claude --version prints '<version> (Claude Code)'."
     ),
 )
 BODY = (
     'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
     "brief=$(cat)\nprintf '%s\\n' \"$brief\" > greeting.txt\n"
     'printf \'{"type":"result","subtype":"success","is_error":false,"result":"done"}\\n\'\n'
+)
+SLOW_BODY = (
+    'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
+    "cat > /dev/null\nsleep 60\n"
 )
 TASK = "add a greeting file"
 
@@ -140,10 +147,11 @@ class SupervisorCase(HardTimeoutCase):
         )
 
     def log_text(self) -> str:
-        """Return the supervisor log of the run."""
-        return (self.root / "state" / "logs" / f"{self.run_id.value}.log").read_text(
-            encoding="utf-8"
-        )
+        """Return the text of every note the supervisor wrote to the run's own file."""
+        path = self.root / "state" / "logs" / "runs" / self.run_id.value / "run.log"
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        notes = [record for record in records if record["action"] == "supervisor.note"]
+        return "\n".join(str(record["data"]["text"]) for record in notes)
 
 
 class SupervisorRunTests(SupervisorCase):
@@ -169,7 +177,7 @@ class SupervisorRunTests(SupervisorCase):
     def test_the_log_is_private_names_the_package_and_records_proxy_activity(self) -> None:
         """The log is the only trace of a run that nobody watched."""
         self.run_supervisor()
-        log_path = self.root / "state" / "logs" / f"{self.run_id.value}.log"
+        log_path = self.root / "state" / "logs" / "runs" / self.run_id.value / "run.log"
         self.assertEqual(stat.S_IMODE(log_path.stat().st_mode), 0o600, msg="log mode")
         text = self.log_text()
         self.assertIn(f"package: {SRC}", text, msg="the package copy that runs")
@@ -201,6 +209,19 @@ class SupervisorRunTests(SupervisorCase):
 
 class FaultRecordingTests(SupervisorCase):
     """A supervisor that gives up says why in the run row before it exits."""
+
+    def test_a_work_log_that_cannot_be_written_is_the_recorded_fault_not_a_traceback(self) -> None:
+        """A link planted in place of the run's folder: the run fails cleanly and says why."""
+        runs = self.root / "state" / "logs" / "runs"
+        runs.mkdir(parents=True, mode=0o700)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (runs / self.run_id.value).symlink_to(elsewhere)
+        done = self.run_supervisor()
+        self.assertNotEqual(done.returncode, 0, msg="the supervisor failed")
+        self.assertNotIn("Traceback", done.stderr, msg="a clean failure, not an uncaught error")
+        self.assertIn("work log", str(self.store.get(self.run_id).fault), msg="cause in the row")
+        self.assertEqual(list(elsewhere.iterdir()), [], msg="nothing was written through the link")
 
     def test_a_missing_worker_executable_is_recorded_as_the_fault(self) -> None:
         """The cause is a settings message that names the executable."""
@@ -446,7 +467,7 @@ class SamePackageCopyTests(SupervisorCase):
             user_settings=str(self.settings_file),
             write_timeout_s=5.0,
         )
-        DetachedSupervisorLauncher(config).launch(self.run_id, TASK)
+        DetachedSupervisorLauncher(config, plain_starter()).launch(self.run_id, TASK)
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:
             found = self.store.find(self.run_id)
@@ -460,3 +481,75 @@ class SamePackageCopyTests(SupervisorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogLostDuringTheRunTests(SupervisorCase):
+    """A run whose work log stops working while its worker is alive is stopped."""
+
+    def start_supervisor(self) -> "subprocess.Popen[str]":
+        """Start the supervisor of the accepted run without waiting for it."""
+        bootstrap = SRC / BOOTSTRAP_RELATIVE
+        process = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
+            self.supervisor_argv(SRC, bootstrap),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd="/",
+            env={
+                "HOME": str(self.home),
+                "USER": "example",
+                "LOGNAME": "example",
+                "PATH": f"{self.bin}:/usr/bin:/bin",
+            },
+        )
+        self.addCleanup(process.kill)
+        assert process.stdin is not None  # noqa: S101 - narrows the type for the checker in a test
+        process.stdin.write(TASK)
+        process.stdin.close()
+        return process
+
+    def wait_for_state(self, state: RunState) -> None:
+        """Wait until the run is in `state`."""
+        deadline = time.monotonic() + 40.0
+        while self.store.get(self.run_id).state is not state:
+            self.assertLess(time.monotonic(), deadline, msg=f"the run never reached {state.name}")
+            time.sleep(0.1)
+
+    def replace_logs_with_a_file(self) -> None:
+        """Put a plain file where the log folder was; the running supervisor may remake it first.
+
+        A record written between the move and the file makes the folder again, so the move is
+        repeated until the file takes the name.
+        """
+        logs = self.root / "state" / "logs"
+        for attempt in range(200):
+            if logs.is_dir():
+                logs.rename(self.root / "state" / f"logs-moved-{attempt}")
+            try:
+                with logs.open("x", encoding="utf-8") as handle:
+                    handle.write("a file where the folder was")
+            except OSError:
+                continue
+            return
+        self.fail("the log folder could not be replaced by a file")
+
+    def test_a_log_folder_that_stops_working_ends_the_run_as_log_unavailable(self) -> None:
+        """The watch loop asks the log on every poll: the worker is stopped and the reason named."""
+        FakeExecutable("claude", SLOW_BODY, SPEC).write_to(self.bin)
+        process = self.start_supervisor()
+        self.wait_for_state(RunState.RUNNING)
+        self.replace_logs_with_a_file()
+        process.wait(timeout=60)
+        found = self.store.get(self.run_id)
+        assert process.stderr is not None  # noqa: S101 - narrows the type for the checker in a test
+        self.assertEqual(
+            found.state,
+            RunState.TERMINAL,
+            msg=f"the run ended; stderr: {process.stderr.read()} fault: {found.fault}",
+        )
+        self.assertEqual(found.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="and says why")
+        report = json.loads(found.report_json or "{}")
+        self.assertTrue(
+            any("work log" in note for note in report["notes"]), msg="the report names the log"
+        )

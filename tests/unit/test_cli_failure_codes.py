@@ -29,7 +29,7 @@ SHARED = frozenset(
         "INVALID_ROUTE_REQUEST",
         "AUTHORITY_VIOLATION",
         "NO_PROVIDER_ELIGIBLE",
-        "DECISION_LOG_ERROR",
+        "LOG_UNAVAILABLE",
         "STORAGE_FULL",
         "NOT_QUARANTINED",
         "RELEASE_NOT_CONFIRMED",

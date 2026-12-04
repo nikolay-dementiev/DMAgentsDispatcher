@@ -5,8 +5,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from agents_dispatcher.application.errors import (
+    DecisionLogError,
     LaunchError,
     RunStoreError,
+    WorkLogError,
     WorkspaceNotGitError,
 )
 from agents_dispatcher.application.ports import (
@@ -16,6 +18,8 @@ from agents_dispatcher.application.ports import (
     PreparedWorkspace,
     ProcessIdentity,
     SealedResult,
+    ToolCall,
+    ToolStream,
     WorkerCommand,
     WorkerInvocation,
     WorkerOutcome,
@@ -60,6 +64,7 @@ class SpyWorkspace:
         """Remember the journal and default behaviour."""
         self.journal = journal
         self.not_git = False
+        self.seal_error: WorkLogError | None = None
         self.prepare_error: Exception | None = None
         self.sealed = SealedResult(branch=RUN_ID.branch_name, commits_on_branch=1)
         self.notes: tuple[str, ...] = ("uncommitted changes not included",)
@@ -85,6 +90,8 @@ class SpyWorkspace:
     def seal(self, prepared: PreparedWorkspace) -> SealedResult:
         """Return the configured result."""
         self.journal.add("workspace.seal")
+        if self.seal_error is not None:
+            raise self.seal_error
         return self.sealed
 
     def retire(self, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
@@ -123,8 +130,8 @@ class SpyWatch:
         self.journal = journal
         self.refusal: Problem | None = None
         self.notes: tuple[str, ...] = ()
-        self.before_failure: RunStoreError | None = None
-        self.after_failure: RunStoreError | None = None
+        self.before_failure: RunStoreError | DecisionLogError | WorkLogError | None = None
+        self.after_failure: RunStoreError | DecisionLogError | WorkLogError | None = None
 
     def before_launch(self, run_id: RunId, routing: RunRouting) -> Problem | None:
         """Record the look; fail as the store would, or answer the canned refusal."""
@@ -149,10 +156,18 @@ class SpyWorker:
         self.journal = journal
         self.outcome = WorkerOutcome(succeeded=True, result_text="done", model="claude-sonnet-5-5")
         self.invocations: list[WorkerInvocation] = []
+        self.stream: ToolStream | None = None
+        self.version_error: Exception | None = None
+
+    def tool_stream(self) -> ToolStream | None:
+        """Return the configured stream; none means the worker's calls cannot be read."""
+        return self.stream
 
     def cli_version(self) -> str:
         """Return a fixed version."""
         self.journal.add("worker.version")
+        if self.version_error is not None:
+            raise self.version_error
         return "2.1.304"
 
     def command(
@@ -188,10 +203,14 @@ class SpyConfinement:
         self.duration_s = 7.0
         self.outcome = ExecutionOutcome(exit_status=0, stdout="{}")
         self.launch_error: LaunchError | None = None
+        self.log_error: WorkLogError | None = None
         self.limits_seen: list[Limits] = []
         self.egress_seen: list[EgressEndpoint] = []
         self.stop_polled_true_after: int | None = None
         self.modes: list[TaskMode] = []
+        self.sink_seen: Callable[[str], None] | None = None
+        self.output_chunks: tuple[str, ...] = ()
+        self.sink_errors: list[Exception] = []
 
     def run(  # noqa: PLR0913, PLR0917 - mirrors the port signature
         self,
@@ -205,6 +224,8 @@ class SpyConfinement:
     ) -> ExecutionOutcome:
         """Report the process identity, advance time and return the outcome."""
         self.journal.add("confinement.run")
+        if self.log_error is not None:
+            raise self.log_error  # the first record of a launch meets a log that is gone
         if self.stop_polled_true_after is not None:
             for _ in range(self.stop_polled_true_after):
                 should_stop()
@@ -218,6 +239,13 @@ class SpyConfinement:
         if self.launch_error is not None:
             raise self.launch_error
         on_started(ProcessIdentity(pgid=4242, start_time_s=1.5))
+        self.sink_seen = command.output_sink
+        for chunk in self.output_chunks:
+            if command.output_sink is not None:
+                try:
+                    command.output_sink(chunk)
+                except WorkLogError as error:
+                    self.sink_errors.append(error)
         self.clock.advance(self.duration_s)
         return self.outcome
 
@@ -244,6 +272,24 @@ class SpyStops:
     def stop_reason(self, run_id: RunId) -> str | None:
         """Answer the configured reason."""
         return self.reason
+
+
+class SpyLogGuard:
+    """A work log guard whose answer the test sets."""
+
+    def __init__(self, journal: Journal) -> None:
+        """Remember the journal; the log is writable at first."""
+        self.journal = journal
+        self.cause: str | None = None
+        self.asked_after_calls = 0
+        self.calls = 0
+
+    def unavailable(self, run_id: RunId) -> str | None:
+        """Return the configured cause once the test has let `asked_after_calls` questions pass."""
+        self.calls += 1
+        if self.calls <= self.asked_after_calls:
+            return None
+        return self.cause
 
 
 class SpyOwnership:
@@ -345,3 +391,42 @@ class SpyStore:
         """Record that the run was held back with its survivors and its own outcome."""
         self.journal.add(f"store.quarantine {record.terminal_reason.name}")
         self.quarantined.append((record, tuple(survivors)))
+
+
+class SpyToolLog:
+    """A tool-call log that keeps what it is given and fails on demand."""
+
+    def __init__(self) -> None:
+        """Start empty; no write fails."""
+        self.calls: list[tuple[RunId, ToolCall]] = []
+        self.unavailable_notes: list[tuple[RunId, str, str]] = []
+        self.fail_on: str | None = None
+        self.unavailable_error: WorkLogError | None = None
+
+    def record(self, run_id: RunId, call: ToolCall) -> None:
+        """Keep the call, or fail when its name is the one set to fail."""
+        if call.name == self.fail_on:
+            message = f"cannot write the call {call.name}"
+            raise WorkLogError(message)
+        self.calls.append((run_id, call))
+
+    def unavailable(self, run_id: RunId, worker: str, reason: str) -> None:
+        """Keep the note, or fail when the log is set to be gone."""
+        if self.unavailable_error is not None:
+            raise self.unavailable_error
+        self.unavailable_notes.append((run_id, worker, reason))
+
+
+class SpyToolStream:
+    """A stream that returns the calls set for each chunk, in turn."""
+
+    def __init__(self, per_chunk: Sequence[Sequence[ToolCall]]) -> None:
+        """Remember the calls to return for the first chunk, the second and so on."""
+        self._per_chunk = [list(calls) for calls in per_chunk]
+        self.chunks: list[str] = []
+
+    def feed(self, chunk: str) -> list[ToolCall]:
+        """Keep the chunk and return the calls set for it."""
+        self.chunks.append(chunk)
+        index = len(self.chunks) - 1
+        return self._per_chunk[index] if index < len(self._per_chunk) else []

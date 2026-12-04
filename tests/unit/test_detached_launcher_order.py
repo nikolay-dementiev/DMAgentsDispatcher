@@ -20,8 +20,9 @@ from agents_dispatcher.adapters.system.detached_launcher import (
 )
 from agents_dispatcher.application.errors import LaunchError
 from agents_dispatcher.domain.run import RunId
+from tests.support.process_kit import plain_starter
 
-MODULE = "agents_dispatcher.adapters.system.detached_launcher"
+MODULE = "agents_dispatcher.adapters.system.subprocess_starter"
 
 
 class _Input:
@@ -47,6 +48,7 @@ class _Process:
     def __init__(self, events: list[str], descriptor: int) -> None:
         """Give the process an input and a shared event list."""
         self._events = events
+        self.pid = 4321
         self.stdin = _Input(events, descriptor)
 
     def kill(self) -> None:
@@ -90,7 +92,9 @@ class HandOverOrderTests(unittest.TestCase):
             if select is not None:
                 stack.enter_context(mock.patch(f"{MODULE}.select.select", side_effect=select))
             with contextlib.suppress(LaunchError, KeyboardInterrupt):
-                DetachedSupervisorLauncher(config).launch(RunId(str(uuid.uuid4())), brief)
+                DetachedSupervisorLauncher(config, plain_starter()).launch(
+                    RunId(str(uuid.uuid4())), brief
+                )
         return events
 
     def test_a_whole_hand_over_only_closes_the_input(self) -> None:

@@ -28,7 +28,14 @@ from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun
 from agents_dispatcher.application.cleanup_notes import held_notes
 from agents_dispatcher.application.containment import CleanupResult, CleanupVerdict
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
-from agents_dispatcher.application.ports import FinishRecord, OwnerWatch, ResidualLog
+from agents_dispatcher.application.logged_facts import with_logged
+from agents_dispatcher.application.ports import (
+    BootIdentity,
+    FinishRecord,
+    OwnerWatch,
+    ProcessLogReader,
+    ResidualLog,
+)
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import RunId, RunReport, RunState, Survivor, TerminalReason
@@ -145,12 +152,17 @@ class OrphanSweeper:
         epoch_s: Callable[[], float] = time.time,
         notify: Callable[[str], None],
         residuals: ResidualLog,
+        fail_closed: bool = True,
+        logged: ProcessLogReader | None = None,
+        boot: BootIdentity | None = None,
     ) -> None:
         """Keep the store, the process table, the owner probe, the timings and the clock.
 
         `unclaimed_after_s` is how old an ACCEPTED run must be before it counts as abandoned.
         `notify` receives the message about a run `sweep` could not close. `containment` runs the
         cleanup rounds for the run's facts; `protected` names the other live runs' processes.
+        Under `fail_closed` (the default policy) a log line that cannot be written is raised once
+        the run is closed and what it left is stopped; otherwise it is told through `notify`.
         """
         self._store = store
         self._table = table
@@ -164,6 +176,10 @@ class OrphanSweeper:
         self._containment = containment
         self._protected = protected
         self._residuals = residuals
+        self._fail_closed = fail_closed
+        self._logged = logged
+        self._boot = boot
+        self._log_failures: list[str] = []
 
     def sweep(self) -> list[RunId]:
         """Stop and close every unfinished run that has no live owner.
@@ -182,11 +198,29 @@ class OrphanSweeper:
                     f"run {run.run_id.value} could not be closed ({error}); "
                     "it is left for the next sweep"
                 )
+        self._raise_log_failures()
         return closed
 
     def close_if_orphaned(self, run_id: RunId) -> bool:
         """Close the named run when it is orphaned; False when it is not, or was closed already."""
-        return any(self._close(run) for run in self._store.unfinished() if run.run_id == run_id)
+        closed = any(self._close(run) for run in self._store.unfinished() if run.run_id == run_id)
+        self._raise_log_failures()
+        return closed
+
+    def _raise_log_failures(self) -> None:
+        """Raise what the SDK log could not take during this sweep, after every run was handled."""
+        failures, self._log_failures = self._log_failures, []
+        if failures:
+            raise DecisionLogError("; ".join(failures))
+
+    def _log_failed(self, run: StoredRun, error: DecisionLogError) -> str:
+        """Apply the policy to a line that could not be written; return the text of the failure."""
+        text = f"run {run.run_id.value}: the SDK log could not be written: {error}"
+        if self._fail_closed:
+            self._log_failures.append(text)
+        else:
+            self._notify(text)
+        return f"the SDK log could not be written: {error}"
 
     def _close(self, run: StoredRun) -> bool:
         """Stop what the run left behind and close it; False when it is not an orphan.
@@ -204,9 +238,16 @@ class OrphanSweeper:
         swept_at = self._epoch_s()
         bound = self._bound(run, swept_at)
         self._stop_group(run)
-        result = self._containment(self._facts(run, bound))
+        facts, read_notes = with_logged(
+            self._facts(run, bound), run.run_id, self._logged, self._boot
+        )
+        result = self._containment(facts)
         held = tuple(f"pid {key.pid}" for key in result.residual)
-        notes = self._log_held(run, held)
+        notes = (
+            *read_notes,
+            *self._log_held(run, held),
+            *(self._log_failed(run, DecisionLogError(fault)) for fault in result.log_faults),
+        )
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
@@ -291,7 +332,7 @@ class OrphanSweeper:
         try:
             self._residuals.unseen(run.run_id)
         except DecisionLogError as error:
-            self._notify(f"run {run.run_id.value}: the SDK log could not be written: {error}")
+            self._log_failed(run, error)
 
     def _log_held(self, run: StoredRun, held: tuple[str, ...]) -> tuple[str, ...]:
         """Write the spared processes to the SDK log; return a note when that could not be done."""
@@ -300,7 +341,7 @@ class OrphanSweeper:
         try:
             self._residuals.held(run.run_id, held)
         except DecisionLogError as error:
-            return (f"the SDK log could not be written: {error}",)
+            return (self._log_failed(run, error),)
         return ()
 
     def _facts(self, run: StoredRun, bound: float) -> RunFacts:

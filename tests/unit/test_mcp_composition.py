@@ -75,10 +75,11 @@ class AbnormalEndTests(unittest.TestCase):
             mock.patch.object(PackageMetadataVersionSource, "installed_version", return_value="1"),
             mock.patch.object(composition, "claim_stdio", return_value=stdio),
             mock.patch.object(composition, "serve", return_value=1),
+            mock.patch.object(composition, "_retain"),
         ):
             code = composition.serve_account(Spy(), stderr)
         self.assertEqual(code, 1, msg="the server's code is passed on")
-        self.assertIn("sdk.log", stderr.getvalue(), msg="points at the log")
+        self.assertIn("work log in", stderr.getvalue(), msg="points at the log")
 
     def test_a_clean_run_writes_nothing_to_standard_error(self) -> None:
         """Exit code 0 stays quiet."""
@@ -90,9 +91,24 @@ class AbnormalEndTests(unittest.TestCase):
             mock.patch.object(PackageMetadataVersionSource, "installed_version", return_value="1"),
             mock.patch.object(composition, "claim_stdio", return_value=stdio),
             mock.patch.object(composition, "serve", return_value=0),
+            mock.patch.object(composition, "_retain"),
         ):
             code = composition.serve_account(Spy(), stderr)
         self.assertEqual((code, stderr.getvalue()), (0, ""), msg="quiet")
+
+    def test_the_log_folder_is_pruned_once_when_the_server_starts(self) -> None:
+        """An account that only serves over MCP never goes through the command line's pass."""
+        shipped = settings_with(None)
+        stdio = ClaimedStdio(in_fd=-1, out_fd=-1)
+        with (
+            mock.patch.object(composition, "load_account_settings", return_value=shipped),
+            mock.patch.object(PackageMetadataVersionSource, "installed_version", return_value="1"),
+            mock.patch.object(composition, "claim_stdio", return_value=stdio),
+            mock.patch.object(composition, "serve", return_value=0),
+            mock.patch.object(composition, "_retain") as retain,
+        ):
+            composition.serve_account(Spy(), io.StringIO())
+        self.assertEqual(retain.call_count, 1, msg="one pass at server start")
 
 
 if __name__ == "__main__":

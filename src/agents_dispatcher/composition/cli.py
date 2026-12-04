@@ -2,12 +2,15 @@
 
 import sys
 import time
+from collections.abc import Mapping
 
 from agents_dispatcher.adapters.system.account_settings import AccountSettings
+from agents_dispatcher.adapters.system.boot_identity import SystemBootIdentity
 from agents_dispatcher.adapters.system.claude_provider import ClaudeCodeProvider
 from agents_dispatcher.adapters.system.claude_worker import DEFAULT_PATH
 from agents_dispatcher.adapters.system.codex_provider import CodexProvider
 from agents_dispatcher.adapters.system.decision_log import (
+    FileCleanupObserver,
     FileDecisionLog,
     FileQuarantineLog,
     FileResidualLog,
@@ -23,6 +26,7 @@ from agents_dispatcher.adapters.system.package_version import PackageMetadataVer
 from agents_dispatcher.adapters.system.process_census import LibprocCensus
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.quarantine_look import QuarantineLook
+from agents_dispatcher.adapters.system.run_log_reader import RunLogProcessReader
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.settings_loader import (
     account_home_dir,
@@ -36,6 +40,8 @@ from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
+from agents_dispatcher.adapters.system.work_log import work_log_for
+from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
@@ -46,6 +52,8 @@ from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
 from agents_dispatcher.composition.mcp import serve_account
+from agents_dispatcher.composition.processes import build_process_starter
+from agents_dispatcher.composition.retention import apply_account_retention
 from agents_dispatcher.composition.wiring import (
     CONTROL_DIR,
     STORE_FILE,
@@ -74,7 +82,25 @@ def main() -> int:
         serve_mcp=lambda: serve_account(build_account_services),
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
+        actions=AccountActionLog(),
     )
+
+
+class AccountActionLog:
+    """Records the commands of the real account and keeps its log folder within the retention.
+
+    The settings are read only when a command has run, so help and usage errors touch nothing. The
+    retention pass runs when a run is started, the one command that makes the log grow for a long
+    time, and says in the log what it removed.
+    """
+
+    def record(self, action: str, data: Mapping[str, object]) -> None:
+        """Write the action; a start also applies the retention."""
+        settings = load_account_settings(account_home_dir())
+        log = work_log_for(settings, caller="cli")
+        FileActionLog(log).record(action, data)
+        if str(data.get("command")) in {"start", "run"}:
+            apply_account_retention(settings, log)
 
 
 def build_account_services() -> Services:
@@ -113,6 +139,8 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     user_settings: str,
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
+    work_log = work_log_for(settings, caller="cli")
+    starter = build_process_starter(settings, work_log)
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
     )
@@ -123,9 +151,15 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     status = RunStatus(reader=store, owner=owners, summary_bytes=settings.public_summary_bytes)
     table = LibprocProcessTable()
     cleanup = ContainmentCleanup(
-        LibprocCensus(table), OsSignaller(table), sleeper, settings.observation
+        LibprocCensus(table),
+        OsSignaller(table),
+        sleeper,
+        settings.observation,
+        FileCleanupObserver(work_log),
     ).run
     protected = live_run_identities(store)
+    logged = RunLogProcessReader(settings.logging_directory)
+    boot = SystemBootIdentity(sys.platform)
     closer = OrphanSweeper(
         store,
         table,
@@ -137,7 +171,10 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         containment=cleanup,
         protected=protected,
         notify=write_warning,
-        residuals=FileResidualLog(settings.logging_directory, epoch_s=time.time, stamp=iso_utc),
+        residuals=FileResidualLog(work_log),
+        fail_closed=settings.logging_failure_policy == "fail_closed",
+        logged=logged,
+        boot=boot,
     )
     quarantine = ResolveQuarantine(
         ledger=store,
@@ -147,22 +184,24 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
             run_area=settings.run_area_path,
             containment=cleanup,
             protected=protected,
+            logged=logged,
+            boot=boot,
         ),
-        workspace=KeptSandbox(settings.run_area_path),
+        workspace=KeptSandbox(settings.run_area_path, starter),
         amender=JsonReportAmender(),
-        events=FileQuarantineLog(settings.logging_directory),
+        events=FileQuarantineLog(work_log),
         epoch_s=time.time,
         warn=write_warning,
         stamp=iso_utc,
     )
     return Services(
         start=StartRun(
-            repository=GitWorkspace(settings.run_area_path),
+            repository=GitWorkspace(settings.run_area_path, starter),
             ids=UuidRunIds(),
             store=store,
             sweeper=SweepAndRecheck(closer, quarantine),
             launcher=DetachedSupervisorLauncher(
-                launcher_config(settings, environment, user_settings=user_settings)
+                launcher_config(settings, environment, user_settings=user_settings), starter
             ),
             clock=clock,
             sleeper=sleeper,
@@ -190,12 +229,17 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
                 settings.providers,
                 occupancy=store,
                 gates=build_account_gates(
-                    settings, environment, store=store, table=LibprocProcessTable()
+                    settings,
+                    environment,
+                    store=store,
+                    table=LibprocProcessTable(),
+                    work_log=work_log,
+                    starter=starter,
                 ),
                 recommendation_model=settings.recommendation_model,
                 recommendation_effort=settings.recommendation_effort,
             ),
-            decisions=FileDecisionLog(settings.logging_directory),
+            decisions=FileDecisionLog(work_log),
         ),
         status=status,
         stop=StopRun(stops=store, reason_bytes=settings.public_reason_bytes),

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from agents_dispatcher.application.errors import (
     CapacityContendedError,
     LaunchError,
+    WorkLogError,
     WorkspaceNotGitError,
 )
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, RunSnapshot
@@ -79,6 +80,7 @@ class SpyLauncher:
         self.book = book
         self.launched: list[tuple[RunId, str]] = []
         self.error: LaunchError | None = None
+        self.work_log_error: WorkLogError | None = None
         self.claims_at_once = False
 
     def launch(self, run_id: RunId, brief: str) -> None:
@@ -86,6 +88,8 @@ class SpyLauncher:
         self.journal.add("launcher.launch")
         if self.error is not None:
             raise self.error
+        if self.work_log_error is not None:
+            raise self.work_log_error
         self.launched.append((run_id, brief))
         if self.claims_at_once:
             self.book.claim_run(run_id)

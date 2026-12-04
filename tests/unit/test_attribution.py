@@ -5,6 +5,8 @@ from collections.abc import Iterable
 
 from agents_dispatcher.domain.attribution import (
     Attributed,
+    Attribution,
+    LoggedProcess,
     ProcessRow,
     RunFacts,
     Source,
@@ -31,6 +33,8 @@ def row(  # noqa: PLR0913 - a table row has exactly these facts
     cwd: str = "/",
     files: tuple[str, ...] = (),
     denied: bool = False,
+    process_id: str | None = None,
+    environment_read: bool = True,
 ) -> ProcessRow:
     """Build a process row with neutral defaults: not in the group, no marker, cwd elsewhere."""
     return ProcessRow(
@@ -42,15 +46,19 @@ def row(  # noqa: PLR0913 - a table row has exactly these facts
         open_paths=files,
         descriptors=3,
         paths_denied=denied,
+        process_id=process_id,
+        environment_read=environment_read,
     )
 
 
-def facts(
+def facts(  # noqa: PLR0913 - one keyword per fact a test varies
     *,
     remembered: frozenset[ProcessKey] = frozenset(),
     protected_pids: frozenset[int] = frozenset({0, 1, 4242}),
     protected_keys: frozenset[ProcessKey] = frozenset(),
     until: float | None = None,
+    logged: tuple[LoggedProcess, ...] = (),
+    boot_id: str | None = None,
 ) -> RunFacts:
     """Build the facts of run-1: shim 100 started at 1000.0, its group is 100."""
     return RunFacts(
@@ -62,6 +70,8 @@ def facts(
         protected_pids=protected_pids,
         protected_keys=protected_keys,
         path_until=until,
+        logged=logged,
+        boot_id=boot_id,
     )
 
 
@@ -205,6 +215,99 @@ class AttributionTests(unittest.TestCase):
         """The result carries every attributed key, so the caller can keep the ledger."""
         result = attribute([row(200, ppid=SHIM)], facts())
         self.assertIn(ProcessKey(200, LATER), result.remembered, "the child is remembered")
+
+
+BOOT = "6d1c0e5a-0000-4000-8000-0000000000b1"
+PROCESS = "6d1c0e5a-0000-4000-8000-0000000000c1"
+
+
+def logged(pid: int = 300, *, start: float = LATER, boot: str | None = BOOT) -> LoggedProcess:
+    """Build a logged identity of a process the SDK started for run-1."""
+    return LoggedProcess(pid=pid, start_time=start, boot_id=boot, process_id=PROCESS)
+
+
+class LoggedLayerTests(unittest.TestCase):
+    """A logged process is signalled only when every part of its identity matches."""
+
+    def look(
+        self, rows: list[ProcessRow], *, entry: LoggedProcess, boot: str | None = BOOT
+    ) -> Attribution:
+        """Attribute `rows` for a run that logged `entry`, on the boot `boot`."""
+        return attribute(rows, facts(logged=(entry,), boot_id=boot))
+
+    def test_a_process_whose_whole_identity_matches_is_attributed_by_the_log_alone(self) -> None:
+        """No group, no marker, no path: only the log names it."""
+        result = self.look([row(300, process_id=PROCESS)], entry=logged())
+        self.assertEqual(
+            sources_of(result.found, 300), frozenset({Source.LOGGED}), msg="the log is the reason"
+        )
+        self.assertEqual(result.refusals, (), msg="nothing is refused")
+
+    def test_a_reused_pid_with_another_start_time_is_refused(self) -> None:
+        """The pid is alive but it is not the process that was logged."""
+        result = self.look([row(300, start=LATER + 5, process_id=PROCESS)], entry=logged())
+        self.assertEqual(result.found, (), msg="not attributed")
+        self.assertEqual(
+            [item.reason for item in result.refusals], ["the start time differs"], msg="why"
+        )
+
+    def test_a_boot_that_is_not_the_logged_one_is_refused(self) -> None:
+        """After a reboot the same pid and start time can belong to another process."""
+        result = self.look([row(300, process_id=PROCESS)], entry=logged(), boot="other")
+        self.assertEqual(result.found, (), msg="not attributed")
+        self.assertEqual([item.reason for item in result.refusals], ["the boot differs"], msg="why")
+
+    def test_an_unknown_boot_id_on_either_side_is_refused(self) -> None:
+        """An id that is not known proves nothing, so it never matches."""
+        for entry_boot, now in ((None, BOOT), (BOOT, None)):
+            result = self.look(
+                [row(300, process_id=PROCESS)], entry=logged(boot=entry_boot), boot=now
+            )
+            self.assertEqual(result.found, (), msg=f"not attributed ({entry_boot}, {now})")
+            self.assertEqual(
+                [item.reason for item in result.refusals],
+                ["the boot id is unknown"],
+                msg=f"why ({entry_boot}, {now})",
+            )
+
+    def test_a_process_already_attributed_by_another_layer_is_not_also_refused(self) -> None:
+        """It is signalled, so a record saying it was left alone would contradict the signal."""
+        result = self.look([row(300, marker=MARKER, environment_read=False)], entry=logged())
+        self.assertEqual(
+            [item.key.pid for item in result.found], [300], msg="attributed by the marker"
+        )
+        self.assertEqual(result.refusals, (), msg="nothing is said to be left alone")
+
+    def test_an_environment_that_cannot_be_read_is_refused(self) -> None:
+        """The process id cannot be checked, so the process is left alone."""
+        result = self.look([row(300, environment_read=False)], entry=logged())
+        self.assertEqual(result.found, (), msg="not attributed")
+        self.assertEqual(
+            [item.reason for item in result.refusals],
+            ["the environment could not be read"],
+            msg="why",
+        )
+
+    def test_a_process_id_that_is_missing_or_other_is_refused(self) -> None:
+        """The environment is readable but names no such process."""
+        for seen in (None, "someone-else"):
+            result = self.look([row(300, process_id=seen)], entry=logged())
+            self.assertEqual(result.found, (), msg=f"not attributed ({seen})")
+            self.assertEqual(
+                [item.reason for item in result.refusals],
+                ["the process id differs"],
+                msg=f"why ({seen})",
+            )
+
+    def test_a_logged_process_that_is_gone_is_neither_attributed_nor_refused(self) -> None:
+        """There is nothing to signal and nothing to explain."""
+        result = self.look([], entry=logged())
+        self.assertEqual((result.found, result.refusals), ((), ()), msg="nothing at all")
+
+    def test_a_protected_process_is_never_attributed_by_the_log(self) -> None:
+        """The protection of this process and its ancestors is above every layer."""
+        result = self.look([row(4242, process_id=PROCESS)], entry=logged(4242))
+        self.assertEqual(result.found, (), msg="not attributed")
 
 
 if __name__ == "__main__":

@@ -11,8 +11,9 @@ from agents_dispatcher.application.settings import InvalidSettingsError
 
 HOME = "/home/example"
 CREDENTIAL_NAME = re.compile(r"token|secret|password|passwd|credential|api[_-]?key", re.IGNORECASE)
-# A parser limit, named like a token but holding a number of bytes.
-NOT_A_CREDENTIAL = {"mcp.frame.numeric_token_bytes"}
+# A parser limit, named like a token but holding a number of bytes; and the redaction patterns,
+# which are regular expressions that name what to hide and hold no value of their own.
+NOT_A_CREDENTIAL = {"mcp.frame.numeric_token_bytes", "logging.redaction_patterns"}
 
 
 def explain(user_text: str | None, *, effective: bool = True) -> dict[str, tuple[object, str]]:

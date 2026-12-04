@@ -163,12 +163,17 @@ class ResolveQuarantine:
         """End the run with the outcome it would have had when a fresh look finds it empty."""
         found = self._look.look(run.run_id)
         if not found.empty:
-            return Resolution(run.run_id, ResolutionOutcome.STILL_QUARANTINED, found.survivors)
+            return Resolution(
+                run.run_id,
+                ResolutionOutcome.STILL_QUARANTINED,
+                found.survivors,
+                warnings=found.notes,
+            )
         if found.residual:
             return Resolution(
                 run.run_id,
                 ResolutionOutcome.STILL_QUARANTINED,
-                warnings=(_held_folder(run, found.residual),),
+                warnings=(*found.notes, _held_folder(run, found.residual)),
             )
         kept = self._kept(run.run_id)
         self._log_unreadable(run, found.unreadable)
@@ -196,6 +201,7 @@ class ResolveQuarantine:
         )
         self._ledger.settle(run.run_id, record, verified_at=now)
         warnings = (
+            *found.notes,
             *self._log(f"{self._stamp(now)} QUARANTINE_SETTLED run={run.run_id.value}"),
             *self._remove(run),
         )
@@ -205,20 +211,30 @@ class ResolveQuarantine:
         """Remove the sandbox of a released run once a fresh look finds it empty."""
         found = self._look.look(run.run_id)
         if not found.empty:
-            return Resolution(run.run_id, ResolutionOutcome.STILL_UNVERIFIED, found.survivors)
+            return Resolution(
+                run.run_id,
+                ResolutionOutcome.STILL_UNVERIFIED,
+                found.survivors,
+                warnings=found.notes,
+            )
         if found.residual:
             return Resolution(
                 run.run_id,
                 ResolutionOutcome.STILL_UNVERIFIED,
-                warnings=(_held_folder(run, found.residual),),
+                warnings=(*found.notes, _held_folder(run, found.residual)),
             )
         self._log_unreadable(run, found.unreadable)
         removal = self._remove(run)
         if removal:
-            return Resolution(run.run_id, ResolutionOutcome.STILL_UNVERIFIED, warnings=removal)
+            return Resolution(
+                run.run_id, ResolutionOutcome.STILL_UNVERIFIED, warnings=(*found.notes, *removal)
+            )
         now = self._epoch_s()
         self._ledger.mark_verified(run.run_id, verified_at=now)
-        warnings = self._log(f"{self._stamp(now)} QUARANTINE_VERIFIED run={run.run_id.value}")
+        warnings = (
+            *found.notes,
+            *self._log(f"{self._stamp(now)} QUARANTINE_VERIFIED run={run.run_id.value}"),
+        )
         return Resolution(run.run_id, ResolutionOutcome.VERIFIED, warnings=warnings)
 
     def _remove(self, run: HeldRun) -> tuple[str, ...]:

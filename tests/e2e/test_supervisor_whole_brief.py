@@ -30,6 +30,7 @@ from tests.e2e.test_supervisor import (
     SupervisorCase,
 )
 from tests.support.git_repo import git
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.supervisors import wait_for_supervisors
 
@@ -187,7 +188,7 @@ class WholeBriefTests(SupervisorCase):
             user_settings=str(self.settings_file),
             write_timeout_s=30.0,
         )
-        return DetachedSupervisorLauncher(config)
+        return DetachedSupervisorLauncher(config, plain_starter())
 
     def test_every_whole_brief_runs_as_the_task_it_is(self) -> None:
         """Through the real launcher, a real pipe and the real read of the supervisor."""

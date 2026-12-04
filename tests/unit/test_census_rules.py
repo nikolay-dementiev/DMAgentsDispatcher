@@ -57,6 +57,38 @@ class ScriptedTable:
         return None
 
 
+class ProcessIdTests(unittest.TestCase):
+    """What a row says about the process id of the process it shows."""
+
+    def setUp(self) -> None:
+        """Create the scripted table and the census over it."""
+        super().setUp()
+        self.table = ScriptedTable()
+        self.census = LibprocCensus(self.table, pause=lambda _seconds: None)
+        self.table.pids = [500]
+
+    def test_the_process_id_of_the_environment_is_on_the_row(self) -> None:
+        """A cleanup compares it with the id in the log."""
+        self.table.environments[500] = {"AGENTSD_PROCESS_ID": "p-1"}
+        (row,) = self.census.look(paths=False).rows
+        self.assertEqual(row.process_id, "p-1", msg="the id")
+        self.assertTrue(row.environment_read, msg="the environment was read")
+
+    def test_a_process_without_the_variable_has_no_process_id(self) -> None:
+        """Readable, and it names nothing."""
+        self.table.environments[500] = {}
+        (row,) = self.census.look(paths=False).rows
+        self.assertIsNone(row.process_id, msg="no id")
+        self.assertTrue(row.environment_read, msg="the environment was read")
+
+    def test_an_environment_that_could_not_be_read_is_marked_so(self) -> None:
+        """A process older than the run keeps its row, but its environment is not known."""
+        self.table.environments[500] = {}
+        self.table.unreadable_reads[500] = 99
+        (row,) = self.census.look(paths=False, marker_since=2000.0).rows
+        self.assertFalse(row.environment_read, msg="not known")
+
+
 class CompletenessTests(unittest.TestCase):
     """When a look counts as evidence that nothing is left."""
 

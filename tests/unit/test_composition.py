@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import sqlite3
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, VendorWrite
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.account_gates import ProviderAccountGate
 from agents_dispatcher.application.errors import (
     InputTooLargeError,
@@ -42,6 +44,7 @@ from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import Limits, RunState, TaskSpec, TerminalReason
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import make_repo
+from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
 from tests.support.run_spies import RUN_ID
 
@@ -153,12 +156,12 @@ class ProviderWiringTests(CompositionCase):
         settings = self.settings()
         environment = WorkerEnvironment(str(self.home), "example", "/usr/bin/python3", "/usr/bin")
         self.assertIsInstance(
-            build_worker(settings, environment, "anthropic", "/opt/claude"),
+            build_worker(settings, environment, "anthropic", "/opt/claude", plain_starter()),
             ClaudeCodeWorker,
             msg="anthropic",
         )
         self.assertIsInstance(
-            build_worker(settings, environment, "openai", "/opt/codex"),
+            build_worker(settings, environment, "openai", "/opt/codex", plain_starter()),
             CodexWorker,
             msg="openai",
         )
@@ -211,7 +214,12 @@ class AccountGateWiringTests(CompositionCase):
         environment = WorkerEnvironment(str(self.home), "example", "/usr/bin/python3", path)
         return dict(
             build_account_gates(
-                settings, environment, store=self.store(settings), table=LibprocProcessTable()
+                settings,
+                environment,
+                store=self.store(settings),
+                table=LibprocProcessTable(),
+                work_log=work_log_for(settings),
+                starter=plain_starter(),
             )
         )
 
@@ -299,8 +307,14 @@ class StartWiringTests(CompositionCase):
         thread = threading.Thread(target=claim_when_accepted)
         thread.start()
         self.addCleanup(thread.join)
+        # A stand-in supervisor that reads its whole brief, as the real one does, and ends: a
+        # child that ends before reading would make the hand-over fail, which is another test.
+        reader = self.root / "reading-supervisor"
+        descriptor = os.open(reader, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\ncat > /dev/null\n")
         began = time.monotonic()
-        services = self.compose(settings, interpreter="/usr/bin/true")
+        services = self.compose(settings, interpreter=str(reader))
         services.start.start(TaskSpec(repo=repo, task="fix"))
         self.assertLess(time.monotonic() - began, 2.0, msg="seen at the scan, not at the bound")
 

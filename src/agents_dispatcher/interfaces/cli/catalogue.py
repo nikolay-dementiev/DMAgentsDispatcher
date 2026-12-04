@@ -148,7 +148,7 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             ),
             output=_REPORT_OUTPUT,
             members=_REPORT_MEMBERS,
-            exit_codes=(0, 1, 2, 3, 10, 13, 14, 16, 17, 20, 24, 25),
+            exit_codes=(0, 1, 2, 3, 10, 13, 14, 16, 17, 18, 20, 24, 25),
             example='agentsd run --repo ./project --task "explain what main() does"',
             sample=_json(_REPORT),
         ),
@@ -173,7 +173,7 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                 "Use it to find a run id again. `--state`, `--provider` and `--task` (a task "
                 "type) narrow the list and combine; `--limit` bounds it, by default and at most "
                 "as the `public` settings say. It only reads the run store at `store.path` "
-                "(`config show` prints it) and creates no file; when that file does not exist "
+                "(`config show` prints it) and creates no store; when that file does not exist "
                 "yet, the list is empty and the exit code is 0."
             ),
             output=(
@@ -214,7 +214,7 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             ),
             output='one JSON object with the members result ("READY" or "PENDING") and status',
             members=("result", "status"),
-            exit_codes=(0, 1, 2, 3, 10, 13, 14, 16, 17, 21),
+            exit_codes=(0, 1, 2, 3, 10, 13, 14, 16, 17, 18, 21),
             example=f"agentsd wait {RUN_ID_SAMPLE} --timeout-s 60",
             sample=_json({"result": "PENDING", "status": _STATUS}),
         ),

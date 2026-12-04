@@ -26,6 +26,7 @@ ALLOWED: dict[str, str] = {
     "_ready": "a ready run without a reason: the status object is already on stdout",
     "_follow": "a run that did not complete: the report object is already on stdout",
     "_held_back": "a run held back: its object is already on stdout",
+    "_record_action": "a lost action record: told after the answer, which stands unchanged",
 }
 
 

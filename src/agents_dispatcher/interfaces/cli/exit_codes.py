@@ -21,6 +21,7 @@ EXIT_BY_REASON = {
     TerminalReason.ORPHANED: 14,
     TerminalReason.RESOURCE_LIMIT: 16,
     TerminalReason.LAUNCH_LOST: 17,
+    TerminalReason.LOG_UNAVAILABLE: 18,
 }
 EXIT_LAUNCH_LOST = EXIT_BY_REASON[TerminalReason.LAUNCH_LOST]
 EXIT_BY_KIND = {
@@ -75,6 +76,7 @@ EXIT_CODES = (
     ),
     ExitCode(16, "RESOURCE_LIMIT", "a resource limit was hit"),
     ExitCode(EXIT_LAUNCH_LOST, "LAUNCH_LOST", "the worker never started"),
+    ExitCode(18, "LOG_UNAVAILABLE", "the work log could not be written and the run was stopped"),
     ExitCode(
         EXIT_REJECTED,
         "EXIT_REJECTED",

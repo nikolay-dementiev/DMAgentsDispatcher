@@ -10,14 +10,18 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.codex_worker import CodexWorker
+from agents_dispatcher.adapters.system.tool_streams import CodexToolStream
+from agents_dispatcher.application.errors import ProcessStartError
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
     ExecutionOutcome,
     PreparedWorkspace,
+    ProcessResult,
     WorkerInvocation,
 )
 from agents_dispatcher.domain.routing import TaskMode
 from tests.support.fake_executable import FakeExecutable, SourceRef
+from tests.support.process_kit import SpyStarter, plain_starter
 from tests.support.run_spies import BASE, RUN_ID
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "codex"
@@ -116,11 +120,18 @@ class CodexWorkerCase(unittest.TestCase):
             home="/home/example",
             user="example",
             kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
 
 
 class CommandTests(CodexWorkerCase):
     """What is started, with which arguments and environment."""
+
+    def test_each_run_gets_its_own_reader_of_the_json_events(self) -> None:
+        """A reader keeps the unfinished line of one run, so two runs never share one."""
+        first, second = self.worker.tool_stream(), self.worker.tool_stream()
+        self.assertIsInstance(first, CodexToolStream, msg="the Codex events have a reader")
+        self.assertIsNot(first, second, msg="a fresh reader for every call")
 
     def test_the_argument_array_is_the_frozen_one(self) -> None:
         """No shell, the brief on standard input (`-`), the sandbox flag set to the outer one."""
@@ -200,15 +211,52 @@ class CommandTests(CodexWorkerCase):
         """A fake codex prints what 0.160.0 prints; the number is extracted."""
         fake = FakeExecutable("codex", 'echo "codex-cli 0.160.0"\n', VERSION_SOURCE)
         worker = CodexWorker(
-            executable=str(fake.write_to(self.root)), home="/h", user="u", kept_bytes=KEPT_BYTES
+            executable=str(fake.write_to(self.root)),
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
         self.assertEqual(worker.cli_version(), "0.160.0", msg="version number only")
+
+    def test_the_version_check_is_a_process_the_starter_owns(self) -> None:
+        """One bounded `--version` call, named for the worker, never started by the adapter."""
+        starter = SpyStarter(result=ProcessResult(0, b"codex-cli 0.160.0\n", b""))
+        worker = CodexWorker(
+            executable="/opt/tools/codex",
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=starter,
+        )
+        worker.cli_version()
+        (spec,) = starter.specs
+        self.assertEqual(spec.component, "codex", msg="the component")
+        self.assertEqual(spec.argv, ("/opt/tools/codex", "--version"), msg="the command")
+        self.assertIsNotNone(spec.timeout_s, msg="bounded")
+
+    def test_a_version_check_that_cannot_start_is_a_runtime_error(self) -> None:
+        """The start failure keeps its meaning for the caller."""
+        starter = SpyStarter(failure=ProcessStartError("no such file"))
+        worker = CodexWorker(
+            executable="/opt/tools/codex",
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=starter,
+        )
+        with self.assertRaises(RuntimeError, msg="the failure"):
+            worker.cli_version()
 
     def test_an_unreadable_version_is_an_error(self) -> None:
         """Garbage output is not turned into a made-up version."""
         fake = FakeExecutable("codex", "echo nonsense\n", VERSION_SOURCE)
         worker = CodexWorker(
-            executable=str(fake.write_to(self.root)), home="/h", user="u", kept_bytes=KEPT_BYTES
+            executable=str(fake.write_to(self.root)),
+            home="/h",
+            user="u",
+            kept_bytes=KEPT_BYTES,
+            starter=plain_starter(),
         )
         with self.assertRaises(RuntimeError):
             worker.cli_version()

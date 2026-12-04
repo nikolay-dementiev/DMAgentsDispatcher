@@ -6,11 +6,11 @@ run can neither execute repository-supplied code through Git nor wait for a term
 """
 
 import os
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from agents_dispatcher.application.errors import WorkspaceError
+from agents_dispatcher.application.errors import ProcessStartError, WorkspaceError
+from agents_dispatcher.application.ports import ProcessSpec, ProcessStarter
 
 HYGIENE_ARGS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 DEFAULT_TIMEOUT_S = 120.0
@@ -32,10 +32,16 @@ class GitResult:
 
 
 class GitCli:
-    """A thin, injectable wrapper around the Git executable."""
+    """A thin wrapper around the Git executable; the starter runs every call."""
 
-    def __init__(self, executable: str = "git", timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
-        """Keep the executable name or path and the per-call timeout."""
+    def __init__(
+        self,
+        starter: ProcessStarter,
+        executable: str = "git",
+        timeout_s: float = DEFAULT_TIMEOUT_S,
+    ) -> None:
+        """Keep the starter, the executable name or path and the per-call timeout."""
+        self._starter = starter
         self._executable = executable
         self._timeout_s = timeout_s
 
@@ -56,17 +62,17 @@ class GitCli:
             "LC_ALL": "C",
             **(env or {}),
         }
+        spec = ProcessSpec(
+            component="git",
+            argv=(self._executable, *HYGIENE_ARGS, *args),
+            cwd=cwd,
+            environment=environment,
+            stdin=stdin,
+            timeout_s=self._timeout_s,
+        )
         try:
-            completed = subprocess.run(  # noqa: S603 - argument array, no shell
-                [self._executable, *HYGIENE_ARGS, *args],
-                cwd=cwd,
-                input=stdin,
-                capture_output=True,
-                env=environment,
-                timeout=self._timeout_s,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
+            completed = self._starter.run(spec)
+        except ProcessStartError as error:
             message = f"git {args[0] if args else ''} could not run: {error}"
             raise WorkspaceError(message) from error
         result = GitResult(completed.returncode, completed.stdout, completed.stderr)

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
-from agents_dispatcher.domain.attribution import ProcessRow
+from agents_dispatcher.domain.attribution import LoggedProcess, ProcessRow, Refusal
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.routing import (
     Decision,
@@ -67,6 +67,7 @@ class WorkerCommand:
     environment: Mapping[str, str]
     stdin: str
     cwd: str
+    output_sink: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -247,6 +248,37 @@ class AccountWatch(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    """One thing a worker did with a tool, read from its event stream once it had an outcome."""
+
+    name: str
+    detail: str
+    exit_code: int | None
+    output: str
+    failed: bool
+
+
+class ToolStream(Protocol):
+    """Reads a worker's standard output as it grows and returns the tool calls that completed."""
+
+    def feed(self, chunk: str) -> list[ToolCall]:
+        """Take the next piece of output, which may end in the middle of a line."""
+        ...
+
+
+class ToolCallLog(Protocol):
+    """The work log of the tool calls a worker made."""
+
+    def record(self, run_id: RunId, call: ToolCall) -> None:
+        """Write one call; raise `WorkLogError` when it cannot be written."""
+        ...
+
+    def unavailable(self, run_id: RunId, worker: str, reason: str) -> None:
+        """Write that this worker's calls cannot be read, and why."""
+        ...
+
+
 class Worker(Protocol):
     """One agent CLI behind the worker adapter interface."""
 
@@ -266,6 +298,10 @@ class Worker(Protocol):
 
     def parse(self, outcome: ExecutionOutcome) -> WorkerOutcome:
         """Read the execution outcome."""
+        ...
+
+    def tool_stream(self) -> ToolStream | None:
+        """Return a fresh reader of this worker's tool calls, or None when its output has none."""
         ...
 
 
@@ -410,6 +446,197 @@ class StopPoll(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ProcessSpec:
+    """One process the SDK starts: what to run, where, with what, and for whom.
+
+    `environment` is the whole environment of the child, or None to inherit this process's; the
+    starter adds the process id to it. `component` names the part of the SDK that asks and is
+    written in the work log; `run_id` ties the records to a run.
+    """
+
+    component: str
+    argv: tuple[str, ...]
+    cwd: str | None = None
+    environment: Mapping[str, str] | None = None
+    stdin: bytes | None = None
+    timeout_s: float | None = None
+    run_id: str | None = None
+    pass_fds: tuple[int, ...] = ()
+
+
+DIGEST_HEAD_BYTES = 65536  # how much of the start of an output a digest keeps for an excerpt
+
+
+@dataclass(frozen=True)
+class OutputDigest:
+    """An output described without holding it: its whole size and hash, and its first bytes."""
+
+    size: int
+    sha256: str
+    head: bytes
+
+
+@dataclass(frozen=True)
+class ProcessResult:
+    """What a finished process left: its exit status and everything it wrote."""
+
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
+class StartedProcess(Protocol):
+    """A process that runs on its own after it was started; nobody waits for it."""
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child."""
+        ...
+
+    def hand_over(self, data: bytes, timeout_s: float) -> None:
+        """Write all of `data` to its standard input within the bound, then close the input.
+
+        When that fails, or is interrupted, the child is killed before its input is closed, so it
+        never sees the end of a part of the data; `ProcessStartError` is raised on a failure.
+        """
+        ...
+
+
+class TextStream(Protocol):
+    """The standard output of a piped process: lines of text that can be waited for."""
+
+    def fileno(self) -> int:
+        """Return the descriptor to wait on."""
+        ...
+
+    def readline(self) -> str:
+        """Return the next line, or an empty string at the end."""
+        ...
+
+    def close(self) -> None:
+        """Close the stream."""
+        ...
+
+
+class PipedProcess(Protocol):
+    """A process with a text pipe on each side that the caller feeds, reads and waits for."""
+
+    @property
+    def pid(self) -> int:
+        """Return the process id of the child, which leads a session of its own."""
+        ...
+
+    @property
+    def process_id(self) -> str:
+        """Return the id the starter gave the child, the one in its environment and its records."""
+        ...
+
+    @property
+    def stdout(self) -> TextStream:
+        """Return what the child writes to its standard output."""
+        ...
+
+    def send(self, text: str) -> None:
+        """Write all of `text` to its standard input and close the input."""
+        ...
+
+    def wait(self, timeout_s: float) -> int:
+        """Return its exit status, or raise `ProcessStartError` when it does not end in time.
+
+        A negative status is the signal that ended it. The end record is written once, when the
+        status is first known.
+        """
+        ...
+
+    def kill_group(self) -> None:
+        """Kill its whole process group; a group that is already gone is fine."""
+        ...
+
+
+class ProcessStarter(Protocol):
+    """The one place that starts a process; each start and each end is written to the work log."""
+
+    def run(self, spec: ProcessSpec) -> ProcessResult:
+        """Start the process, wait for it and return its result.
+
+        Raises `WorkLogError` before any process exists when the start record cannot be written,
+        and `ProcessStartError` when the process cannot be started or does not end in time.
+        """
+        ...
+
+    def start_piped(self, spec: ProcessSpec) -> PipedProcess:
+        """Start the process in a session of its own with text pipes on input and output.
+
+        The descriptors in `spec.pass_fds` stay open in the child. The caller waits for it.
+        Raises `WorkLogError` before any process exists when the start record cannot be written.
+        """
+        ...
+
+    def start_detached(self, spec: ProcessSpec) -> StartedProcess:
+        """Start the process in a session of its own with a pipe on standard input; do not wait.
+
+        Its output is discarded. The start and started records are written, the end record is
+        not: the caller may be gone before the child ends, so its end belongs to whoever waits.
+        Raises `WorkLogError` before any process exists when the start record cannot be written.
+        """
+        ...
+
+
+class ProcessLedger(Protocol):
+    """Writes the work-log records of one process: before it starts, once it runs, when it ends."""
+
+    def starting(self, spec: ProcessSpec, process_id: str, env_names: Sequence[str]) -> None:
+        """Record the intent to start; raises `WorkLogError` and then no process may be started."""
+        ...
+
+    def started(
+        self, spec: ProcessSpec, process_id: str, pid: int, start_time_s: float | None
+    ) -> None:
+        """Record the pid and the start time of the process that now exists."""
+        ...
+
+    def table_look(
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        ps_pid: int,
+        returncode: int,
+        duration_s: float,
+    ) -> None:
+        """Record one run of `ps` that the process `process_id` made, written after the fact."""
+        ...
+
+    def ended(  # noqa: PLR0913 - one value per member of the result the format names
+        self,
+        spec: ProcessSpec,
+        process_id: str,
+        *,
+        returncode: int | None,
+        signal: int | None,
+        duration_s: float,
+        output: OutputDigest | None,
+    ) -> None:
+        """Record how the process ended: exit or signal, duration, size, hash, a bounded excerpt.
+
+        `None` says the output could not be read, so no size or hash is claimed.
+        """
+        ...
+
+
+class LogGuard(Protocol):
+    """Tells the supervisor whether the work log of a run can still be written."""
+
+    def unavailable(self, run_id: RunId) -> str | None:
+        """Return why the run's log cannot be written and the policy allows no more, else None.
+
+        Under `buffered_active` a failing log is still allowed for a bounded time; the answer
+        stays None until that allowance is used up.
+        """
+        ...
+
+
 class StopRegistry(Protocol):
     """Records stop requests atomically with the check of the run state."""
 
@@ -474,6 +701,57 @@ class Sleeper(Protocol):
 
     def sleep(self, seconds: float) -> None:
         """Block for about `seconds`."""
+        ...
+
+
+@dataclass(frozen=True)
+class Sighting:
+    """One process of a run that a cleanup round saw, and why it belongs to the run."""
+
+    pid: int
+    ppid: int
+    pgid: int
+    start_time: float
+    sources: tuple[str, ...]
+
+
+class CleanupObserver(Protocol):
+    """Tells the work log what a cleanup looked at and what it signalled."""
+
+    def looked(self, marker: str, round_number: int, sightings: Sequence[Sighting]) -> None:
+        """Write one observation per sighting; `DecisionLogError` when one cannot be written."""
+        ...
+
+    def signalled(self, marker: str, key: ProcessKey, signal: str, result: "SignalResult") -> None:
+        """Write one signal and what came of it."""
+        ...
+
+    def refused(self, marker: str, refusal: Refusal) -> None:
+        """Write that a logged process was not signalled, and why."""
+        ...
+
+
+@dataclass(frozen=True)
+class LoggedProcesses:
+    """The processes a run's work log says were started, and why the log was not read whole."""
+
+    processes: tuple[LoggedProcess, ...]
+    problem: str | None = None
+
+
+class ProcessLogReader(Protocol):
+    """Reads back the processes a run's work log says the SDK started."""
+
+    def logged(self, run_id: RunId) -> LoggedProcesses:
+        """Return what the log of the run says; a log that cannot be read adds nothing."""
+        ...
+
+
+class BootIdentity(Protocol):
+    """The identity of the boot that is running now."""
+
+    def boot_id(self) -> str | None:
+        """Return the boot id, or None when this machine gives none."""
         ...
 
 
@@ -584,6 +862,7 @@ class AbsenceResult:
     survivors: tuple[Survivor, ...]
     unreadable: tuple[str, ...] = ()  # later processes whose paths could not be read
     residual: tuple[str, ...] = ()  # processes outside the run that hold a path in its folder
+    notes: tuple[str, ...] = ()  # what the look could not do, for example read the work log
 
 
 class QuarantineLedger(Protocol):

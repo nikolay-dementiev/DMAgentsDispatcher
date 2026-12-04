@@ -1,5 +1,6 @@
 """Builds a Seatbelt confinement over the real census and signaller, with fast test clocks."""
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -15,9 +16,11 @@ from agents_dispatcher.adapters.system.seatbelt_profile import ProviderProfile
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.application.containment import ContainmentCleanup
-from agents_dispatcher.application.ports import DiskWalk, Signaller
+from agents_dispatcher.application.ports import DiskWalk, ProcessLedger, ProcessStarter, Signaller
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
 from agents_dispatcher.domain.process import ProcessKey
+from tests.support.cleanup_observer import SpyCleanupObserver
+from tests.support.process_kit import NullLedger, plain_starter
 
 # Looks every 0.1 s and path looks every 0.2 s keep the real-process tests quick.
 FAST_OBSERVATION = ObservationSettings(0.1, 2.0, 0.2, 5.0, 2, 8)
@@ -48,7 +51,10 @@ def nobody_protected(_marker: str) -> frozenset[ProcessKey]:
 
 
 def real_cleanup(
-    table: LibprocProcessTable, signaller: Signaller | None = None
+    table: LibprocProcessTable,
+    signaller: Signaller | None = None,
+    *,
+    observer: SpyCleanupObserver | None = None,
 ) -> ContainmentCleanup:
     """Build the cleanup rounds over the real census and signaller."""
     return ContainmentCleanup(
@@ -56,6 +62,7 @@ def real_cleanup(
         signaller if signaller is not None else OsSignaller(table),
         SystemSleeper(),
         FAST_OBSERVATION,
+        observer if observer is not None else SpyCleanupObserver(),
     )
 
 
@@ -70,6 +77,8 @@ def real_confinement(  # noqa: PLR0913 - one keyword per thing a process test va
     signaller: Signaller | None = None,
     protected: Callable[[str], frozenset[ProcessKey]] = nobody_protected,
     knobs: Knobs | None = None,
+    starter: ProcessStarter | None = None,
+    ledger: ProcessLedger | None = None,
 ) -> SeatbeltConfinement:
     """Build the confinement the way the composition root does, with fast observation clocks."""
     real_table = table if table is not None else LibprocProcessTable()
@@ -98,4 +107,8 @@ def real_confinement(  # noqa: PLR0913 - one keyword per thing a process test va
         sleeper=SystemSleeper(),
         disk_walk=limits.walk,
         protected=protected,
+        starter=starter if starter is not None else plain_starter(),
+        ledger=ledger if ledger is not None else NullLedger(),
+        new_process_id=lambda: str(uuid.uuid4()),
+        observer=SpyCleanupObserver(),
     )

@@ -4,12 +4,18 @@ import unittest
 from dataclasses import dataclass, replace
 
 from agents_dispatcher.adapters.system.json_report import JsonReportRenderer
-from agents_dispatcher.application.errors import DecisionLogError, LaunchError, RunStoreError
+from agents_dispatcher.application.errors import (
+    DecisionLogError,
+    LaunchError,
+    RunStoreError,
+    WorkLogError,
+)
 from agents_dispatcher.application.ports import (
     EgressEndpoint,
     ExecutionOutcome,
     ProcessIdentity,
     SealedResult,
+    ToolCall,
     WorkerInvocation,
     WorkerOutcome,
 )
@@ -32,10 +38,13 @@ from tests.support.run_spies import (
     Journal,
     SpyConfinement,
     SpyEgress,
+    SpyLogGuard,
     SpyOwners,
     SpyResidualLog,
     SpyStops,
     SpyStore,
+    SpyToolLog,
+    SpyToolStream,
     SpyWatch,
     SpyWorker,
     SpyWorkspace,
@@ -61,6 +70,8 @@ class Rig:
     stops: SpyStops
     watch: SpyWatch
     residuals: SpyResidualLog
+    guard: SpyLogGuard
+    tool_log: SpyToolLog
 
 
 def make_rig() -> Rig:
@@ -75,6 +86,8 @@ def make_rig() -> Rig:
     stops = SpyStops(journal)
     watch = SpyWatch(journal)
     residuals = SpyResidualLog(journal)
+    guard = SpyLogGuard(journal)
+    tool_log = SpyToolLog()
     task = RunTask(
         workspace=workspace,
         egress=egress,
@@ -88,9 +101,22 @@ def make_rig() -> Rig:
         default_limits=DEFAULT_LIMITS,
         watch=watch,
         residuals=residuals,
+        log_guard=guard,
+        tool_log=tool_log,
     )
     return Rig(
-        task, journal, workspace, egress, worker, confinement, store, stops, watch, residuals
+        task,
+        journal,
+        workspace,
+        egress,
+        worker,
+        confinement,
+        store,
+        stops,
+        watch,
+        residuals,
+        guard,
+        tool_log,
     )
 
 
@@ -389,6 +415,47 @@ class FailurePathTests(unittest.TestCase):
         report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
         self.assertIn("stopped: enough", report.notes, msg="stop reason note")
 
+    def test_a_log_that_cannot_be_written_during_the_run_stops_it_as_log_unavailable(self) -> None:
+        """The poll asks the guard; the run is stopped, marked and ends with its own reason."""
+        rig = make_rig()
+        rig.guard.cause = "cannot write the work log /logs/run.log: No space left on device"
+        rig.guard.asked_after_calls = 1  # the check before the launch still passed
+        rig.confinement.stop_polled_true_after = 0
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertIn("store.state STOPPING", rig.journal.events, msg="the run was marked STOPPING")
+        self.assertTrue(
+            any("No space left on device" in note for note in report.notes),
+            msg="the report says why",
+        )
+        self.assertIn("store.finish LOG_UNAVAILABLE", rig.journal.events, msg="stored with it")
+
+    def test_a_stop_asked_for_by_the_caller_wins_over_the_log(self) -> None:
+        """A person's stop is STOPPED even when the log is also failing."""
+        rig = make_rig()
+        rig.guard.cause = "disk full"
+        rig.guard.asked_after_calls = 1
+        rig.stops.requested_from_call = 2
+        rig.stops.reason = "enough"
+        rig.confinement.stop_polled_true_after = 0
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="the caller's stop")
+
+    def test_a_log_that_is_unavailable_before_the_worker_starts_ends_the_run_without_it(
+        self,
+    ) -> None:
+        """No worker process is started for a run that cannot be logged."""
+        rig = make_rig()
+        rig.guard.cause = "disk full"
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="the worker never started")
+        self.assertTrue(any("disk full" in note for note in report.notes), msg="and says why")
+
     def test_a_lost_launch_gives_launch_lost_and_cleans_up(self) -> None:
         """The worker never started: LAUNCH_LOST, proxy stopped, sandbox retired."""
         rig = make_rig()
@@ -512,6 +579,49 @@ class WatchFailureTests(unittest.TestCase):
             rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="cleaned up"
         )
 
+    def test_a_look_before_the_launch_that_the_log_refuses_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """The look is written to the work log first; a log that fails is the run's reason."""
+        rig = make_rig()
+        rig.watch.before_failure = DecisionLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="no worker started")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
+    def test_a_look_after_the_run_that_the_log_refuses_keeps_the_result_and_says_so(self) -> None:
+        """The run ended; the look that could not be written is a note, never a crash."""
+        rig = make_rig()
+        rig.watch.after_failure = DecisionLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
+    def test_a_look_after_the_run_that_the_work_log_refuses_keeps_the_result_and_says_so(
+        self,
+    ) -> None:
+        """The look starts a confined command; a dead work log is a note, never a crash."""
+        rig = make_rig()
+        rig.watch.after_failure = WorkLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
+        self.assertIn("disk full", " ".join(report.notes), msg="the cause is shown")
+
+    def test_a_look_before_the_launch_that_the_work_log_refuses_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """No process can start without its record: the launch is refused for the log."""
+        rig = make_rig()
+        rig.watch.before_failure = WorkLogError("disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason of the end"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="no worker started")
+
     def test_a_failed_look_after_the_run_keeps_the_result_and_says_so(self) -> None:
         """The worker already ran: its outcome is sealed and reported, with a note."""
         rig = make_rig()
@@ -520,3 +630,60 @@ class WatchFailureTests(unittest.TestCase):
         self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="result kept")
         self.assertIn("store.finish COMPLETED", rig.journal.events, msg="the run was closed")
         self.assertIn("store is busy", " ".join(report.notes), msg="the cause is shown")
+
+
+class ToolCallTests(unittest.TestCase):
+    """The tool calls of the worker reach the log while it runs."""
+
+    def test_the_calls_read_from_the_output_are_logged_for_the_run(self) -> None:
+        """The sink the confinement is given feeds the stream and writes what it returns."""
+        rig = make_rig()
+        call = ToolCall("command", "ls", 0, "a", failed=False)
+        rig.worker.stream = SpyToolStream([[call]])
+        rig.confinement.output_chunks = ("line one\n",)
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(rig.tool_log.calls, [(RUN_ID, call)], msg="the call of the run is logged")
+        self.assertEqual(rig.tool_log.unavailable_notes, [], msg="calls can be read, no note")
+
+    def test_a_worker_whose_calls_cannot_be_read_says_so_once(self) -> None:
+        """No stream means one note with the provider of the run, and no sink."""
+        rig = make_rig()
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            [(run, worker) for run, worker, _reason in rig.tool_log.unavailable_notes],
+            [(RUN_ID, ROUTING.provider)],
+            msg="one note, naming the provider",
+        )
+        self.assertIsNone(rig.confinement.sink_seen, msg="nothing is fed when nothing can be read")
+
+    def test_a_call_that_cannot_be_written_does_not_hide_the_calls_after_it(self) -> None:
+        """The first failure is raised after every call of the chunk was tried."""
+        rig = make_rig()
+        bad = ToolCall("bad", "x", 0, "", failed=False)
+        good = ToolCall("good", "y", 0, "", failed=False)
+        rig.worker.stream = SpyToolStream([[bad, good]])
+        rig.tool_log.fail_on = "bad"
+        rig.confinement.output_chunks = ("x\n",)
+        rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            [call.name for _run, call in rig.tool_log.calls], ["good"], msg="the next call is kept"
+        )
+        self.assertEqual(len(rig.confinement.sink_errors), 1, msg="the failure reaches the caller")
+
+
+class SealWithoutLogTests(unittest.TestCase):
+    """A run whose log died cannot start git to seal its result; it still ends, honestly."""
+
+    def test_a_result_that_cannot_be_sealed_for_the_log_ends_the_run_with_a_note(self) -> None:
+        """No branch is claimed, the run is TERMINAL, and the note names the log."""
+        rig = make_rig()
+        rig.workspace.seal_error = WorkLogError("cannot write the work log: disk full")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.state, RunState.TERMINAL, msg="the run ended")
+        self.assertIsNone(report.branch, msg="no branch is claimed")
+        self.assertTrue(
+            any(
+                "result not sealed: the work log cannot be written" in note for note in report.notes
+            ),
+            msg="the note says why",
+        )

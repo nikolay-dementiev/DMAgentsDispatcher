@@ -9,6 +9,8 @@ from enum import Enum
 
 from agents_dispatcher.domain.process import ProcessKey
 
+PROCESS_ID_ENV = "AGENTSD_PROCESS_ID"  # the variable every started process finds its id in
+
 
 class Source(Enum):
     """Why a process is attributed to a run."""
@@ -17,6 +19,7 @@ class Source(Enum):
     DESCENDANT = "DESCENDANT"  # (b) observed as a descendant of the shim or an attributed process
     MARKER = "MARKER"  # (c) carries the inherited run marker
     PATH = "PATH"  # (d) its cwd or an open file lies inside the run area
+    LOGGED = "LOGGED"  # (e) the work log names it and every part of its identity still matches
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,27 @@ class ProcessRow:
     open_paths: tuple[str, ...]
     descriptors: int
     paths_denied: bool = False  # the cwd or the open files were refused; what was read is kept
+    process_id: str | None = None  # the `AGENTSD_PROCESS_ID` of its environment, when it has one
+    environment_read: bool = True  # False when its environment could not be read at all
+
+
+@dataclass(frozen=True)
+class LoggedProcess:
+    """A process the work log says the SDK started: what a cleanup must match before a signal."""
+
+    pid: int
+    start_time: float | None
+    boot_id: str | None
+    process_id: str
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A logged process that is alive but was not attributed to the run, and why."""
+
+    pid: int
+    start_time: float | None
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -45,6 +69,8 @@ class RunFacts:
     protected_pids: frozenset[int]  # pid 0 and 1, this process and its ancestors
     protected_keys: frozenset[ProcessKey]  # identities that other live runs own
     path_until: float | None  # a re-check ignores path matches that started after this time
+    logged: tuple["LoggedProcess", ...] = ()  # the processes the work log says the run started
+    boot_id: str | None = None  # the identity of the boot that is running now
 
 
 @dataclass(frozen=True)
@@ -63,6 +89,7 @@ class Attribution:
     residual: tuple[ProcessKey, ...]
     remembered: frozenset[ProcessKey]
     unreadable: tuple[ProcessKey, ...] = ()  # later, unattributed, paths refused: not ruled out
+    refusals: tuple[Refusal, ...] = ()  # logged processes that are alive and did not match
 
 
 def attribute(rows: Iterable[ProcessRow], facts: RunFacts) -> Attribution:
@@ -83,9 +110,56 @@ def attribute(rows: Iterable[ProcessRow], facts: RunFacts) -> Attribution:
             unreadable.append(row.key)
         if sources:
             found.append(Attributed(row.key, frozenset(sources)))
+    refusals = _logged_layer(candidates, facts, found)
     found.sort(key=lambda item: item.key.pid)
     keys = frozenset(item.key for item in found)
-    return Attribution(tuple(found), tuple(residual), facts.remembered | keys, tuple(unreadable))
+    return Attribution(
+        tuple(found), tuple(residual), facts.remembered | keys, tuple(unreadable), refusals
+    )
+
+
+def _logged_layer(
+    candidates: list[ProcessRow], facts: RunFacts, found: list[Attributed]
+) -> tuple[Refusal, ...]:
+    """Add the logged processes whose whole identity matches; return those that did not match.
+
+    A pid that is no longer in the table asks for nothing. Every part of the identity must be
+    known and equal: a missing boot id, an unreadable environment or a different process id is a
+    refusal, never a signal.
+    """
+    by_pid = {row.key.pid: row for row in candidates}
+    refusals: list[Refusal] = []
+    for entry in facts.logged:
+        row = by_pid.get(entry.pid)
+        if row is None:
+            continue
+        reason = _logged_mismatch(entry, row, facts)
+        if reason is not None:
+            if all(item.key != row.key for item in found):  # one already signalled is not refused
+                refusals.append(Refusal(entry.pid, entry.start_time, reason))
+            continue
+        for index, item in enumerate(found):
+            if item.key == row.key:
+                found[index] = Attributed(item.key, item.sources | {Source.LOGGED})
+                break
+        else:
+            found.append(Attributed(row.key, frozenset({Source.LOGGED})))
+    return tuple(refusals)
+
+
+def _logged_mismatch(entry: LoggedProcess, row: ProcessRow, facts: RunFacts) -> str | None:
+    """Return the first part of the identity that does not match, or None when all do."""
+    if entry.start_time is None or row.key.start_time != entry.start_time:
+        return "the start time differs"
+    if entry.boot_id is None or facts.boot_id is None:
+        return "the boot id is unknown"
+    if entry.boot_id != facts.boot_id:
+        return "the boot differs"
+    if not row.environment_read:
+        return "the environment could not be read"
+    if row.process_id != entry.process_id:
+        return "the process id differs"
+    return None
 
 
 def _protected(row: ProcessRow, facts: RunFacts) -> bool:

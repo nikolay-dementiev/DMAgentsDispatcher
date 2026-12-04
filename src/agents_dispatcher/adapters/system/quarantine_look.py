@@ -17,7 +17,8 @@ from agents_dispatcher.adapters.system.seatbelt_confinement import ProcessTable
 from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun
 from agents_dispatcher.application.containment import CleanupResult, CleanupVerdict
 from agents_dispatcher.application.errors import RunStoreError
-from agents_dispatcher.application.ports import AbsenceResult
+from agents_dispatcher.application.logged_facts import with_logged
+from agents_dispatcher.application.ports import AbsenceResult, BootIdentity, ProcessLogReader
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import RunId, Survivor
@@ -38,7 +39,7 @@ class HeldRuns(Protocol):
 class QuarantineLook:
     """An `AbsenceLook` over the cleanup rounds and what the store remembers about the run."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the composition root wires exactly these collaborators
         self,
         store: HeldRuns,
         table: ProcessTable,
@@ -46,13 +47,21 @@ class QuarantineLook:
         run_area: str,
         containment: Callable[[RunFacts], CleanupResult],
         protected: Callable[[str], frozenset[ProcessKey]],
+        logged: ProcessLogReader | None = None,
+        boot: BootIdentity | None = None,
     ) -> None:
-        """Keep the store, the table, the run area and the cleanup to run."""
+        """Keep the store, the table, the run area and the cleanup to run.
+
+        `logged` and `boot` give the cleanup the processes the work log names and the boot that
+        runs now; without them the logged layer adds nothing.
+        """
         self._store = store
         self._table = table
         self._run_area = run_area
         self._containment = containment
         self._protected = protected
+        self._logged = logged
+        self._boot = boot
 
     def look(self, run_id: RunId) -> AbsenceResult:
         """Run the cleanup rounds for the run and say whether it was shown empty."""
@@ -61,12 +70,20 @@ class QuarantineLook:
             message = f"run {run_id.value} was never quarantined: there is nothing to look for"
             raise RunStoreError(message)
         bound = run.path_until if run.path_until is not None else run.quarantined_at
-        result = self._containment(self._facts(run, bound))
+        facts, notes = with_logged(self._facts(run, bound), run_id, self._logged, self._boot)
+        result = self._containment(facts)
         return AbsenceResult(
             empty=result.verdict is CleanupVerdict.OBSERVED_EMPTY,
             survivors=result.unresolved(),
             unreadable=tuple(f"pid {key.pid}" for key in result.unreadable),
             residual=tuple(f"pid {key.pid}" for key in result.residual),
+            notes=(
+                *notes,
+                *(
+                    f"a record of the cleanup could not be written: {fault}"
+                    for fault in result.log_faults
+                ),
+            ),
         )
 
     def _facts(self, run: StoredRun, bound: float) -> RunFacts:

@@ -87,8 +87,44 @@ input_bytes = 1048576
 allow_write_tasks = ["implement"]
 
 [logging]
-# The folder of the run logs and the SDK log.
+# The folder of the work log: the daily files and the per-run files.
 directory = "@state/logs"
+# The least important record that is written: debug, info, warning or error.
+level = "info"
+# The longest excerpt a record holds, in UTF-8 bytes: of a process output, of a tool call's
+# detail, name and result.
+excerpt_bytes = 4096
+# One argument of a process record longer than this many bytes is cut and its size is noted.
+argv_element_bytes = 512
+# A log file that grows past this size, in bytes, is closed and a new one is started.
+rotate_bytes = 10485760
+# A log file this SDK wrote is removed when it is older than this many days.
+retention_days = 30
+# The zone of the local time in a record and of the date in a daily file name: an IANA zone name
+# such as "Europe/Kyiv", or "" for the zone of this machine.
+display_time_zone = ""
+# What a record that cannot be written means: "fail_closed" refuses a new start and stops an
+# active run with LOG_UNAVAILABLE; "buffered_active" lets an already active run go on while a
+# durable outbox holds its records, for at most `buffered_active_s` seconds and `outbox_bytes`
+# bytes, and never lets a new process start.
+failure_policy = "fail_closed"
+# How long an active run may go on with records held in the outbox, in seconds.
+buffered_active_s = "5"
+# The most bytes the outbox holds for one run.
+outbox_bytes = 67108864
+# How many held records are written back in one batch once the log works again.
+delivery_batch_records = 128
+# A value that matches one of these regular expressions is replaced in an excerpt.
+redaction_patterns = [
+    'sk-[A-Za-z0-9_-]{16,}',
+    'gh[pousr]_[A-Za-z0-9]{20,}',
+    '(?i)bearer\s+[A-Za-z0-9._~+/=-]+',
+    '(?i)[\x22\x27]?(password|passwd|secret|token|api[_-]?key)[\x22\x27]?\s*[=:]\s*[\x22\x27]?[^\s\x22\x27,}]+',
+    '(?i)authorization\s*[=:]\s*basic\s+\S+',
+    'AKIA[0-9A-Z]{16}',
+    'eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}',
+    '-----BEGIN [A-Z ]*PRIVATE KEY-----',
+]
 
 # free_floor_bytes: runs are refused while the run area's filesystem has less free space than this.
 [storage]

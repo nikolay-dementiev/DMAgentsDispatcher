@@ -11,8 +11,7 @@ import contextlib
 import json
 import os
 import select
-import signal
-import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -21,6 +20,8 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskReading, DiskWatch
+from agents_dispatcher.adapters.system.log_excerpt import digest_file, digest_of
+from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.protection import never_signalled
 from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProfileInputs,
@@ -32,21 +33,27 @@ from agents_dispatcher.application.containment import (
     ContainmentCleanup,
     RunObserver,
 )
-from agents_dispatcher.application.errors import LaunchError
+from agents_dispatcher.application.errors import LaunchError, ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
+    CleanupObserver,
     Clock,
     DiskWalk,
     EgressEndpoint,
     ExecutionOutcome,
+    OutputDigest,
+    PipedProcess,
     PreparedWorkspace,
     ProcessCensus,
     ProcessIdentity,
+    ProcessLedger,
+    ProcessSpec,
+    ProcessStarter,
     Signaller,
     Sleeper,
     WorkerCommand,
 )
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
-from agents_dispatcher.domain.attribution import RunFacts
+from agents_dispatcher.domain.attribution import PROCESS_ID_ENV, RunFacts
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import LimitKind, Limits
@@ -57,6 +64,10 @@ PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 SHIM_EXIT_MARGIN_S = 2.0
 CAPTURED_LOGS = ("stdout.txt", "stderr.txt")
+TAIL_CHUNK_BYTES = 1_048_576  # one look at the output of the worker reads at most this much
+STARTED_PREFIX = "STARTED "
+PS_PREFIX = "PS "
+PS_FIELDS = 3
 EXIT_PREFIX = "EXIT "
 FAILED_PREFIX = "LAUNCH_FAILED "
 
@@ -101,6 +112,25 @@ class ConfinementConfig:
     walk: WalkSettings
 
 
+@dataclass
+class _Worker:
+    """The worker as the log knows it: its spec and id, and when it was seen to start."""
+
+    spec: ProcessSpec
+    process_id: str
+    started_at: float | None = None
+
+
+@dataclass(frozen=True)
+class _Launched:
+    """The shim and the control pipe that holds it, with the records of both processes."""
+
+    shim: PipedProcess
+    shim_spec: ProcessSpec
+    control: int
+    worker: _Worker
+
+
 @dataclass(frozen=True)
 class _Meters:
     """What the watch reads on every scan."""
@@ -108,6 +138,7 @@ class _Meters:
     observer: RunObserver
     disk: DiskWatch
     logs: Path
+    tail: OutputTail
 
 
 @dataclass(frozen=True)
@@ -145,6 +176,10 @@ class SeatbeltConfinement:
         sleeper: Sleeper,
         disk_walk: DiskWalk,
         protected: Callable[[str], frozenset[ProcessKey]],
+        starter: ProcessStarter,
+        ledger: ProcessLedger,
+        new_process_id: Callable[[], str],
+        observer: CleanupObserver,
     ) -> None:
         """Keep the settings and the collaborators.
 
@@ -159,6 +194,10 @@ class SeatbeltConfinement:
         self._sleeper = sleeper
         self._disk_walk = disk_walk
         self._protected = protected
+        self._observer = observer
+        self._starter = starter
+        self._ledger = ledger
+        self._new_process_id = new_process_id
 
     def run(  # noqa: PLR0913, PLR0917 - the port signature
         self,
@@ -175,21 +214,29 @@ class SeatbeltConfinement:
         self._require_executable(command)
         logs = self._prepare_logs(workspace, command)
         before_start = time.time()
-        shim, control = self._start_shim(command, workspace, egress, logs, marker, mode)
+        launched = self._start_shim(command, workspace, egress, logs, marker, mode)
+        shim = launched.shim
         facts = self._facts(shim.pid, before_start, marker, workspace)
         observer = RunObserver(self._census, self._clock, self._config.observation, facts)
         disk = DiskWatch(self._disk_walk, self._clock, self._config.walk, facts.roots)
         disk.start()
+        tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
+        end = _WatchEnd()  # replaced when the watch ends; an error leaves it as it is
         try:
             on_started(self._shim_identity(shim.pid, logs))
-            end = self._watch(shim, limits, _Meters(observer, disk, logs), should_stop)
+            end = self._watch(
+                shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
+            )
         finally:
             disk.stop()
-            self._stop(shim, control)
+            self._stop(launched, logs)
+            self._follow(tail, logs, everything=True)
+            self._worker_ended(launched.worker, end, logs)
         cleanup = ContainmentCleanup(
-            self._census, self._signaller, self._sleeper, self._config.observation
+            self._census, self._signaller, self._sleeper, self._config.observation, self._observer
         )
         result = cleanup.run(replace(facts, remembered=observer.remembered))
+        self._note_cleanup_faults(logs, result.log_faults)
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
@@ -217,8 +264,7 @@ class SeatbeltConfinement:
             f"the start time of the worker shim {shim_pid} could not be read ({reading.name}); "
             "its row will not identify a live group\n"
         )
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
-            handle.write(note)
+        _note(logs, note)
         return ProcessIdentity(shim_pid, None)
 
     @staticmethod
@@ -247,8 +293,8 @@ class SeatbeltConfinement:
         logs: Path,
         marker: str,
         mode: TaskMode,
-    ) -> tuple["subprocess.Popen[str]", int]:
-        """Start the shim in its own session and hand it the specification."""
+    ) -> _Launched:
+        """Record the worker, then start the shim in its own session and hand it the spec."""
         sandbox = str(Path(workspace.sandbox_dir).resolve())
         denied = tuple(str(Path(path).resolve()) for path in self._config.denied_reads)
         profile = render_profile(
@@ -261,9 +307,10 @@ class SeatbeltConfinement:
                 self._config.provider,
             )
         )
+        worker = self._record_worker_start(command, profile, marker)
         spec = {
-            "argv": [SANDBOX_EXEC, "-p", profile, *command.argv],
-            "env": {**command.environment, MARKER_ENV: marker},
+            "argv": list(worker.spec.argv),
+            "env": dict(worker.spec.environment or {}),
             "cwd": command.cwd,
             "stdin_path": str(logs / "brief.txt"),
             "stdout_path": str(logs / "stdout.txt"),
@@ -273,57 +320,142 @@ class SeatbeltConfinement:
             "descriptors": self._config.descriptors,
         }
         read_end, write_end = os.pipe()
+        shim_spec = ProcessSpec(
+            component="confinement",
+            argv=(
+                self._config.interpreter,
+                "-I",
+                "-S",
+                "-B",
+                launcher_shim.__file__,
+                str(read_end),
+            ),
+            run_id=marker,
+            pass_fds=(read_end,),
+        )
         try:
-            shim = subprocess.Popen(  # noqa: S603 - argv array, interpreter from settings, no shell
-                [self._config.interpreter, "-I", "-S", "-B", launcher_shim.__file__, str(read_end)],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                text=True,
-                pass_fds=(read_end,),
-                start_new_session=True,
-            )
-        except OSError as error:
+            shim = self._starter.start_piped(shim_spec)
+        except ProcessStartError as error:
             os.close(write_end)
             message = f"cannot start the launcher shim: {error}"
             raise LaunchError(message) from error
+        except BaseException:
+            os.close(write_end)
+            raise
         finally:
             os.close(read_end)
+        launched = _Launched(shim, shim_spec, write_end, worker)
         try:
-            if shim.stdin is None:
-                message = "the launcher shim has no standard input"
-                raise LaunchError(message)  # noqa: TRY301 - handled by the clause below
-            shim.stdin.write(json.dumps(spec))
-            shim.stdin.close()
-        except (OSError, LaunchError) as error:
-            self._stop(shim, write_end)
+            shim.send(json.dumps(spec))
+        except (ProcessStartError, LaunchError) as error:
+            self._stop(launched, logs)
             message = f"cannot hand the specification to the launcher shim: {error}"
             raise LaunchError(message) from error
-        return shim, write_end
+        return launched
+
+    def _record_worker_start(self, command: WorkerCommand, profile: str, marker: str) -> _Worker:
+        """Write the worker's start record; raises `WorkLogError` and then nothing is started."""
+        process_id = self._new_process_id()
+        environment = {
+            **command.environment,
+            MARKER_ENV: marker,
+            PROCESS_ID_ENV: process_id,
+        }
+        spec = ProcessSpec(
+            component="worker",
+            argv=(SANDBOX_EXEC, "-p", profile, *command.argv),
+            cwd=command.cwd,
+            environment=environment,
+            run_id=marker,
+        )
+        self._ledger.starting(spec, process_id, sorted(environment))
+        return _Worker(spec, process_id)
+
+    def _note_log_fault(self, logs: Path, error: WorkLogError) -> None:
+        """Say in the run's supervisor notes that a process record could not be written."""
+        _note(logs, f"a process record could not be written: {error}\n")
+
+    @staticmethod
+    def _note_cleanup_faults(logs: Path, faults: tuple[str, ...]) -> None:
+        """Say in the run's supervisor notes which records of the cleanup were not written."""
+        if not faults:
+            return
+        _note(
+            logs, "".join(f"a cleanup record could not be written: {fault}\n" for fault in faults)
+        )
+
+    def _follow(self, tail: OutputTail, logs: Path, *, everything: bool) -> None:
+        """Hand the new output of the worker to its sink; a log fault is noted, never raised."""
+        try:
+            if everything:
+                tail.drain()
+            else:
+                tail.pump()
+        except (WorkLogError, OSError) as error:
+            _note(logs, f"a tool call record could not be written: {error}\n")
+
+    def _worker_started(self, worker: _Worker, pid: int, logs: Path) -> None:
+        """Write the worker's pid and start time once the shim has reported its pid."""
+        reading = self._table.basics(pid)
+        start = reading.start_time if isinstance(reading, ProcessBasics) else None
+        worker.started_at = self._clock.now()
+        try:
+            self._ledger.started(worker.spec, worker.process_id, pid, start)
+        except WorkLogError as error:
+            self._note_log_fault(logs, error)
+
+    def _worker_ended(self, worker: _Worker, end: _WatchEnd, logs: Path) -> None:
+        """Write how the worker ended; no status is known when it was stopped from outside."""
+        status = end.exit_status
+        signal_number = -status if status is not None and status < 0 else None
+        started = worker.started_at
+        output: OutputDigest | None
+        try:
+            output = digest_file(logs / "stdout.txt", TAIL_CHUNK_BYTES)
+        except FileNotFoundError:
+            output = digest_of(b"")  # the worker never wrote: an empty output is the truth
+        except OSError as error:
+            output = None  # no size or hash is claimed for an output that could not be read
+            _note(logs, f"the output of the worker could not be read for its end record: {error}\n")
+        try:
+            self._ledger.ended(
+                worker.spec,
+                worker.process_id,
+                returncode=None if status is None or status < 0 else status,
+                signal=signal_number,
+                duration_s=0.0 if started is None else self._clock.now() - started,
+                output=output,
+            )
+        except WorkLogError as error:
+            self._note_log_fault(logs, error)
 
     def _watch(
         self,
-        shim: "subprocess.Popen[str]",
+        shim: PipedProcess,
         limits: Limits,
         meters: "_Meters",
         should_stop: Callable[[], bool],
+        worker: _Worker,
     ) -> "_WatchEnd":
         """Wait for the worker to end, a limit to trip or the run to become unobservable."""
         started = self._clock.now()
         stream = shim.stdout
-        if stream is None:
-            message = "the launcher shim has no standard output"
-            raise LaunchError(message)
         while True:
             readable, _, _ = select.select([stream], [], [], self._config.scan_s)
             if readable:
                 line = stream.readline().strip()
                 if line.startswith(FAILED_PREFIX):
                     raise LaunchError(line.removeprefix(FAILED_PREFIX))
+                if line.startswith(STARTED_PREFIX):
+                    self._worker_started(
+                        worker, int(line.removeprefix(STARTED_PREFIX)), meters.logs
+                    )
                 if line.startswith(EXIT_PREFIX):
                     return _WatchEnd(exit_status=int(line.removeprefix(EXIT_PREFIX)))
                 if not line:
                     message = "the launcher shim ended without reporting"
                     raise LaunchError(message)
+            self._follow(meters.tail, meters.logs, everything=False)
             breach = self._breach(started, limits, meters)
             if breach is not None:
                 return breach
@@ -384,16 +516,83 @@ class SeatbeltConfinement:
             path_until=None,
         )
 
-    def _stop(self, shim: "subprocess.Popen[str]", control: int) -> None:
-        """Close the control pipe so the shim ends the group; kill the group if it hangs."""
+    def _stop(self, launched: _Launched, logs: Path) -> None:
+        """Close the control pipe so the shim ends the group; kill the group if it hangs.
+
+        What the shim still reports while it ends (one line for each look at the process table)
+        is read before its end is waited for, so each look is recorded before the shim's end.
+        """
+        shim = launched.shim
         with contextlib.suppress(OSError):  # already closed on an earlier path
-            os.close(control)
+            os.close(launched.control)
         patience = self._config.term_grace_s + self._config.kill_wait_s + SHIM_EXIT_MARGIN_S
+        deadline = time.monotonic() + patience
+        for line in self._drain(shim, deadline):
+            self._record_table_look(launched, line, logs)
         try:
-            shim.wait(timeout=patience)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):  # the group may have just ended
-                os.killpg(shim.pid, signal.SIGKILL)
-            shim.wait(timeout=self._config.kill_wait_s + SHIM_EXIT_MARGIN_S)
-        if shim.stdout is not None:
-            shim.stdout.close()
+            self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
+        except ProcessStartError:
+            shim.kill_group()
+            self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
+        shim.stdout.close()
+
+    def _reap(self, shim: PipedProcess, timeout_s: float, logs: Path) -> None:
+        """Wait for the shim; its end record that cannot be written is noted, never raised.
+
+        The cleanup that follows must run whatever the state of the log.
+        """
+        try:
+            shim.wait(timeout_s)
+        except WorkLogError as error:
+            self._note_log_fault(logs, error)
+
+    @staticmethod
+    def _drain(shim: PipedProcess, deadline: float) -> list[str]:
+        """Read what the shim reports until it closes its output or the time is up."""
+        lines: list[str] = []
+        stream = shim.stdout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return lines
+            readable, _, _ = select.select([stream], [], [], min(left, 0.5))
+            if not readable:
+                continue
+            line = stream.readline()
+            if not line:
+                return lines
+            lines.append(line.strip())
+
+    def _record_table_look(self, launched: _Launched, line: str, logs: Path) -> None:
+        """Write one record for a `PS <pid> <status> <seconds>` line; other lines are not looks."""
+        if not line.startswith(PS_PREFIX):
+            return
+        fields = line.removeprefix(PS_PREFIX).split()
+        try:
+            if len(fields) != PS_FIELDS:
+                message = (
+                    f"the shim reported a look at the process table that cannot be read: {line!r}"
+                )
+                raise WorkLogError(message)  # noqa: TRY301 - handled by the clause below
+            self._ledger.table_look(
+                launched.shim_spec,
+                launched.shim.process_id,
+                ps_pid=int(fields[0]),
+                returncode=int(fields[1]),
+                duration_s=float(fields[2]),
+            )
+        except (WorkLogError, ValueError) as error:
+            _note(logs, f"a look at the process table could not be recorded: {error}\n")
+
+
+def _note(logs: Path, text: str) -> None:
+    """Append a note to the run's supervisor notes; a note that cannot be written goes to stderr.
+
+    The notes live on the same disk as the work log, so the fault that stopped one stops the other.
+    It must not also stop the cleanup of the run.
+    """
+    try:
+        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as error:
+        sys.stderr.write(f"supervisor note lost ({error}): {text}")

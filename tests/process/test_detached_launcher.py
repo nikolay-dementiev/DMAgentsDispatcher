@@ -20,6 +20,7 @@ from agents_dispatcher.adapters.system.detached_launcher import (
 from agents_dispatcher.application.errors import LaunchError
 from agents_dispatcher.domain.run import RunId
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.process_kit import plain_starter
 
 # A stand-in for the supervisor bootstrap: it records what it received and then may linger.
 RECORDER = textwrap.dedent(
@@ -76,7 +77,7 @@ class DetachedLauncherTests(HardTimeoutCase):
             user_settings="",
             write_timeout_s=5.0,
         )
-        return DetachedSupervisorLauncher(config)
+        return DetachedSupervisorLauncher(config, plain_starter())
 
     def record(self) -> dict[str, object]:
         """Wait for the recorder's file and load it."""
@@ -115,6 +116,12 @@ class DetachedLauncherTests(HardTimeoutCase):
             msg="the account values",
         )
         self.assertNotIn(CANARY, env, msg="the canary does not travel")
+
+    def test_the_supervisor_gets_a_process_id_that_the_start_record_will_carry(self) -> None:
+        """A UUID in `AGENTSD_PROCESS_ID`, fresh for each launch."""
+        self.launcher().launch(self.run_id, "brief")
+        first = self.record()["env"]["AGENTSD_PROCESS_ID"]  # type: ignore[index]
+        self.assertEqual(str(uuid.UUID(first)), first, msg="a UUID")
 
     def test_the_arguments_name_the_run_and_the_account_and_run_isolated(self) -> None:
         """The supervisor learns its configuration from argv and is started with `-I`."""
@@ -174,7 +181,7 @@ class DetachedLauncherTests(HardTimeoutCase):
             write_timeout_s=0.5,
         )
         with self.assertRaises(LaunchError):
-            DetachedSupervisorLauncher(config).launch(self.run_id, "x" * 2_000_000)
+            DetachedSupervisorLauncher(config, plain_starter()).launch(self.run_id, "x" * 2_000_000)
         time.sleep(4.0)
         self.assertFalse(self.out.exists(), msg="the child read a partial brief instead of dying")
 
@@ -220,7 +227,7 @@ class DetachedLauncherTests(HardTimeoutCase):
         interrupter = threading.Thread(target=interrupt_once_the_child_runs, daemon=True)
         interrupter.start()
         with self.assertRaises(KeyboardInterrupt, msg="the interrupt reaches the caller as is"):
-            DetachedSupervisorLauncher(config).launch(self.run_id, "x" * 1_000_000)
+            DetachedSupervisorLauncher(config, plain_starter()).launch(self.run_id, "x" * 1_000_000)
         pid = int(pid_file.read_text(encoding="utf-8"))
         gone_by = time.monotonic() + 10.0
         while time.monotonic() < gone_by:
@@ -240,6 +247,8 @@ class DetachedLauncherTests(HardTimeoutCase):
             f"""
             import sys, os
             sys.path.insert(0, {str(Path(__file__).resolve().parents[2] / "src")!r})
+            sys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})
+            from tests.support.process_kit import plain_starter
             from agents_dispatcher.adapters.system.detached_launcher import (
                 DetachedLauncherConfig, DetachedSupervisorLauncher)
             from agents_dispatcher.domain.run import RunId
@@ -247,7 +256,8 @@ class DetachedLauncherTests(HardTimeoutCase):
                 interpreter=sys.executable, bootstrap={str(self.script)!r},
                 leading_args=({str(self.out)!r}, "2.0"), account_home="/h", account_user="u",
                 path="/usr/bin:/bin", store_path="/s", user_settings="", write_timeout_s=5.0)
-            DetachedSupervisorLauncher(config).launch(RunId({self.run_id.value!r}), "brief")
+            launcher = DetachedSupervisorLauncher(config, plain_starter())
+            launcher.launch(RunId({self.run_id.value!r}), "brief")
             print("launched", flush=True)
             import time; time.sleep(60)
             """
