@@ -46,6 +46,15 @@ class RunOutbox:
         """Return whether the run has records waiting."""
         return self._size(self._path(run_id)) > 0
 
+    def count(self, run_id: str) -> int:
+        """Return how many records the run has waiting."""
+        return len(self._read(self._path(run_id)))
+
+    def note_gap(self, run_id: str, text: str) -> None:
+        """Keep `text` beside the outbox of the run, so records that stay are never unexplained."""
+        check_run_id(run_id)
+        append_line(self._directory / f"{run_id}.gap", text, self._directory, _NEVER_ROTATE)
+
     def deliver(self, run_id: str, sink: Callable[[str], None]) -> None:
         """Give every held line to `sink`, oldest first, in batches; keep what it did not take.
 

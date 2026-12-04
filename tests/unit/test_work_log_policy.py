@@ -136,6 +136,39 @@ class BufferedActiveTests(PolicyTestCase):
         )
         self.assertEqual(list(self.outbox.glob("*.outbox")), [], msg="the outbox is emptied")
 
+    def test_what_the_outbox_holds_is_delivered_when_the_run_ends(self) -> None:
+        """No later record may come: the end of the run is the last chance to deliver."""
+        log = self.make("buffered_active")
+        self.deny()
+        self.note(log, "held-1")
+        self.note(log, "held-2")
+        self.allow()
+        self.assertIsNone(log.close_run(RUN), msg="nothing is left to say")
+        self.assertEqual(self.texts(), ["held-1", "held-2"], msg="both delivered, in order")
+        self.assertEqual(list(self.outbox.glob("*.outbox")), [], msg="the outbox is emptied")
+
+    def test_what_cannot_be_delivered_at_the_end_is_an_explicit_gap_with_count_and_reason(
+        self,
+    ) -> None:
+        """Records are never dropped silently: the count and the cause are told and kept."""
+        log = self.make("buffered_active")
+        self.deny()
+        self.note(log, "held-1")
+        self.note(log, "held-2")
+        text = log.close_run(RUN) or ""
+        self.assertIn("2 records", text, msg="the count")
+        self.assertIn("cannot write the work log", text, msg="the reason")
+        (gap,) = self.outbox.glob("*.gap")
+        self.assertIn("2 records", gap.read_text(encoding="utf-8"), msg="the gap is on disk too")
+        self.assertEqual(len(list(self.outbox.glob("*.outbox"))), 1, msg="the records stay")
+
+    def test_a_run_with_nothing_held_has_nothing_to_close(self) -> None:
+        """The usual case says nothing and touches nothing."""
+        log = self.make("buffered_active")
+        self.note(log, "fine")
+        self.assertIsNone(log.close_run(RUN), msg="no gap")
+        self.assertEqual(list(self.outbox.glob("*")), [], msg="no file")
+
     def test_a_record_that_belongs_to_no_run_is_never_held(self) -> None:
         """A new start is not an active run: it fails closed even under the buffered policy."""
         log = self.make("buffered_active")

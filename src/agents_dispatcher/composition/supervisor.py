@@ -286,4 +286,7 @@ def _supervise(  # noqa: PLR0913, PLR0917 - the arguments are what the run needs
             _note_if_possible(log, f"proxy fault: {fault}")
     reason = report.terminal_reason.name if report.terminal_reason else "none"
     _note_if_possible(log, f"run ended: {reason}")
+    gap = log.close()  # the last chance to deliver what a failing log made the outbox hold
+    if gap is not None:
+        _note_if_possible(log, gap, RecordLevel.ERROR)
     return 0

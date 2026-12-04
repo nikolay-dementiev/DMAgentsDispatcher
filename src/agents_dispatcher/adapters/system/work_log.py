@@ -5,6 +5,7 @@ of the process (name, pid, start time, caller) is read once and stamped on every
 that fails raises `WorkLogError`; what a caller does about it is its own policy.
 """
 
+import contextlib
 import os
 import sys
 import threading
@@ -198,6 +199,31 @@ class WorkLog:
             self._failing_since.pop(run_id, None)
             return None
 
+    def close_run(self, run_id: str) -> str | None:
+        """Deliver what the outbox holds for the run, at its end; return the gap that is left.
+
+        No later record may come to deliver the held ones, so the end of the run is the last
+        chance. What cannot be delivered stays in the outbox and is described, with its count and
+        the reason, in a file beside it and in the returned text, never dropped silently.
+        """
+        if self._policy.name != BUFFERED_ACTIVE:
+            return None
+        with self._state:
+            if not self._outbox.has_records(run_id):
+                return None
+            try:
+                self._deliver_held(run_id, self._clock())
+            except WorkLogError as error:
+                text = (
+                    f"{self._outbox.count(run_id)} records of run {run_id} could not be "
+                    f"delivered to the work log at its end and stay in the outbox: {error}"
+                )
+                with contextlib.suppress(WorkLogError):  # the text is returned either way
+                    self._outbox.note_gap(run_id, text)
+                return text
+            self._failing_since.pop(run_id, None)
+            return None
+
     def _append(self, line: str, now: float, run_id: str | None) -> None:
         """Write one built line to the daily file and, for a run, to the run's file."""
         self._daily.append(line, now)
@@ -273,6 +299,10 @@ class RunNotes:
         """Remember the work log and the run the notes belong to."""
         self._log = log
         self._run_id = run_id
+
+    def close(self) -> str | None:
+        """Deliver the records held for this run; return the gap that is left, if any."""
+        return self._log.close_run(self._run_id)
 
     def write(self, text: str, level: RecordLevel = RecordLevel.INFO) -> None:
         """Write one note; a failure to write raises, it is never swallowed."""
