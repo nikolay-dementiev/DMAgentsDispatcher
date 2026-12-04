@@ -104,6 +104,34 @@ class SuperviseTests(unittest.TestCase):
         )
         self.assertNotIn("egress.start", rig.journal.events, msg="no proxy for a dead run")
 
+    def test_a_work_log_that_dies_when_the_worker_is_launched_ends_the_run_as_log_unavailable(
+        self,
+    ) -> None:
+        """The first record of a launch can meet a dead log after RUNNING was stored."""
+        rig = make_rig()
+        rig.confinement.log_error = WorkLogError("the log is gone")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason is the log"
+        )
+        self.assertEqual(
+            rig.store.finished[0].terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="stored"
+        )
+        self.assertIn("the log is gone", " ".join(report.notes), msg="the cause is shown")
+        self.assertEqual(rig.journal.events[-1], "owner.release", msg="owner released")
+
+    def test_a_work_log_that_dies_when_the_tool_call_log_is_prepared_ends_the_run_the_same_way(
+        self,
+    ) -> None:
+        """The note about a worker without tool events is a record too."""
+        rig = make_rig()
+        rig.tool_log.unavailable_error = WorkLogError("the log is gone")
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(
+            report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="the reason is the log"
+        )
+        self.assertNotIn("confinement.run", rig.journal.events, msg="nothing was launched")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -203,6 +203,7 @@ class SpyConfinement:
         self.duration_s = 7.0
         self.outcome = ExecutionOutcome(exit_status=0, stdout="{}")
         self.launch_error: LaunchError | None = None
+        self.log_error: WorkLogError | None = None
         self.limits_seen: list[Limits] = []
         self.egress_seen: list[EgressEndpoint] = []
         self.stop_polled_true_after: int | None = None
@@ -223,6 +224,8 @@ class SpyConfinement:
     ) -> ExecutionOutcome:
         """Report the process identity, advance time and return the outcome."""
         self.journal.add("confinement.run")
+        if self.log_error is not None:
+            raise self.log_error  # the first record of a launch meets a log that is gone
         if self.stop_polled_true_after is not None:
             for _ in range(self.stop_polled_true_after):
                 should_stop()
@@ -398,6 +401,7 @@ class SpyToolLog:
         self.calls: list[tuple[RunId, ToolCall]] = []
         self.unavailable_notes: list[tuple[RunId, str, str]] = []
         self.fail_on: str | None = None
+        self.unavailable_error: WorkLogError | None = None
 
     def record(self, run_id: RunId, call: ToolCall) -> None:
         """Keep the call, or fail when its name is the one set to fail."""
@@ -407,7 +411,9 @@ class SpyToolLog:
         self.calls.append((run_id, call))
 
     def unavailable(self, run_id: RunId, worker: str, reason: str) -> None:
-        """Keep the note."""
+        """Keep the note, or fail when the log is set to be gone."""
+        if self.unavailable_error is not None:
+            raise self.unavailable_error
         self.unavailable_notes.append((run_id, worker, reason))
 
 

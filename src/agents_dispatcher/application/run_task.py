@@ -494,6 +494,12 @@ class RunTask:
                 self._stop_poll(run_id, job.log_cause),
                 job.routing.mode,
             )
+        except WorkLogError as error:
+            # RUNNING is stored before the first record of the launch, so a log that is gone by
+            # then must end the run here and not at the boundary of the supervisor.
+            message = f"the work log cannot be written: {error}"
+            job.log_cause.text = str(error)
+            return ExecutionOutcome(exit_status=None, stdout=""), LaunchError(message)
         except LaunchError as error:
             return ExecutionOutcome(exit_status=None, stdout=""), error
         finally:
@@ -501,17 +507,16 @@ class RunTask:
         return outcome, None
 
     def _with_tool_log(self, command: WorkerCommand, job: "_Job") -> WorkerCommand:
-        """Add a sink that logs the worker's tool calls, or log that none can be read."""
+        """Add a sink that logs the worker's tool calls, or log that none can be read.
+
+        A log that cannot take the note raises `WorkLogError`, which `_execute` turns into the end.
+        """
         stream = self._worker.tool_stream()
-        try:
-            if stream is None:
-                self._tool_log.unavailable(
-                    job.run_id, job.routing.provider, "the output of this worker has no tool events"
-                )
-                return command
-        except WorkLogError as error:
-            message = f"the work log cannot be written: {error}"
-            raise LaunchError(message) from error
+        if stream is None:
+            self._tool_log.unavailable(
+                job.run_id, job.routing.provider, "the output of this worker has no tool events"
+            )
+            return command
         return replace(command, output_sink=ToolCallFeed(stream, self._tool_log, job.run_id))
 
     def _stop_poll(self, run_id: RunId, log_cause: _LogCause) -> Callable[[], bool]:
@@ -549,7 +554,7 @@ class RunTask:
         A leftover process does not change it: the run is held back and keeps this outcome.
         """
         if launch_error is not None:
-            return TerminalReason.LAUNCH_LOST
+            return TerminalReason.LOG_UNAVAILABLE if log_unavailable else TerminalReason.LAUNCH_LOST
         if outcome.limit_hit is not None:
             return TerminalReason.RESOURCE_LIMIT
         if outcome.observation_lost is not None:
