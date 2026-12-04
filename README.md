@@ -301,7 +301,9 @@ logged processes (only the orphan sweep and the quarantine look do); a superviso
 detached has no end record; the `ps` records of a shim are written after the fact; a worker that
 failed to launch has no `process.started` record; the reader of a run's log does not check the
 owner or the mode of the files it reads, and the modes of log files that already exist are not
-tightened; the head of an output that an excerpt is cut from is at most 64 KiB.
+tightened; the head of an output that an excerpt is cut from is at most 64 KiB; the Claude worker's
+result is read from the whole of its output held in memory (every event and tool result of the run),
+so the output of a very long run is read in full, not from the end.
 
 Settings in this version: `defaults.mode`, `defaults.chain`, `defaults.recommendation_model`,
 `defaults.recommendation_effort`, `tasks.<name>.mode` and `.chain`, `security.allow_write_tasks`,
