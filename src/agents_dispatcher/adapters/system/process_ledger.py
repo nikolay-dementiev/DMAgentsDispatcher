@@ -21,7 +21,7 @@ from agents_dispatcher.adapters.system.log_record import (
     RecordResult,
 )
 from agents_dispatcher.adapters.system.work_log import WorkLog
-from agents_dispatcher.application.ports import ProcessSpec
+from agents_dispatcher.application.ports import OutputDigest, ProcessSpec
 
 PROFILE_FLAG = "-p"
 PROFILE_INDEX = 2  # `sandbox-exec -p <profile>`: the profile is the third element
@@ -105,7 +105,7 @@ class WorkLogProcessLedger:
         returncode: int | None,
         signal: int | None,
         duration_s: float,
-        output: bytes,
+        output: OutputDigest | None,
     ) -> None:
         """Write how the process ended, with the output by size and hash and a bounded excerpt."""
         self._log.write(

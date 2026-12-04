@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
 from agents_dispatcher.application.errors import ProcessStartError
 from agents_dispatcher.application.ports import (
+    OutputDigest,
     PipedProcess,
     ProcessResult,
     ProcessSpec,
@@ -46,7 +47,7 @@ class NullLedger:
         returncode: int | None,
         signal: int | None,
         duration_s: float,
-        output: bytes,
+        output: OutputDigest | None,
     ) -> None:
         """Ignore the end record."""
 

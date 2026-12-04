@@ -465,6 +465,18 @@ class ProcessSpec:
     pass_fds: tuple[int, ...] = ()
 
 
+DIGEST_HEAD_BYTES = 65536  # how much of the start of an output a digest keeps for an excerpt
+
+
+@dataclass(frozen=True)
+class OutputDigest:
+    """An output described without holding it: its whole size and hash, and its first bytes."""
+
+    size: int
+    sha256: str
+    head: bytes
+
+
 @dataclass(frozen=True)
 class ProcessResult:
     """What a finished process left: its exit status and everything it wrote."""
@@ -604,9 +616,12 @@ class ProcessLedger(Protocol):
         returncode: int | None,
         signal: int | None,
         duration_s: float,
-        output: bytes,
+        output: OutputDigest | None,
     ) -> None:
-        """Record how the process ended: exit or signal, duration, size, hash, a bounded excerpt."""
+        """Record how the process ended: exit or signal, duration, size, hash, a bounded excerpt.
+
+        `None` says the output could not be read, so no size or hash is claimed.
+        """
         ...
 
 

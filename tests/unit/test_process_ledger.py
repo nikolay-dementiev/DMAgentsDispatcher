@@ -7,6 +7,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
+from agents_dispatcher.adapters.system.log_excerpt import digest_of
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
 from agents_dispatcher.adapters.system.work_log import FailurePolicy, LogIdentity, WorkLog
 from agents_dispatcher.application.errors import WorkLogError
@@ -142,7 +143,7 @@ class ProcessLedgerTests(unittest.TestCase):
             returncode=3,
             signal=None,
             duration_s=1.5,
-            output=b"key sk-ABCDEFGHIJKL1234 and more text",
+            output=digest_of(b"key sk-ABCDEFGHIJKL1234 and more text"),
         )
         (record,) = self.records()
         result = record["result"]

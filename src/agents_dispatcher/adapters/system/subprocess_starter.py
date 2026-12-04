@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from agents_dispatcher.adapters.system.log_excerpt import digest_of
 from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
     PipedProcess,
@@ -186,7 +187,7 @@ class SubprocessStarter:
             returncode=exit_code,
             signal=signal_number,
             duration_s=self._monotonic() - began,
-            output=output,
+            output=digest_of(output),
         )
 
 

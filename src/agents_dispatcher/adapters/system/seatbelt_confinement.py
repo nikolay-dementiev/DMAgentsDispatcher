@@ -20,6 +20,7 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskReading, DiskWatch
+from agents_dispatcher.adapters.system.log_excerpt import digest_file, digest_of
 from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.protection import never_signalled
 from agents_dispatcher.adapters.system.seatbelt_profile import (
@@ -39,6 +40,7 @@ from agents_dispatcher.application.ports import (
     DiskWalk,
     EgressEndpoint,
     ExecutionOutcome,
+    OutputDigest,
     PipedProcess,
     PreparedWorkspace,
     ProcessCensus,
@@ -407,10 +409,14 @@ class SeatbeltConfinement:
         status = end.exit_status
         signal_number = -status if status is not None and status < 0 else None
         started = worker.started_at
+        output: OutputDigest | None
         try:
-            output = (logs / "stdout.txt").read_bytes()
-        except OSError:
-            output = b""  # the worker never started or the file is gone; the size says 0
+            output = digest_file(logs / "stdout.txt", TAIL_CHUNK_BYTES)
+        except FileNotFoundError:
+            output = digest_of(b"")  # the worker never wrote: an empty output is the truth
+        except OSError as error:
+            output = None  # no size or hash is claimed for an output that could not be read
+            _note(logs, f"the output of the worker could not be read for its end record: {error}\n")
         try:
             self._ledger.ended(
                 worker.spec,
