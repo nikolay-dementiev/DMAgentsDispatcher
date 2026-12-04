@@ -43,6 +43,7 @@ from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog, run_retention
 from agents_dispatcher.application.containment import ContainmentCleanup
+from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
 from agents_dispatcher.application.run_listing import ListRuns, RunListingService
@@ -100,8 +101,29 @@ class AccountActionLog:
         FileActionLog(log).record(action, data)
         if str(data.get("command")) in {"start", "run"}:
             run_retention(
-                settings.logging_directory, settings.logging_retention_days, time.time(), log
+                settings.logging_directory,
+                settings.logging_retention_days,
+                time.time(),
+                log,
+                _runs_to_keep(settings),
             )
+
+
+def _runs_to_keep(settings: Settings) -> frozenset[str] | None:
+    """Return the runs whose logs a pass must not remove, or None when the store cannot be read.
+
+    A run that is not over, or that is in quarantine or released and not yet verified absent, is
+    read from its log by a later cleanup. None makes the pass leave every run folder alone.
+    """
+    store = SqliteRunStore(
+        f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
+    )
+    try:
+        unfinished = {run.run_id.value for run in store.unfinished()}
+        awaiting = {run_id.value for run_id in store.awaiting()}
+    except RunStoreError:
+        return None
+    return frozenset(unfinished | awaiting)
 
 
 def build_account_services() -> Services:

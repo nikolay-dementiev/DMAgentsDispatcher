@@ -23,12 +23,19 @@ class FileActionLog:
         write_record(self._log, RecordKind.ACTION, RecordLevel.INFO, "cli", action, data=dict(data))
 
 
-def run_retention(directory: str, retention_days: int, now_s: float, log: RecordWriter) -> None:
+def run_retention(
+    directory: str,
+    retention_days: int,
+    now_s: float,
+    log: RecordWriter,
+    kept_runs: frozenset[str] | None = frozenset(),
+) -> None:
     """Remove the old files of the log folder and record the result.
 
-    A record that cannot be written raises `DecisionLogError`, like any other.
+    The runs in `kept_runs` keep their files; `None` says they could not be found out. A record
+    that cannot be written raises `DecisionLogError`, like any other.
     """
-    report = apply_retention(directory, now_s, retention_days)
+    report = apply_retention(directory, now_s, retention_days, kept_runs)
     for path, error in report.failed:
         write_record(
             log,

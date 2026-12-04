@@ -33,9 +33,11 @@ class RetentionTests(unittest.TestCase):
         self.folder = self.root / "logs"
         self.folder.mkdir()
 
-    def apply(self, days: int = 30) -> tuple[list[str], list[str]]:
+    def apply(
+        self, days: int = 30, kept: frozenset[str] | None = frozenset()
+    ) -> tuple[list[str], list[str]]:
         """Apply retention and return the removed names and the failed names."""
-        report = apply_retention(str(self.folder), NOW, days)
+        report = apply_retention(str(self.folder), NOW, days, kept)
         removed = sorted(str(path.relative_to(self.folder)) for path in report.removed)
         failed = sorted(str(path.relative_to(self.folder)) for path, _ in report.failed)
         return removed, failed
@@ -185,6 +187,22 @@ class RetentionTests(unittest.TestCase):
         report = apply_retention(str(missing), NOW, 30)
         self.assertEqual((report.removed, report.failed), ((), ()), msg="empty report")
         self.assertFalse(missing.exists(), msg="nothing was created")
+
+    def test_the_files_of_a_run_that_is_kept_survive_however_old(self) -> None:
+        """A run that is not over, or is in quarantine, needs its log until it is resolved."""
+        make(self.folder / "runs" / "held" / "run.log", OLD)
+        make(self.folder / "runs" / "gone" / "run.log", OLD)
+        removed, failed = self.apply(kept=frozenset({"held"}))
+        self.assertEqual(removed, ["runs/gone/run.log"], msg="only the unkept run is removed")
+        self.assertEqual(failed, [], msg="nothing failed")
+        self.assertTrue((self.folder / "runs" / "held" / "run.log").exists(), msg="held stays")
+
+    def test_when_the_kept_runs_are_not_known_no_run_file_is_removed(self) -> None:
+        """A store that cannot be read must never turn into a deletion; daily files still go."""
+        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        make(self.folder / "agentsd-2026-10-01.log", OLD)
+        removed, _failed = self.apply(kept=None)
+        self.assertEqual(removed, ["agentsd-2026-10-01.log"], msg="only the daily file goes")
 
 
 if __name__ == "__main__":

@@ -28,14 +28,25 @@ class RetentionReport:
     failed: tuple[tuple[Path, str], ...]
 
 
-def apply_retention(directory: str, now_s: float, retention_days: int) -> RetentionReport:
-    """Remove the work-log files below `directory` that are older than `retention_days`."""
+def apply_retention(
+    directory: str,
+    now_s: float,
+    retention_days: int,
+    kept_runs: frozenset[str] | None = frozenset(),
+) -> RetentionReport:
+    """Remove the work-log files below `directory` that are older than `retention_days`.
+
+    The folder of a run named in `kept_runs` (a run that is not over, or is in quarantine) is
+    never touched: its log is what a later cleanup reads. `None` means the kept runs could not be
+    found out, and then no run folder is touched at all.
+    """
     removed: list[Path] = []
     failed: list[tuple[Path, str]] = []
     limit_s = retention_days * DAY_S
     for entry in _entries(Path(directory), failed):
         if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
-            _run_folders(Path(entry.path), now_s, limit_s, removed, failed)
+            if kept_runs is not None:
+                _run_folders(Path(entry.path), now_s, limit_s, kept_runs, removed, failed)
         elif DAILY_NAME.fullmatch(entry.name):
             _remove_if_old(entry, now_s, limit_s, removed, failed)
     return RetentionReport(tuple(removed), tuple(failed))
@@ -53,16 +64,17 @@ def _entries(folder: Path, failed: list[tuple[Path, str]]) -> list[os.DirEntry[s
         return []
 
 
-def _run_folders(
+def _run_folders(  # noqa: PLR0913, PLR0917 - the folder, the clock, the bound, what is kept, two reports
     runs: Path,
     now_s: float,
     limit_s: float,
+    kept_runs: frozenset[str],
     removed: list[Path],
     failed: list[tuple[Path, str]],
 ) -> None:
     """Handle the files of every run folder below `runs`; a link in place of one is skipped."""
     for folder in _entries(runs, failed):
-        if not folder.is_dir(follow_symlinks=False):
+        if not folder.is_dir(follow_symlinks=False) or folder.name in kept_runs:
             continue
         before = len(removed)
         for entry in _entries(Path(folder.path), failed):
