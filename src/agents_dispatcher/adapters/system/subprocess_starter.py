@@ -66,8 +66,7 @@ class SubprocessStarter:
                 start_new_session=True,
             )
         except OSError as error:
-            message = f"{spec.argv[0]} could not be started: {error}"
-            raise ProcessStartError(message) from error
+            raise self._start_failed(spec, process_id, began, error) from error
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
@@ -106,8 +105,7 @@ class SubprocessStarter:
                 start_new_session=True,
             )
         except OSError as error:
-            message = f"{spec.argv[0]} could not be started: {error}"
-            raise ProcessStartError(message) from error
+            raise self._start_failed(spec, process_id, began, error) from error
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
@@ -125,6 +123,7 @@ class SubprocessStarter:
         environment = dict(os.environ if spec.environment is None else spec.environment)
         environment[PROCESS_ID_ENV] = process_id
         self._ledger.starting(spec, process_id, sorted(environment))
+        began = self._monotonic()
         try:
             child = subprocess.Popen(  # noqa: S603 - argument array, no shell
                 list(spec.argv),
@@ -137,14 +136,25 @@ class SubprocessStarter:
                 start_new_session=True,
             )
         except OSError as error:
-            message = f"{spec.argv[0]} could not be started: {error}"
-            raise ProcessStartError(message) from error
+            raise self._start_failed(spec, process_id, began, error) from error
         try:
             self._ledger.started(spec, process_id, child.pid, self._start_time_of(child.pid))
         except BaseException:
             _abandon(child)
             raise
         return _DetachedChild(child)
+
+    def _start_failed(
+        self, spec: ProcessSpec, process_id: str, began: float, error: OSError
+    ) -> ProcessStartError:
+        """Close the start record of a child that never existed, and return the error to raise.
+
+        The error text is the outcome in the end record, so the log never holds a start without
+        one. A record that cannot be written is told in the error, which is raised anyway.
+        """
+        message = f"{spec.argv[0]} could not be started: {error}"
+        lost = self._end_quietly(spec, process_id, None, None, began, str(error).encode())
+        return ProcessStartError(message + lost)
 
     def _end_quietly(  # noqa: PLR0913, PLR0917 - one value per member of the end record
         self,

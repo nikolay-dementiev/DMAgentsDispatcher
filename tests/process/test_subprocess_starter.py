@@ -143,14 +143,30 @@ class SubprocessStarterTests(HardTimeoutCase):
         self.assertEqual(end["action"], "process.end", msg="the end is recorded")
         self.assertEqual(end["result"]["signal"], 9, msg="killed")
 
-    def test_a_command_that_does_not_exist_is_a_start_error_with_its_start_recorded(self) -> None:
-        """The failure names the command; the log shows that a start was attempted."""
-        spec = ProcessSpec("probe", (str(self.root / "no-such-command"),))
-        with self.assertRaises(ProcessStartError, msg="cannot start"):
-            self.starter.run(spec)
-        self.assertEqual(
-            [r["action"] for r in self.records()], ["process.start"], msg="only the intent"
-        )
+    def test_a_command_that_does_not_exist_ends_its_start_record_with_the_start_error(self) -> None:
+        """Run, piped and detached alike: a start without an outcome is never left in the log."""
+        missing = str(self.root / "no-such-command")
+        paths = {
+            "run": self.starter.run,
+            "start_piped": self.starter.start_piped,
+            "start_detached": self.starter.start_detached,
+        }
+        for name, start in paths.items():
+            with self.subTest(path=name):
+                before = len(self.records()) if (self.folder / DAILY).exists() else 0
+                with self.assertRaises(ProcessStartError, msg="cannot start"):
+                    start(ProcessSpec("probe", (missing,)))
+                added = self.records()[before:]
+                self.assertEqual(
+                    [r["action"] for r in added],
+                    ["process.start", "process.end"],
+                    msg="the intent and its outcome",
+                )
+                end = added[1]
+                self.assertIn(
+                    "No such file", end["result"]["excerpt"], msg="the start error is the outcome"
+                )
+                self.assertIsNone(end["result"]["exit_code"], msg="there was no exit code")
 
     def test_a_detached_process_leads_its_own_session_and_receives_the_hand_over(self) -> None:
         """Its start and started records exist; the whole input reaches it; it is not waited for."""
