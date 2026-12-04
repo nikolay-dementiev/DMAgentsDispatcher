@@ -99,6 +99,7 @@ def main() -> int:
             output_fd=stdio.out_fd,
             log=FileMcpLog(make_work_log(log_directory), _warn),
             shutdown=shutdown,
+            retain=lambda: None,
         )
 
 
