@@ -15,8 +15,10 @@ from pathlib import Path
 
 from agents_dispatcher.application.errors import WorkLogError
 
-# Threads of one process (the MCP server has several) must not rotate one file at once. Other
-# processes are not covered: a name another process took first means that process rotated.
+# Two locks guard an append. This one keeps the threads of one process (the MCP server has several)
+# from entering the file lock together; it is a lock of one process only. The advisory `flock` on
+# `LOCK_NAME` below covers every process that writes the same folder, so rotation and the append
+# are serialized between processes too.
 _APPEND_LOCK = threading.Lock()
 LOCK_NAME = "agentsd.lock"
 FOLDER_MODE = 0o700
