@@ -217,3 +217,16 @@ class BufferedActiveTests(PolicyTestCase):
         self.deny()
         self.clock.now += 4.0
         self.assertIsNone(log.unavailable(RUN), msg="a new failure opens a new window")
+
+    def test_the_tunables_of_a_policy_have_no_default_beside_the_settings_file(self) -> None:
+        """The window, the outbox bound and the batch size come from the settings, nowhere else."""
+        with self.assertRaises(TypeError, msg="a policy needs its values"):
+            FailurePolicy("buffered_active")  # type: ignore[call-arg]
+
+    def test_a_log_given_no_policy_fails_closed_without_an_outbox(self) -> None:
+        """A record that cannot be written is an error and nothing is held."""
+        log = WorkLog(str(self.folder), UTC, 1_048_576, self.clock, IDENTITY)
+        self.deny()
+        with self.assertRaises(WorkLogError, msg="refused"):
+            self.note(log, "lost")
+        self.assertFalse(self.outbox.exists(), msg="nothing was held")

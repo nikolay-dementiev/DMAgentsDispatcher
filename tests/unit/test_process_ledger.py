@@ -191,7 +191,9 @@ class ProcessLedgerTests(unittest.TestCase):
             1048576,
             lambda: NOW,
             IDENTITY,
-            policy=FailurePolicy("buffered_active", outbox_directory=str(scratch / "outbox")),
+            policy=FailurePolicy(
+                "buffered_active", 5.0, 1_000_000, 8, outbox_directory=str(scratch / "outbox")
+            ),
         )
         ledger = WorkLogProcessLedger(
             log, argv_element_bytes=16, excerpt_bytes=12, redaction_patterns=()

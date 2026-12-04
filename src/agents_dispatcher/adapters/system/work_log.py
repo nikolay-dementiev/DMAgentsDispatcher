@@ -77,11 +77,16 @@ class FailurePolicy:
     belongs to no run (the start of one) is an error under both.
     """
 
-    name: str = FAIL_CLOSED
-    window_s: float = 5.0
-    outbox_bytes: int = 67108864
-    batch_records: int = 128
+    name: str
+    window_s: float
+    outbox_bytes: int
+    batch_records: int
     outbox_directory: str = ""
+
+
+# The policy of a log that is given none: every failure is an error, so the outbox is never used and
+# its bounds are inert. The tunable values come from the settings file, never from here.
+FAIL_CLOSED_POLICY = FailurePolicy(FAIL_CLOSED, window_s=0.0, outbox_bytes=0, batch_records=1)
 
 
 class WorkLog:
@@ -97,7 +102,7 @@ class WorkLog:
         *,
         level: str = "info",
         redaction_patterns: Sequence[str] = (),
-        policy: FailurePolicy = FailurePolicy(),  # noqa: B008 - a frozen value
+        policy: FailurePolicy = FAIL_CLOSED_POLICY,
     ) -> None:
         """Remember where the files are and who is writing; nothing is created yet.
 

@@ -176,7 +176,9 @@ class WorkLogTests(unittest.TestCase):
             ROTATE_BYTES,
             lambda: NOW,
             IDENTITY,
-            policy=FailurePolicy("buffered_active", outbox_directory=str(scratch / "outbox")),
+            policy=FailurePolicy(
+                "buffered_active", 5.0, 1_000_000, 8, outbox_directory=str(scratch / "outbox")
+            ),
         )
         (scratch / "blocked").write_text("a file where the folder should be", encoding="utf-8")
         with self.assertRaises(WorkLogError, msg="refused, not held"):
