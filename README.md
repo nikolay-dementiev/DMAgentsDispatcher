@@ -287,11 +287,19 @@ written stops the start with `LOG_UNAVAILABLE`.
   sealed, looked after and cleaned up; each step that could not be written says so in the
   report notes.
 
+Retention never removes the files of a run that is not over or is in quarantine, and removes no
+run folder at all when the run store cannot be read. Under `buffered_active`, the records an
+outbox still holds are delivered when the run ends; what cannot be delivered stays in the outbox
+and is told as a gap with its count and reason, in the run's notes and in a `.gap` file beside the
+outbox. The output of a worker is described in its end record by reading the file in bounded
+chunks; an output that cannot be read claims no size or hash.
+
 Limits: the reaper's sightings carry no argument vector; the end-of-run cleanup does not use the
-logged processes (only the orphan sweep and the quarantine look do); a record held in an outbox
-is not read by that attribution; a supervisor that was detached has no end record; the `ps`
-records of a shim are written after the fact; a worker that failed to launch has no
-`process.started` record.
+logged processes (only the orphan sweep and the quarantine look do); a supervisor that was
+detached has no end record; the `ps` records of a shim are written after the fact; a worker that
+failed to launch has no `process.started` record; the reader of a run's log does not check the
+owner or the mode of the files it reads, and the modes of log files that already exist are not
+tightened; the head of an output that an excerpt is cut from is at most 64 KiB.
 
 Settings in this version: `defaults.mode`, `defaults.chain`, `defaults.recommendation_model`,
 `defaults.recommendation_effort`, `tasks.<name>.mode` and `.chain`, `security.allow_write_tasks`,
