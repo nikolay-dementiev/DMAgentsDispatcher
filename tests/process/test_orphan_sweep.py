@@ -496,10 +496,19 @@ class OrphanSweepTests(HardTimeoutCase):
         self.assertIsNone(bystander.poll(), msg="the unverifiable group survives")
         self.assertEqual(self.store.get(self.run_id).state, RunState.TERMINAL, msg="run closed")
 
+    def own_group_start(self) -> float:
+        """Return a start time for this process's group, even when its leader has already gone.
+
+        A test runner started from a shell that exited leads a group nobody is left to lead; the
+        row only needs a real start time, so this process's own is the fallback.
+        """
+        leader = start_time_of(self.table, os.getpgrp())
+        return present(leader if leader is not None else start_time_of(self.table, os.getpid()))
+
     def test_the_system_groups_and_the_sweeping_process_own_group_are_never_signalled(self) -> None:
         """A damaged row must not make the sweep signal pgid 0, pgid 1 or its own group."""
         own = os.getpgrp()
-        own_start = present(start_time_of(self.table, own))
+        own_start = self.own_group_start()
         for pgid, start in ((0, own_start), (1, 1.0), (own, own_start)):
             with self.subTest(pgid=pgid), mock.patch("os.killpg") as killpg:
                 scratch = tempfile.TemporaryDirectory()
@@ -749,7 +758,7 @@ class OrphanSweepTests(HardTimeoutCase):
             captured.append(facts)
             return CleanupResult(CleanupVerdict.OBSERVED_EMPTY, 2, (), (), (), frozenset())
 
-        own_start = present(start_time_of(self.table, os.getpgrp()))
+        own_start = self.own_group_start()
         for pgid, start in ((0, own_start), (1, 1.0), (os.getpgrp(), own_start)):
             self.run_id = RunId(str(uuid.uuid4()))
             self.register(ProcessIdentity(pgid=pgid, start_time_s=start))
