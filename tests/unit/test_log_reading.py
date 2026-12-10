@@ -69,6 +69,12 @@ class BoundsTests(unittest.TestCase):
                 make(source, SpyRuns(known=True)).read(limit=limit)
             self.assertEqual(source.asked, [], "nothing was read")
 
+    def test_the_limits_one_and_the_maximum_are_accepted(self) -> None:
+        """Both ends of the allowed range are valid."""
+        for limit in (1, 2000):
+            result = make(SpySource(1), SpyRuns(known=True)).read(limit=limit)
+            self.assertEqual(result.limit, limit, f"limit {limit} is used as given")
+
     def test_an_empty_window_is_refused(self) -> None:
         """`since` at or after `until` can match nothing."""
         for since, until in ((10.0, 10.0), (11.0, 10.0)):
