@@ -1,0 +1,193 @@
+"""Tests of the reading rules of the work log: times, filters, the last N, the byte bound."""
+
+import json
+import unittest
+
+from agents_dispatcher.application.log_read import (
+    MAX_PLACES,
+    Collector,
+    DecodedRecord,
+    LineVerdict,
+    LogQuery,
+    LogQueryError,
+    Problems,
+    decode_line,
+    parse_instant,
+)
+
+T0 = 1796203800.0  # 2026-12-02T09:30:00Z
+
+
+def line(seconds: float, component: str = "cli", version: int = 1) -> bytes:
+    """Return one record line stamped `seconds` after T0 (synthetic values)."""
+    whole = int(seconds)
+    micro = round((seconds - whole) * 1_000_000)
+    stamp = f"2026-12-02T09:{30 + whole // 60:02d}:{whole % 60:02d}.{micro:06d}Z"
+    record = {
+        "v": version,
+        "time_utc": stamp,
+        "author": {"component": component},
+        "action": "x",
+    }
+    return json.dumps(record).encode()
+
+
+def query(**changes: object) -> LogQuery:
+    """Return a query with the usual bounds, overridden by `changes`."""
+    base: dict[str, object] = {
+        "limit": 3,
+        "since": None,
+        "until": None,
+        "component": None,
+        "run_id": None,
+        "answer_bytes": 1_000_000,
+    }
+    base.update(changes)
+    return LogQuery(**base)  # type: ignore[arg-type]
+
+
+def feed(collector: Collector, *items: tuple[float, str], order: tuple[str, int] = ("", 0)) -> None:
+    """Offer one synthetic record per `(seconds, component)` of `items`."""
+    for number, (seconds, component) in enumerate(items, start=1):
+        raw = line(seconds, component)
+        decoded = decode_line(raw)
+        if not isinstance(decoded, DecodedRecord):
+            raise TypeError(decoded)
+        collector.offer(decoded, order, number, len(raw))
+
+
+def seconds_of(collector: Collector) -> list[float]:
+    """Return the held records as seconds after T0, oldest first."""
+    return [round(item.time - T0, 6) for item in collector.result()]
+
+
+class ParseInstantTests(unittest.TestCase):
+    """Times given on the command line."""
+
+    def test_zulu_and_offset_name_the_same_instant(self) -> None:
+        """`Z` and `+01:00` are both accepted and read as instants."""
+        self.assertEqual(parse_instant("2026-12-02T09:30:00Z"), T0, "Z is UTC")
+        self.assertEqual(parse_instant("2026-12-02T10:30:00+01:00"), T0, "an offset is applied")
+
+    def test_a_time_without_a_zone_is_refused(self) -> None:
+        """A local guess is not an instant."""
+        with self.assertRaises(LogQueryError, msg="no zone"):
+            parse_instant("2026-12-02T09:30:00")
+
+    def test_garbage_is_refused(self) -> None:
+        """Anything else that is not ISO 8601 is refused with a message."""
+        for text in ("", "yesterday", "2026-13-40T00:00:00Z"):
+            with self.subTest(text=text), self.assertRaises(LogQueryError, msg=text):
+                parse_instant(text)
+
+
+class DecodeTests(unittest.TestCase):
+    """One line is one record, judged alone."""
+
+    def test_a_record_gives_its_time_and_component(self) -> None:
+        """The members the filters need are read; the record is kept whole."""
+        decoded = decode_line(line(5, "supervisor"))
+        if not isinstance(decoded, DecodedRecord):
+            raise TypeError(decoded)
+        self.assertEqual(decoded.time, T0 + 5, "the time of the record")
+        self.assertEqual(decoded.component, "supervisor", "the author component")
+        self.assertEqual(decoded.record["action"], "x", "the record is kept as it was written")
+
+    def test_what_is_not_a_record_is_damaged(self) -> None:
+        """Not JSON, not an object, bad bytes, no time, a time without a zone."""
+        cases = {
+            "text": b"not json",
+            "list": b"[1]",
+            "bytes": b"\xff\xfe",
+            "no time": b'{"v":1}',
+            "no zone": b'{"v":1,"time_utc":"2026-12-02T09:30:00"}',
+            "no version": b'{"time_utc":"2026-12-02T09:30:00Z"}',
+            "deep": b"[" * 100000,
+        }
+        for name, raw in cases.items():
+            with self.subTest(name=name):
+                self.assertIs(decode_line(raw), LineVerdict.DAMAGED, f"{name} is damaged")
+
+    def test_another_version_is_told_apart_from_damage(self) -> None:
+        """A record of a version this reader does not know is not damaged."""
+        self.assertIs(
+            decode_line(line(1, version=2)), LineVerdict.UNKNOWN_VERSION, "version 2 is unknown"
+        )
+
+
+class CollectorTests(unittest.TestCase):
+    """What is kept, in which order, and when the answer is cut."""
+
+    def test_the_window_includes_since_and_excludes_until(self) -> None:
+        """`since <= time < until`."""
+        collector = Collector(query(limit=10, since=T0 + 2, until=T0 + 4))
+        feed(collector, (1, "a"), (2, "a"), (3, "a"), (4, "a"), (5, "a"))
+        self.assertEqual(seconds_of(collector), [2, 3], "since is kept, until is not")
+
+    def test_the_component_must_match_exactly(self) -> None:
+        """No prefix and no case folding."""
+        collector = Collector(query(limit=10, component="cli"))
+        feed(collector, (1, "cli"), (2, "cli2"), (3, "CLI"), (4, "cli"))
+        self.assertEqual(seconds_of(collector), [1, 4], "only the exact component")
+
+    def test_the_last_n_are_kept_and_truncation_is_told_at_n_plus_one(self) -> None:
+        """Exactly N matches are not truncated; N + 1 are, and the oldest goes."""
+        exact = Collector(query(limit=3))
+        feed(exact, (1, "a"), (2, "a"), (3, "a"))
+        self.assertEqual(seconds_of(exact), [1, 2, 3], "N records are all kept")
+        self.assertFalse(exact.truncated, "exactly N matches are not truncated")
+        over = Collector(query(limit=3))
+        feed(over, (1, "a"), (2, "a"), (3, "a"), (4, "a"))
+        self.assertEqual(seconds_of(over), [2, 3, 4], "the last N, oldest first")
+        self.assertTrue(over.truncated, "N + 1 matches are truncated")
+
+    def test_equal_times_keep_the_older_file_first_then_the_line_order(self) -> None:
+        """A tie is broken by the file's age, then by the position in the file."""
+        collector = Collector(query(limit=10))
+        feed(collector, (1, "new-file"), order=("", 0))
+        feed(collector, (1, "old-file"), order=("", -1))
+        self.assertEqual(
+            [item.component for item in collector.result()],
+            ["old-file", "new-file"],
+            "the file with the higher rotation number is older",
+        )
+
+    def test_the_byte_bound_drops_the_oldest_and_says_so(self) -> None:
+        """What is held never passes the bound; the cause is named."""
+        size = len(line(1))
+        collector = Collector(query(limit=10, answer_bytes=size * 2))
+        feed(collector, (1, "a"), (2, "a"), (3, "a"))
+        self.assertEqual(seconds_of(collector), [2, 3], "the oldest record is left out")
+        self.assertTrue(collector.truncated, "the answer is truncated")
+        self.assertTrue(collector.bytes_bound_hit, "the byte bound is named as the cause")
+
+    def test_a_count_cut_alone_does_not_name_the_byte_bound(self) -> None:
+        """The two causes are told apart."""
+        collector = Collector(query(limit=1))
+        feed(collector, (1, "a"), (2, "a"))
+        self.assertFalse(collector.bytes_bound_hit, "the limit cut it, not the bytes")
+
+    def test_a_file_is_read_only_when_it_may_hold_something_newer(self) -> None:
+        """Once full, a file whose last change is before the oldest held record is skipped."""
+        collector = Collector(query(limit=1, since=T0 + 1))
+        self.assertTrue(collector.wants(T0 + 10), "nothing held: every file may be read")
+        self.assertFalse(collector.wants(T0 + 0.5), "a file last changed before `since` is skipped")
+        feed(collector, (5, "a"), (6, "a"))
+        self.assertTrue(collector.wants(T0 + 5), "a file changed at the oldest held time is read")
+        self.assertFalse(collector.wants(T0 + 4.9), "a file changed before it is not")
+
+
+class ProblemsTests(unittest.TestCase):
+    """The places of damaged lines are bounded, their number is not."""
+
+    def test_places_are_capped_and_the_count_is_whole(self) -> None:
+        """More than `MAX_PLACES` places keep the first ones and the true count."""
+        problems = Problems()
+        for number in range(MAX_PLACES + 5):
+            problems.add(f"f line {number}")
+        self.assertEqual(problems.count, MAX_PLACES + 5, "every problem is counted")
+        self.assertEqual(len(problems.where), MAX_PLACES, "the places are bounded")
+
+
+if __name__ == "__main__":
+    unittest.main()
