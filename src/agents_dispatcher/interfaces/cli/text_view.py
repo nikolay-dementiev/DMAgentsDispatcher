@@ -2,7 +2,8 @@
 
 The renderer is pure. It shows every member of the object in the object's own order under one
 headline chosen from the members present, and it escapes every string so that text that came
-from a run cannot move the cursor. Nothing is cut and nothing is summarised.
+from a run cannot move the cursor. Only the one-line summary of a log record is cut, and it ends
+in "..." when it is.
 """
 
 import json
@@ -91,12 +92,14 @@ def _summary(record: dict[str, object]) -> str:
     result = record.get("result")
     if isinstance(result, dict):
         code = result.get("exit_code")
-        code = result.get("signal") if code is None else code
-        text = f"exit {code} {result.get('excerpt') or ''}".strip()
+        how = f"exit {code}" if code is not None else f"signal {result.get('signal')}"
+        text = f"{how} {result.get('excerpt') or ''}".strip()
     else:
         data = record.get("data")
         text = json.dumps(data, separators=(",", ":"), ensure_ascii=False) if data else ""
-    return text[:_LOG_SUMMARY_CHARS]
+    if len(text) <= _LOG_SUMMARY_CHARS:
+        return text
+    return text[: _LOG_SUMMARY_CHARS - 3] + "..."
 
 
 def _headline(payload: Mapping[str, object]) -> str:

@@ -5,6 +5,7 @@ record to a `Collector`, which keeps the last `limit` matches by time and never 
 than `answer_bytes` of lines. A line is judged alone: a damaged one never hides its neighbours.
 """
 
+import bisect
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -167,7 +168,6 @@ class Collector:
         self._held: list[HeldRecord] = []
         self._bytes = 0
         self._older = False  # an older match was dropped by the byte bound
-        self._bytes_dropped = False  # ... and it was one the answer would have shown
 
     @property
     def truncated(self) -> bool:
@@ -176,8 +176,8 @@ class Collector:
 
     @property
     def bytes_bound_hit(self) -> bool:
-        """Whether the byte bound, and not only the limit, left records out."""
-        return self._bytes_dropped
+        """Whether the byte bound, not the limit, is why fewer than `limit` records are shown."""
+        return self._older and len(self._held) < self._query.limit
 
     def result(self) -> tuple[HeldRecord, ...]:
         """Return the last `limit` records, oldest first."""
@@ -206,18 +206,13 @@ class Collector:
         held = HeldRecord(decoded.time, decoded.component, decoded.record, order, line, size)
         if self.truncated and self._held and _key(held) < _key(self._held[0]):
             return
-        position = len(self._held)
-        while position > 0 and _key(self._held[position - 1]) > _key(held):
-            position -= 1
-        self._held.insert(position, held)
+        bisect.insort(self._held, held, key=_key)
         self._bytes += size
         while len(self._held) > self._query.limit + 1:
             self._bytes -= self._held.pop(0).size
         while self._window_bytes() > self._query.answer_bytes and self._held:
-            window_record = len(self._held) <= self._query.limit
             self._bytes -= self._held.pop(0).size
             self._older = True
-            self._bytes_dropped = self._bytes_dropped or window_record
 
     def _window_bytes(self) -> int:
         """Return the bytes of the records the answer would show: the extra one is not counted."""

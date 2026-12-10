@@ -7,6 +7,8 @@ from agents_dispatcher.application.log_read import DecodedRecord, instant_of
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_schemas import LOG_RECORD_SCHEMA
 
+_MAX_DEPTH = 64  # nesting a record may have; the writer's own records are a few levels deep
+_DEPTH_LOOK = 32  # a line with fewer brackets than this cannot be deeper than the bound
 KNOWN_VERSION = 1  # the members of record version 1 are the only ones this reader understands
 
 
@@ -32,6 +34,20 @@ def _finite_float(text: str) -> float:
     return number
 
 
+def _too_deep(value: object) -> bool:
+    """Whether `value` nests deeper than the bound; walks without recursion."""
+    stack: list[tuple[object, int]] = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        children = (
+            item.values() if isinstance(item, dict) else item if isinstance(item, list) else ()
+        )
+        if depth > _MAX_DEPTH:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def decode_line(line: bytes) -> DecodedRecord | LineVerdict:
     """Decode one line: a record, a record of another version, or damage.
 
@@ -53,7 +69,9 @@ def decode_line(line: bytes) -> DecodedRecord | LineVerdict:
     instant = instant_of(stamp) if isinstance(stamp, str) else None
     if instant is None:
         return LineVerdict.DAMAGED
-    if check(LOG_RECORD_SCHEMA, value) is not None:
+    brackets = line.count(b"[") + line.count(b"{")
+    too_deep = brackets > _DEPTH_LOOK and _too_deep(value)  # loads, but cannot be written back
+    if too_deep or check(LOG_RECORD_SCHEMA, value) is not None:
         return LineVerdict.DAMAGED  # a line the answer's own schema would refuse is not shown
     author = value.get("author")
     component = author.get("component") if isinstance(author, dict) else None

@@ -270,7 +270,7 @@ agentsd list --state RUNNING --limit 5
 
 ### `agentsd log`
 
-Read the work log of this account: what every command and run did, the oldest of the last records first. `--run` reads the log of one run; without it the daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; `since <= time < until`) and `--component` narrow it and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it creates, locks and removes nothing, and it works when the log can no longer be written. A damaged line is counted and named, never hidden. The exit code is 0 for a log that describes failed runs.
+Read the work log of this account: what every command and run did, the oldest of the last records first. `--run` reads the log of one run; without it the daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; `since <= time < until`) and `--component` narrow it and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it removes and locks nothing and writes only its own record, and it works when the log can no longer be written. A damaged line is counted and named, never hidden. The exit code is 0 for a log that describes failed runs.
 
 Usage: `agentsd log [--format FORMAT] [--json] [--run RUN_ID] [--since SINCE] [--until UNTIL] [--component COMPONENT] [--limit LIMIT]`
 
@@ -296,10 +296,28 @@ Output: one JSON object with the members records (each as written), count, limit
       "kind": "action",
       "level": "info",
       "author": {
-        "component": "cli"
+        "component": "cli",
+        "process_name": "agentsd",
+        "pid": 4242,
+        "process_start": 1796203800.5,
+        "boot_id": "6f1c2b7e-0d3a-4c55-9a18-2f4be7a1c9d0",
+        "run_id": null,
+        "provider": null,
+        "model": null,
+        "caller": "cli"
       },
       "action": "cli.command",
-      "exec": null,
+      "exec": {
+        "argv": [
+          "agentsd",
+          "list"
+        ],
+        "cwd": "/work/project",
+        "env_names": [
+          "HOME",
+          "PATH"
+        ]
+      },
       "result": null,
       "data": {
         "command": "list",

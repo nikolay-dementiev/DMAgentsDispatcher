@@ -9,6 +9,7 @@ here may hold it, and nothing is formatted or printed until the reading has ende
 
 import os
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -95,14 +96,13 @@ class FileLogReader:
         damaged = Problems()
         unknown = Problems()
         notes = _Notes()
-        considered: set[tuple[int, int]] = set()
-        opened: set[tuple[int, int]] = set()
+        state: dict[tuple[int, int], _Progress] = {}
         listed = 0
         settled = False
         for _ in range(_ROUNDS):
             listing = self._listing(query)
             notes.extend(listing.notes)
-            fresh = [item for item in listing.files if item.identity not in considered]
+            fresh = [item for item in listing.files if _is_fresh(item, state.get(item.identity))]
             if not fresh:
                 settled = True
                 break
@@ -112,18 +112,16 @@ class FileLogReader:
                     message = "the log read was cancelled"
                     raise LogReadCancelledError(message)
                 if collector.wants(item.mtime) and not _too_new(item, query):
-                    identity = _read_file(
+                    _read_file(
                         item,
                         collector,
                         query.answer_bytes,
                         (damaged, unknown, notes),
-                        opened,
+                        state,
                         cancelled,
                     )
-                    if identity is not None:
-                        considered.add(identity)
                 else:
-                    considered.add(item.identity)
+                    state.setdefault(item.identity, _Progress()).skipped_mtime = item.mtime
         if not settled:
             notes.add(
                 "the log changed while it was read: some records may be missing", critical=True
@@ -205,75 +203,108 @@ def _tell_refused(path: Path, notes: _Notes) -> None:
         notes.add(f"{path} is not a regular file: skipped")
 
 
+@dataclass(slots=True)
+class _Progress:
+    """What was read of one file: where the next unread line starts and what size was seen.
+
+    A file that grows is read again from `offset`; a last line without its line feed is not
+    counted, so it is read again from its start once it is finished. `skipped_mtime` is the
+    change time at which the stop rule passed the file over.
+    """
+
+    offset: int = 0
+    lines: int = 0
+    seen: int = 0
+    skipped_mtime: float | None = None
+
+
+def _is_fresh(item: LogFile, progress: _Progress | None) -> bool:
+    """Whether a listed file has something not yet read, or was passed over and has changed."""
+    if progress is None:
+        return True
+    if progress.skipped_mtime is not None:
+        return item.mtime > progress.skipped_mtime
+    return item.size > progress.seen
+
+
 def _read_file(  # noqa: PLR0913, PLR0917 - one file, its records, its notes and the cancel check
     item: LogFile,
     collector: Collector,
     max_line: int,
     problems: tuple[Problems, Problems, _Notes],
-    opened: set[tuple[int, int]],
+    state: dict[tuple[int, int], _Progress],
     cancelled: Callable[[], bool],
-) -> tuple[int, int] | None:
-    """Offer every record of one file, as it was when opened, to the collector.
+) -> None:
+    """Offer the records of one file that were not offered yet, as it is when opened.
 
     A rotation can swap the file behind a listed name before the open, so the file read is
-    identified by what was opened, never by what was listed. Returns that identity, or None when
-    the name was gone or the file was already read under another name.
+    identified by what was opened, never by what was listed. A file seen before is read on from
+    where it was left, so a writer that appended and rotated meanwhile loses nothing.
     """
     damaged, unknown, notes = problems
     handle_status = open_regular(item.path)
     if handle_status is None:
         _tell_refused(item.path, notes)
-        return None
+        return
     descriptor, status = handle_status
-    identity = (status.st_dev, status.st_ino)
-    if identity in opened:
+    progress = state.setdefault((status.st_dev, status.st_ino), _Progress())
+    progress.skipped_mtime = None
+    if status.st_size <= progress.seen:
         os.close(descriptor)
-        return identity
-    opened.add(identity)
+        return
     name = item.path.name
     try:
         with os.fdopen(descriptor, "rb") as handle:
-            for number, (raw, finished) in enumerate(_lines(handle, status.st_size, max_line), 1):
+            handle.seek(progress.offset)
+            size = status.st_size - progress.offset
+            for raw, finished, used in _lines(handle, size, max_line):
+                number = progress.lines + 1
                 if number % _CANCEL_EVERY == 0 and cancelled():
                     message = "the log read was cancelled"
                     raise LogReadCancelledError(message)
+                if not finished:
+                    notes.add(f"{name} ends with a record that was cut off: not shown")
+                    break
+                progress.offset += used
+                progress.lines = number
                 if raw is None:
                     damaged.add(f"{name} line {number} (too long)")
-                elif not finished:
-                    notes.add(f"{name} ends with a record that was cut off: not shown")
+                    continue
+                decoded = decode_line(raw)
+                if isinstance(decoded, DecodedRecord):
+                    collector.offer(decoded, item.order, number, len(raw))
+                elif decoded is LineVerdict.UNKNOWN_VERSION:
+                    unknown.add(f"{name} line {number}")
                 else:
-                    decoded = decode_line(raw)
-                    if isinstance(decoded, DecodedRecord):
-                        collector.offer(decoded, item.order, number, len(raw))
-                    elif decoded is LineVerdict.UNKNOWN_VERSION:
-                        unknown.add(f"{name} line {number}")
-                    else:
-                        damaged.add(f"{name} line {number}")
+                    damaged.add(f"{name} line {number}")
+            progress.seen = status.st_size
     except OSError as error:
         message = f"cannot read {item.path}: {error}"
         raise LogUnreadableError(message) from error
-    return identity
 
 
-def _lines(handle: BinaryIO, size: int, max_line: int) -> Iterator[tuple[bytes | None, bool]]:
-    """Yield `(line, finished)` for the first `size` bytes; `None` for a line longer than the bound.
+def _lines(handle: BinaryIO, size: int, max_line: int) -> Iterator[tuple[bytes | None, bool, int]]:
+    """Yield `(line, finished, used)` for the next `size` bytes; `None` for a line over the bound.
 
-    `finished` is False for a last line that has no line feed: a record cut off. Only `size`
-    bytes are read, so what a writer appends meanwhile is left for the next read.
+    `used` is how many bytes the line took, its line feed included. `finished` is False for a
+    last line that has no line feed: a record cut off. Only `size` bytes are read, so what a
+    writer appends meanwhile is left for the next read.
     """
     consumed = 0
     while consumed < size:
         raw = handle.readline(min(max_line + 1, size - consumed))
         if not raw:
             return
-        consumed += len(raw)
+        taken = len(raw)
+        consumed += taken
         if raw.endswith(b"\n"):
-            yield raw[:-1], True
+            yield raw[:-1], True, taken
         elif consumed >= size:
-            yield raw, False
+            yield raw, False, taken
         else:
-            consumed += _skip_rest_of_line(handle, size - consumed)
-            yield None, True
+            skipped = _skip_rest_of_line(handle, size - consumed)
+            consumed += skipped
+            yield None, True, taken + skipped
 
 
 def _skip_rest_of_line(handle: BinaryIO, room: int) -> int:

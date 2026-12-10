@@ -26,12 +26,13 @@ _LINK_REFUSALS = frozenset({errno.ELOOP, errno.EMLINK})
 
 @dataclass(frozen=True, slots=True)
 class LogFile:
-    """One listed file: where it is, how it ranks by age, its change time and its identity."""
+    """One listed file: where it is, how it ranks by age, its change time, identity and size."""
 
     path: Path
     order: tuple[str, int]
     mtime: float
     identity: tuple[int, int]
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +137,7 @@ def _list(folder: Path, name: re.Pattern[str], notes: tuple[str, ...]) -> Listin
                 _order_of(entry.name),
                 status.st_mtime,
                 (status.st_dev, status.st_ino),
+                status.st_size,
             )
         )
     found.sort(key=lambda item: item.order)

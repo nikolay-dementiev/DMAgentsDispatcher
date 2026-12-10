@@ -28,6 +28,7 @@ INNER_LAYERS = frozenset({"domain", "application"})
 INNER_STDLIB_ALLOWLIST: Mapping[str, str] = {
     "__future__": "compile-time directives only",
     "abc": "abstract base classes, no I/O",
+    "bisect": "binary search in a list, no I/O",
     "collections": "pure containers",
     "collections.abc": "abstract container types for annotations",
     "dataclasses": "value objects",

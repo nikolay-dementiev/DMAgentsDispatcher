@@ -214,7 +214,7 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                 "daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; "
                 "`since <= time < until`) and `--component` narrow it and combine; `--limit` "
                 "bounds it, by default and at most as the `public` settings say. It only "
-                "reads: it creates, locks and removes nothing, and it works when the log can "
+                "reads: it removes and locks nothing and writes only its own record, and it works when the log can "
                 "no longer be written. A damaged line is counted and named, never hidden. The "
                 "exit code is 0 for a log that describes failed runs."
             ),
@@ -245,9 +245,23 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                             "time_local": "2026-12-02T10:30:05.250000+01:00",
                             "kind": "action",
                             "level": "info",
-                            "author": {"component": "cli"},
+                            "author": {
+                                "component": "cli",
+                                "process_name": "agentsd",
+                                "pid": 4242,
+                                "process_start": 1796203800.5,
+                                "boot_id": "6f1c2b7e-0d3a-4c55-9a18-2f4be7a1c9d0",
+                                "run_id": None,
+                                "provider": None,
+                                "model": None,
+                                "caller": "cli",
+                            },
                             "action": "cli.command",
-                            "exec": None,
+                            "exec": {
+                                "argv": ["agentsd", "list"],
+                                "cwd": "/work/project",
+                                "env_names": ["HOME", "PATH"],
+                            },
                             "result": None,
                             "data": {"command": "list", "exit_code": 0},
                         }
