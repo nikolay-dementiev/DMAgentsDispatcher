@@ -145,6 +145,38 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="the user file sets both",
         )
 
+    def test_the_log_bounds_are_settings_with_their_defaults_and_can_be_changed(self) -> None:
+        """`log` shows 200 records unless told otherwise, never more than 2000, within 16 MiB."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.public_log_default_items, 200, msg="public.log_default_items")
+        self.assertEqual(shipped.public_log_max_items, 2000, msg="public.log_max_items")
+        self.assertEqual(shipped.public_log_answer_bytes, 16777216, msg="public.log_answer_bytes")
+        changed = load_shipped(
+            "[public]\nlog_default_items = 5\nlog_max_items = 50\nlog_answer_bytes = 4096\n"
+        )
+        self.assertEqual(
+            (
+                changed.public_log_default_items,
+                changed.public_log_max_items,
+                changed.public_log_answer_bytes,
+            ),
+            (5, 50, 4096),
+            msg="the user file sets all three",
+        )
+
+    def test_invalid_log_bounds_are_refused_by_key(self) -> None:
+        """Zero is refused, and a default above the maximum is refused naming the default."""
+        cases = {
+            "public.log_default_items": "[public]\nlog_default_items = 0\n",
+            "public.log_max_items": "[public]\nlog_max_items = 0\n",
+            "public.log_answer_bytes": "[public]\nlog_answer_bytes = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+        above = self.refused("[public]\nlog_default_items = 30\nlog_max_items = 10\n")
+        self.assertIn("public.log_default_items", above, msg="the default above the maximum")
+
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
