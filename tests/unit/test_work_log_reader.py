@@ -247,6 +247,53 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(actions(answer), ["a30"], "the newest record is in the older file")
         self.assertTrue(answer.truncated, "older records exist")
 
+    def test_a_warning_that_records_are_missing_survives_a_crowd_of_other_notes(self) -> None:
+        """Fifty-odd refused names must not push out the note about an undelivered run."""
+        make(self.folder / "runs" / "r1" / "run.log", record(1))
+        for number in range(60):
+            os.mkfifo(self.folder / "runs" / "r1" / f"run.{number + 1}.log")
+        (self.outbox / "r1.gap").write_text("12 records lost\n", encoding="utf-8")
+        answer = self.reader.read(query(run_id="r1"))
+        self.assertTrue(
+            any("could not be delivered" in note for note in answer.notes),
+            "the delivery warning is kept",
+        )
+        self.assertIn("more notes were left out", answer.notes, "the crowd is cut and says so")
+
+    def test_a_link_or_pipe_in_the_place_of_a_log_file_is_told(self) -> None:
+        """A name that is still there but was not opened is named, not passed over."""
+        make(self.folder / f"{DAY}.log", record(1))
+        os.mkfifo(self.folder / "agentsd-2026-12-03.log")
+        answer = self.reader.read(query())
+        self.assertEqual(actions(answer), ["a1"], "the real file is read")
+        self.assertTrue(
+            any("agentsd-2026-12-03.log is not a regular file" in note for note in answer.notes),
+            "the pipe is named",
+        )
+
+    def test_a_gap_file_that_is_a_pipe_is_told_not_ignored(self) -> None:
+        """The warning about lost records cannot vanish because its file is not a plain file."""
+        make(self.folder / "runs" / "r1" / "run.log", record(1))
+        os.mkfifo(self.outbox / "r1.gap")
+        answer = self.reader.read(query(run_id="r1"))
+        self.assertTrue(
+            any("r1.gap is not a regular file" in note for note in answer.notes),
+            "the pipe in the place of the gap file is named",
+        )
+
+    def test_an_until_at_the_end_of_the_calendar_is_an_answer_not_a_crash(self) -> None:
+        """A day after 9999-12-31 does not exist; the file is simply not too new."""
+        make(self.folder / f"{DAY}.log", record(1))
+        until = 253402300799.0  # 9999-12-31T23:59:59Z
+        self.assertEqual(actions(self.reader.read(query(until=until))), ["a1"], "read")
+
+    def test_a_log_folder_that_is_a_file_is_unreadable(self) -> None:
+        """Not a folder at all is a fault, not an empty log."""
+        stray = self.root / "stray"
+        stray.write_text("x", encoding="utf-8")
+        with self.assertRaises(LogUnreadableError, msg="a file is not a log folder"):
+            FileLogReader(str(stray), str(self.outbox)).read(query())
+
     def test_a_run_source_reads_only_that_runs_files_and_counts_them(self) -> None:
         """`run_id` reads `runs/<id>/` and nothing from the daily files."""
         make(self.folder / f"{DAY}.log", record(1))

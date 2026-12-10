@@ -190,6 +190,24 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(collector.truncated, "the answer is truncated")
         self.assertTrue(collector.bytes_bound_hit, "the byte bound is named as the cause")
 
+    def test_the_extra_record_is_not_counted_against_the_byte_bound(
+        self,
+    ) -> None:
+        """Two records fit the bound and the limit; the third only proves older ones exist."""
+        size = len(line(1))
+        collector = Collector(query(limit=2, answer_bytes=size * 2))
+        feed(collector, (1, "a"), (2, "a"), (3, "a"))
+        self.assertEqual(seconds_of(collector), [2, 3], "the two newest are shown")
+        self.assertTrue(collector.truncated, "an older record exists")
+        self.assertFalse(collector.bytes_bound_hit, "the limit cut it, not the bytes")
+
+    def test_a_record_older_than_a_full_answer_is_not_inserted(self) -> None:
+        """Once full, an older record changes nothing and costs no scan."""
+        collector = Collector(query(limit=1))
+        feed(collector, (5, "a"), (6, "a"), (1, "a"))
+        self.assertEqual(seconds_of(collector), [6], "the newest only")
+        self.assertTrue(collector.truncated, "older ones exist")
+
     def test_a_count_cut_alone_does_not_name_the_byte_bound(self) -> None:
         """The two causes are told apart."""
         collector = Collector(query(limit=1))
