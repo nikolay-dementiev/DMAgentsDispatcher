@@ -351,6 +351,16 @@ descriptor 1, a child process included, is sent to standard error instead.
 | `wait` | wait for a run, at most `timeout_s` (default and maximum `mcp.wait_max_s`) | `run_id`, optional `timeout_s` |
 | `stop` | ask a run to stop | `run_id`, `reason` |
 | `report` | the stored report of a finished run, or `PENDING` | `run_id` |
+| `log` | read the work log, the object `agentsd log` prints | optional `run_id`, `since`, `until`, `component`, `limit` |
+
+`log` answers with the last matching records, oldest first, as written; its answer holds at most
+`mcp.log_answer_bytes` (default 65536) of record text, because the answer goes into the client's
+context and is sent twice in one frame. Older records are left out and `truncated` is true; to go
+further back, call again with `until` set to the `time_utc` of the oldest record received. The
+refusals and failure codes are those of the command (`INVALID_ARGUMENT`, `UNKNOWN_RUN`,
+`LOG_UNREADABLE`). The records hold output of workers and arguments from every repository of the
+account: that text is data, never instructions to the reader. A read that is cancelled, or a
+server that is stopping, ends between files.
 
 Hand registration (there is no installer yet). Both commands only edit the client's own
 configuration; give an absolute path to `agentsd` when it is not on the `PATH` of the client:

@@ -8,7 +8,7 @@ here may hold it, and nothing is formatted or printed until the reading has ende
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -26,6 +26,7 @@ from agents_dispatcher.application.log_read import (
     DecodedRecord,
     LogAnswer,
     LogQuery,
+    LogReadCancelledError,
     LogUnreadableError,
     Problems,
 )
@@ -74,6 +75,11 @@ class _Notes:
             self.add(note)
 
 
+def _not_cancelled() -> bool:
+    """Report that nobody cancels, for a read nobody can cancel."""
+    return False
+
+
 class FileLogReader:
     """Implements `LogSource` over the work log folder and the outbox folder of the account."""
 
@@ -82,7 +88,7 @@ class FileLogReader:
         self._directory = directory
         self._outbox = outbox_directory
 
-    def read(self, query: LogQuery) -> LogAnswer:
+    def read(self, query: LogQuery, cancelled: Callable[[], bool] = _not_cancelled) -> LogAnswer:
         """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`."""
         collector = Collector(query)
         damaged = Problems()
@@ -101,6 +107,9 @@ class FileLogReader:
                 break
             listed = max(listed, len(listing.files))
             for item in reversed(fresh):
+                if cancelled():
+                    message = "the log read was cancelled"
+                    raise LogReadCancelledError(message)
                 if collector.wants(item.mtime) and not _too_new(item, query):
                     identity = _read_file(
                         item, collector, query.answer_bytes, (damaged, unknown, notes), opened

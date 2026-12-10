@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from agents_dispatcher.application.errors import UnknownRunError
+from agents_dispatcher.application.errors import StartCancelledError, UnknownRunError
 from agents_dispatcher.domain.run import RunId
 
 MAX_PLACES = 20  # how many places of damaged lines an answer names; the count is always whole
@@ -18,6 +18,10 @@ MAX_PLACES = 20  # how many places of damaged lines an answer names; the count i
 
 class LogQueryError(ValueError):
     """The question asked of the log is not a valid one."""
+
+
+class LogReadCancelledError(StartCancelledError):
+    """The caller gave up on the read, or the server is stopping; the answer is not wanted."""
 
 
 class LogUnreadableError(Exception):
@@ -75,8 +79,12 @@ class LogAnswer:
 class LogSource(Protocol):
     """Read access to the work log files."""
 
-    def read(self, query: LogQuery) -> LogAnswer:
-        """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`."""
+    def read(self, query: LogQuery, cancelled: Callable[[], bool]) -> LogAnswer:
+        """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`.
+
+        `cancelled` is looked at between files; when it is true the read ends with
+        `LogReadCancelledError`.
+        """
         ...
 
 
@@ -241,7 +249,7 @@ class LogResult:
 class LogReading(Protocol):
     """What a front end calls to read the work log."""
 
-    def read(
+    def read(  # noqa: PLR0913 - the filters of one question and the cancel check
         self,
         *,
         run_id: RunId | None = None,
@@ -249,12 +257,18 @@ class LogReading(Protocol):
         until: float | None = None,
         component: str | None = None,
         limit: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> LogResult:
         """Return the matching records, the last `limit` of them, oldest first."""
         ...
 
 
 LogReadingFactory = Callable[[], LogReading]
+
+
+def _never() -> bool:
+    """Report that nobody cancels."""
+    return False
 
 
 class ReadLog:
@@ -276,7 +290,7 @@ class ReadLog:
         self._max_items = max_items
         self._answer_bytes = answer_bytes
 
-    def read(
+    def read(  # noqa: PLR0913 - the filters of one question and the cancel check
         self,
         *,
         run_id: RunId | None = None,
@@ -284,6 +298,7 @@ class ReadLog:
         until: float | None = None,
         component: str | None = None,
         limit: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> LogResult:
         """Return the answer; `LogQueryError` for a bad question, `UnknownRunError` for no run."""
         used = self._default_items if limit is None else limit
@@ -294,7 +309,7 @@ class ReadLog:
             message = "component must not be empty"
             raise LogQueryError(message)
         if since is not None and until is not None and since >= until:
-            message = "the window is empty: --since must be before --until"
+            message = "the window is empty: since must be before until"
             raise LogQueryError(message)
         query = LogQuery(
             limit=used,
@@ -304,7 +319,7 @@ class ReadLog:
             run_id=None if run_id is None else run_id.value,
             answer_bytes=self._answer_bytes,
         )
-        answer = self._source.read(query)
+        answer = self._source.read(query, cancelled or _never)
         if run_id is not None and answer.files_listed == 0 and not self._runs.knows(run_id):
             message = f"no run has the id {run_id.value}"
             raise UnknownRunError(message)

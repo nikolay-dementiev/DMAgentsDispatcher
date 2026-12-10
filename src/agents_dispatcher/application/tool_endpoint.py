@@ -8,7 +8,9 @@ from agents_dispatcher.application.errors import (
     StartFailedAfterAcceptError,
 )
 from agents_dispatcher.application.failures import describe
+from agents_dispatcher.application.log_read import LogReading, parse_instant
 from agents_dispatcher.application.public_views import (
+    log_payload,
     recommendation_payload,
     rejection_payload,
     report_payload,
@@ -29,7 +31,7 @@ Handler = Callable[[Arguments, Callable[[], bool]], ToolOutcome]
 
 
 class ServicesToolEndpoint:
-    """Runs the six tools over the use cases."""
+    """Runs the seven tools over the use cases."""
 
     def __init__(
         self,
@@ -37,9 +39,11 @@ class ServicesToolEndpoint:
         services: Services,
         wait_max_s: float,
         parse_json: Callable[[str], object],
+        log_reading: LogReading,
     ) -> None:
-        """Keep the use cases, the wait bound and the parser of stored reports."""
+        """Keep the use cases, the wait bound, the parser of stored reports and the log reader."""
         self._services = services
+        self._log_reading = log_reading
         self._wait_max_s = wait_max_s
         self._parse_json = parse_json
         self._tools = tool_definitions(wait_max_s)
@@ -51,6 +55,7 @@ class ServicesToolEndpoint:
             "wait": self._wait,
             "stop": self._stop,
             "report": self._report,
+            "log": self._log,
         }
 
     def tools(self) -> list[dict[str, object]]:
@@ -146,6 +151,21 @@ class ServicesToolEndpoint:
             message = f"the stored report cannot be read: {error}"
             raise ReportUnavailableError(message) from error
         return ToolOutcome(payload, is_error=False)
+
+    def _log(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
+        """Read the work log: the object `agentsd log` prints, for the same question."""
+        text = _optional_text(arguments.get("run_id"))
+        since = _optional_text(arguments.get("since"))
+        until = _optional_text(arguments.get("until"))
+        result = self._log_reading.read(
+            run_id=None if text is None else RunId(text),
+            since=None if since is None else parse_instant(since),
+            until=None if until is None else parse_instant(until),
+            component=_optional_text(arguments.get("component")),
+            limit=_int(arguments.get("limit")),
+            cancelled=cancelled,
+        )
+        return ToolOutcome(log_payload(result, text), is_error=False)
 
 
 def _failure_outcome(error: Exception, beside: dict[str, object] | None = None) -> ToolOutcome:

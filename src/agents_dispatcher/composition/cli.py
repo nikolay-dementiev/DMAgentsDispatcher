@@ -34,7 +34,7 @@ from agents_dispatcher.adapters.system.settings_loader import (
     user_settings_path,
 )
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
-from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunDirectory, SqliteRunLister
+from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore, write_warning
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
@@ -42,9 +42,8 @@ from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog
-from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
 from agents_dispatcher.application.containment import ContainmentCleanup
-from agents_dispatcher.application.log_read import LogReading, ReadLog
+from agents_dispatcher.application.log_read import LogReading
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
 from agents_dispatcher.application.run_listing import ListRuns, RunListingService
@@ -53,6 +52,7 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
+from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.mcp import serve_account
 from agents_dispatcher.composition.processes import build_process_starter
 from agents_dispatcher.composition.retention import apply_account_retention
@@ -122,15 +122,7 @@ def build_account_services() -> Services:
 def build_account_log_reading() -> LogReading:
     """Load the settings and build the reader of the work log; it writes and locks nothing."""
     settings = load_account_settings(account_home_dir())
-    return ReadLog(
-        source=FileLogReader(settings.logging_directory, f"{settings.store_path}/outbox"),
-        runs=SqliteRunDirectory(
-            f"{settings.store_path}/{STORE_FILE}", busy_s=settings.sqlite_busy_s
-        ),
-        default_items=settings.public_log_default_items,
-        max_items=settings.public_log_max_items,
-        answer_bytes=settings.public_log_answer_bytes,
-    )
+    return build_log_reading(settings, answer_bytes=settings.public_log_answer_bytes)
 
 
 def build_account_run_listing() -> RunListingService:
