@@ -7,10 +7,14 @@ than `answer_bytes` of lines. A line is judged alone: a damaged one never hides 
 
 import bisect
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Protocol
+
+from agents_dispatcher.application.errors import UnknownRunError
+from agents_dispatcher.domain.run import RunId
 
 KNOWN_VERSION = 1  # the members of record version 1 are the only ones this reader understands
 MAX_PLACES = 20  # how many places of damaged lines an answer names; the count is always whole
@@ -207,3 +211,92 @@ class Collector:
         """Return the time of the oldest record held once the answer is full, else None."""
         full = len(self._held) > self._query.limit or self._bytes_dropped
         return self._held[0].time if full and self._held else None
+
+
+class RunDirectory(Protocol):
+    """Whether the run store has heard of a run."""
+
+    def knows(self, run_id: RunId) -> bool:
+        """Return True when the store holds the run."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class LogResult:
+    """The answer and the limit it was read with."""
+
+    answer: LogAnswer
+    limit: int
+
+
+class LogReading(Protocol):
+    """What a front end calls to read the work log."""
+
+    def read(
+        self,
+        *,
+        run_id: RunId | None = None,
+        since: float | None = None,
+        until: float | None = None,
+        component: str | None = None,
+        limit: int | None = None,
+    ) -> LogResult:
+        """Return the matching records, the last `limit` of them, oldest first."""
+        ...
+
+
+LogReadingFactory = Callable[[], LogReading]
+
+
+class ReadLog:
+    """Reads the work log; it only reads, and the run store is asked only for a run with no file."""
+
+    def __init__(
+        self,
+        *,
+        source: LogSource,
+        runs: RunDirectory,
+        default_items: int,
+        max_items: int,
+        answer_bytes: int,
+    ) -> None:
+        """Keep the source, the run directory and the settings bounds."""
+        self._source = source
+        self._runs = runs
+        self._default_items = default_items
+        self._max_items = max_items
+        self._answer_bytes = answer_bytes
+
+    def read(
+        self,
+        *,
+        run_id: RunId | None = None,
+        since: float | None = None,
+        until: float | None = None,
+        component: str | None = None,
+        limit: int | None = None,
+    ) -> LogResult:
+        """Return the answer; `LogQueryError` for a bad question, `UnknownRunError` for no run."""
+        used = self._default_items if limit is None else limit
+        if not 1 <= used <= self._max_items:
+            message = f"limit must be between 1 and {self._max_items}, got {used}"
+            raise LogQueryError(message)
+        if component is not None and not component:
+            message = "component must not be empty"
+            raise LogQueryError(message)
+        if since is not None and until is not None and since >= until:
+            message = "the window is empty: --since must be before --until"
+            raise LogQueryError(message)
+        query = LogQuery(
+            limit=used,
+            since=since,
+            until=until,
+            component=component,
+            run_id=None if run_id is None else run_id.value,
+            answer_bytes=self._answer_bytes,
+        )
+        answer = self._source.read(query)
+        if run_id is not None and answer.files_listed == 0 and not self._runs.knows(run_id):
+            message = f"no run has the id {run_id.value}"
+            raise UnknownRunError(message)
+        return LogResult(answer, used)
