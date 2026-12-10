@@ -1,0 +1,241 @@
+"""Reads the work log files back for `agentsd log`, without a lock and without writing anything.
+
+The files are listed, read once each (by inode, so a rotation that renames a file mid-read neither
+doubles nor loses its records), and listed again until a listing shows nothing new. Newest files are
+read first; once the answer is full, a file last changed before the oldest record held is not
+opened. A reader never takes the append lock: a writer that cannot write stops runs, so nothing
+here may hold it, and nothing is formatted or printed until the reading has ended.
+"""
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import BinaryIO
+
+from agents_dispatcher.adapters.system.work_log_listing import (
+    Listing,
+    LogFile,
+    daily_files,
+    open_regular,
+    run_files,
+)
+from agents_dispatcher.application.log_read import (
+    Collector,
+    DecodedRecord,
+    LineVerdict,
+    LogAnswer,
+    LogQuery,
+    LogUnreadableError,
+    Problems,
+    decode_line,
+)
+
+_ROUNDS = 4  # the first listing and up to three more that look for files a rotation moved
+_CHUNK = 65536
+_PEEK = 4096
+_MAX_NOTES = 50
+_NOTE_CHARS = 1024
+
+
+class _Notes:
+    """What the answer tells besides records: no repeats, bounded."""
+
+    def __init__(self) -> None:
+        """Start with nothing told."""
+        self.items: tuple[str, ...] = ()
+
+    def add(self, note: str) -> None:
+        """Tell `note` once; past the bound, say that more were left out."""
+        text = note[:_NOTE_CHARS]
+        if text in self.items:
+            return
+        if len(self.items) == _MAX_NOTES:
+            self.items = (*self.items, "more notes were left out")
+        elif len(self.items) < _MAX_NOTES:
+            self.items = (*self.items, text)
+
+    def extend(self, notes: tuple[str, ...]) -> None:
+        """Tell each of `notes`."""
+        for note in notes:
+            self.add(note)
+
+
+class FileLogReader:
+    """Implements `LogSource` over the work log folder and the outbox folder of the account."""
+
+    def __init__(self, directory: str, outbox_directory: str) -> None:
+        """Remember where the log files and the outbox of the account are."""
+        self._directory = directory
+        self._outbox = outbox_directory
+
+    def read(self, query: LogQuery) -> LogAnswer:
+        """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`."""
+        collector = Collector(query)
+        damaged = Problems()
+        unknown = Problems()
+        notes = _Notes()
+        considered: set[tuple[int, int]] = set()
+        opened: set[tuple[int, int]] = set()
+        listed = 0
+        settled = False
+        for _ in range(_ROUNDS):
+            listing = self._listing(query)
+            notes.extend(listing.notes)
+            fresh = [item for item in listing.files if item.identity not in considered]
+            if not fresh:
+                settled = True
+                break
+            listed = max(listed, len(listing.files))
+            for item in reversed(fresh):
+                if collector.wants(item.mtime) and not _too_new(item, query):
+                    identity = _read_file(
+                        item, collector, query.answer_bytes, (damaged, unknown, notes), opened
+                    )
+                    if identity is not None:
+                        considered.add(identity)
+                else:
+                    considered.add(item.identity)
+        if not settled:
+            notes.add("the log changed while it was read: some records may be missing")
+        if query.run_id is not None:
+            self._delivery_notes(query.run_id, notes)
+        return LogAnswer(
+            records=collector.result(),
+            truncated=collector.truncated,
+            bytes_bound_hit=collector.bytes_bound_hit,
+            damaged=damaged,
+            unknown_version=unknown,
+            notes=notes.items,
+            files_listed=listed,
+        )
+
+    def _listing(self, query: LogQuery) -> Listing:
+        """List the files of the source the query names."""
+        if query.run_id is None:
+            return daily_files(self._directory)
+        return run_files(self._directory, query.run_id)
+
+    def _delivery_notes(self, run_id: str, notes: _Notes) -> None:
+        """Say when records of the run could not be delivered or are still held in the outbox."""
+        if not self._outbox:
+            return
+        folder = Path(self._outbox)
+        gap = _peek(folder / f"{run_id}.gap", notes)
+        if gap is not None:
+            text = "; ".join(part for part in gap[0].splitlines() if part.strip())
+            notes.add(f"records of this run could not be delivered to the log: {text}")
+        held = _peek(folder / f"{run_id}.outbox", notes)
+        if held is not None and held[1] > 0:
+            notes.add(
+                f"records of this run are held in the outbox ({held[1]} bytes) and are not shown"
+            )
+
+
+def _too_new(item: LogFile, query: LogQuery) -> bool:
+    """Whether a daily file is dated so late that nothing in it can be before `until`.
+
+    The name carries the local date of the writer's zone, at most 14 hours from UTC, so a file
+    dated more than one day after the UTC date of `until` holds only later records.
+    """
+    if query.until is None or not item.order[0]:
+        return False
+    until_day = datetime.fromtimestamp(query.until, tz=UTC).date()
+    return item.order[0] > (until_day + timedelta(days=1)).isoformat()
+
+
+def _peek(path: Path, notes: _Notes) -> tuple[str, int] | None:
+    """Return the first bytes of a file and its size, None when it does not exist."""
+    try:
+        opened = open_regular(path)
+    except LogUnreadableError as error:
+        notes.add(str(error))
+        return None
+    if opened is None:
+        return None
+    descriptor, status = opened
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            return handle.read(_PEEK).decode("utf-8", errors="replace"), status.st_size
+    except OSError as error:
+        notes.add(f"cannot read {path}: {error}")
+        return None
+
+
+def _read_file(
+    item: LogFile,
+    collector: Collector,
+    max_line: int,
+    problems: tuple[Problems, Problems, _Notes],
+    opened: set[tuple[int, int]],
+) -> tuple[int, int] | None:
+    """Offer every record of one file, as it was when opened, to the collector.
+
+    A rotation can swap the file behind a listed name before the open, so the file read is
+    identified by what was opened, never by what was listed. Returns that identity, or None when
+    the name was gone or the file was already read under another name.
+    """
+    damaged, unknown, notes = problems
+    handle_status = open_regular(item.path)
+    if handle_status is None:
+        return None
+    descriptor, status = handle_status
+    identity = (status.st_dev, status.st_ino)
+    if identity in opened:
+        os.close(descriptor)
+        return identity
+    opened.add(identity)
+    name = item.path.name
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            for number, (raw, finished) in enumerate(_lines(handle, status.st_size, max_line), 1):
+                if raw is None:
+                    damaged.add(f"{name} line {number} (too long)")
+                elif not finished:
+                    notes.add(f"{name} ends with a record that was cut off: not shown")
+                else:
+                    decoded = decode_line(raw)
+                    if isinstance(decoded, DecodedRecord):
+                        collector.offer(decoded, item.order, number, len(raw))
+                    elif decoded is LineVerdict.UNKNOWN_VERSION:
+                        unknown.add(f"{name} line {number}")
+                    else:
+                        damaged.add(f"{name} line {number}")
+    except OSError as error:
+        message = f"cannot read {item.path}: {error}"
+        raise LogUnreadableError(message) from error
+    return identity
+
+
+def _lines(handle: BinaryIO, size: int, max_line: int) -> Iterator[tuple[bytes | None, bool]]:
+    """Yield `(line, finished)` for the first `size` bytes; `None` for a line longer than the bound.
+
+    `finished` is False for a last line that has no line feed: a record cut off. Only `size`
+    bytes are read, so what a writer appends meanwhile is left for the next read.
+    """
+    consumed = 0
+    while consumed < size:
+        raw = handle.readline(min(max_line + 1, size - consumed))
+        if not raw:
+            return
+        consumed += len(raw)
+        if raw.endswith(b"\n"):
+            yield raw[:-1], True
+        elif consumed >= size:
+            yield raw, False
+        else:
+            consumed += _skip_rest_of_line(handle, size - consumed)
+            yield None, True
+
+
+def _skip_rest_of_line(handle: BinaryIO, room: int) -> int:
+    """Read on to the end of the line without holding it; return how many bytes that took."""
+    skipped = 0
+    while skipped < room:
+        chunk = handle.readline(min(_CHUNK, room - skipped))
+        if not chunk:
+            break
+        skipped += len(chunk)
+        if chunk.endswith(b"\n"):
+            break
+    return skipped

@@ -7,9 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
-
 from agents_dispatcher.adapters.system import work_log_listing
+from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
 from agents_dispatcher.application.log_read import LogAnswer, LogQuery, LogUnreadableError
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
@@ -211,6 +210,32 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(actions(answer), ["a61"], "the last record")
         self.assertTrue(answer.truncated, "older records exist")
         self.assertEqual(opened, ["agentsd-2026-12-06.log"], "no older file was opened")
+
+    def test_a_daily_file_dated_after_the_window_is_not_opened(self) -> None:
+        """The name's date is at most a day from the UTC date of `until`; later files are skipped."""
+        make(self.folder / f"{DAY}.log", record(1))
+        make(self.folder / "agentsd-2026-12-03.log", record(2))
+        make(self.folder / "agentsd-2026-12-09.log", record(3))
+        opened: list[str] = []
+        real = work_log_listing.open_regular
+
+        def counting(path: Path) -> object:
+            opened.append(path.name)
+            return real(path)
+
+        with mock.patch(f"{READER}.open_regular", side_effect=counting):
+            answer = self.reader.read(query(until=T0 + 60))
+        self.assertEqual(
+            actions(answer),
+            ["a1", "a2"],
+            "records inside the window, even from the next day's file",
+        )
+        self.assertNotIn(
+            "agentsd-2026-12-09.log", opened, "a file dated a week later is not opened"
+        )
+        self.assertIn(
+            "agentsd-2026-12-03.log", opened, "a file a day later may hold zone-shifted records"
+        )
 
     def test_a_run_source_reads_only_that_runs_files_and_counts_them(self) -> None:
         """`run_id` reads `runs/<id>/` and nothing from the daily files."""

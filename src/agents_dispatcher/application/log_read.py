@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from typing import Protocol
 
 KNOWN_VERSION = 1  # the members of record version 1 are the only ones this reader understands
 MAX_PLACES = 20  # how many places of damaged lines an answer names; the count is always whole
@@ -63,6 +64,27 @@ class Problems:
         self.count += 1
         if len(self.where) < MAX_PLACES:
             self.where.append(place)
+
+
+@dataclass(frozen=True, slots=True)
+class LogAnswer:
+    """What a read of the log found, and everything it has to say about what it could not show."""
+
+    records: tuple["HeldRecord", ...]
+    truncated: bool
+    bytes_bound_hit: bool
+    damaged: Problems
+    unknown_version: Problems
+    notes: tuple[str, ...]
+    files_listed: int
+
+
+class LogSource(Protocol):
+    """Read access to the work log files."""
+
+    def read(self, query: LogQuery) -> LogAnswer:
+        """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`."""
+        ...
 
 
 def parse_instant(text: str) -> float:
