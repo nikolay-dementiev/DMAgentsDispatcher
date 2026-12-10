@@ -1,6 +1,7 @@
 """Tests of the use case that reads the work log: bounds, the window, and the unknown run."""
 
 import unittest
+from collections.abc import Callable
 
 from agents_dispatcher.application.errors import UnknownRunError
 from agents_dispatcher.application.log_read import (
@@ -23,8 +24,9 @@ class SpySource:
         self.files = files
         self.asked: list[LogQuery] = []
 
-    def read(self, query: LogQuery) -> LogAnswer:
+    def read(self, query: LogQuery, cancelled: Callable[[], bool]) -> LogAnswer:
         """Remember the query and answer with no records."""
+        del cancelled
         self.asked.append(query)
         return LogAnswer(
             (),

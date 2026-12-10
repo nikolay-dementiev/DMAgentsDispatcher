@@ -364,8 +364,9 @@ class FakeLogReading:
     )
     error: Exception | None = None
     asked: list[dict[str, object]] = field(default_factory=list)
+    cancel_check: Callable[[], bool] | None = None
 
-    def read(
+    def read(  # noqa: PLR0913 - the filters of one question and the cancel check
         self,
         *,
         run_id: object = None,
@@ -373,8 +374,10 @@ class FakeLogReading:
         until: float | None = None,
         component: str | None = None,
         limit: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> LogResult:
         """Record the question, then raise or answer with the scripted answer."""
+        self.cancel_check = cancelled
         self.asked.append(
             {
                 "run_id": getattr(run_id, "value", None),

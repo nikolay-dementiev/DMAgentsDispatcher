@@ -19,7 +19,13 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.composition.mcp import serve
 from agents_dispatcher.domain.run import RunId, TaskSpec
 from agents_dispatcher.domain.views import RunSummary, StatusView, StopDisposition, StopReceipt
-from tests.support.cli_book import FakeQuarantine, FakeReport, make_status, make_summary
+from tests.support.cli_book import (
+    FakeLogReading,
+    FakeQuarantine,
+    FakeReport,
+    make_status,
+    make_summary,
+)
 from tests.support.work_log import make_work_log
 
 CONCURRENT_START = threading.Barrier(2, timeout=10)
@@ -94,6 +100,7 @@ def main() -> int:
         return serve(
             settings,
             services,
+            FakeLogReading(),
             version="0.0.0-test",
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,

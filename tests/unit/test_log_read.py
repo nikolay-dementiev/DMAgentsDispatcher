@@ -26,6 +26,12 @@ def line(seconds: float, component: str = "cli", version: int = 1) -> bytes:
     record = {
         "v": version,
         "time_utc": stamp,
+        "time_local": "2026-12-02T10:30:00.000000+01:00",
+        "kind": "action",
+        "level": "info",
+        "exec": None,
+        "result": None,
+        "data": {},
         "author": {"component": component},
         "action": "x",
     }
@@ -136,6 +142,19 @@ class DecodeTests(unittest.TestCase):
         for name, raw in cases.items():
             with self.subTest(name=name):
                 self.assertIs(decode_line(raw), LineVerdict.DAMAGED, f"{name} is damaged")
+
+    def test_a_version_one_line_that_the_answer_schema_would_refuse_is_damaged(self) -> None:
+        """Missing members, a wrong type and a member nobody declared: none is shown."""
+        whole = json.loads(line(1))
+        for name, broken in (
+            ("a missing member", {k: v for k, v in whole.items() if k != "kind"}),
+            ("a wrong type", {**whole, "level": 3}),
+            ("an unknown member", {**whole, "extra": 1}),
+        ):
+            with self.subTest(name=name):
+                self.assertIs(
+                    decode_line(json.dumps(broken).encode()), LineVerdict.DAMAGED, f"{name} damaged"
+                )
 
     def test_another_version_is_told_apart_from_damage(self) -> None:
         """A record of a version this reader does not know is not damaged."""

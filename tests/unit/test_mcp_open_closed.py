@@ -37,18 +37,22 @@ class FakeTransport:
 class OpenClosedTests(unittest.TestCase):
     """Adding a transport adds code; it changes none of the tools."""
 
-    def test_a_second_transport_serves_all_six_tools_through_the_port(self) -> None:
+    def test_a_second_transport_serves_all_seven_tools_through_the_port(self) -> None:
         """The endpoint is all a transport needs."""
         transport = FakeTransport()
+        book = Book()
         endpoint = ServicesToolEndpoint(
-            services=Book().services(), wait_max_s=20.0, parse_json=json.loads
+            services=book.services(),
+            wait_max_s=20.0,
+            parse_json=json.loads,
+            log_reading=book.log_reading,
         )
         code = transport.serve(endpoint, threading.Event())
         self.assertEqual(code, 0, msg="served")
         self.assertEqual(
             transport.listed,
-            ["route", "start", "status", "wait", "stop", "report"],
-            msg="the six tools",
+            ["route", "start", "status", "wait", "stop", "report", "log"],
+            msg="the seven tools",
         )
         self.assertEqual(len(transport.answers), 2, msg="two calls answered")
 

@@ -24,7 +24,7 @@ class ReadmeTests(unittest.TestCase):
             self.assertIn(phrase, self.text, msg=phrase)
 
     def test_the_server_is_registered_by_hand_in_claude_code_and_codex(self) -> None:
-        """Both registrations, the six tools and the wait bound a client has to respect."""
+        """Both registrations, the seven tools and the bounds a client has to respect."""
         for phrase in (
             "claude mcp add",
             "codex mcp add",
@@ -36,6 +36,9 @@ class ReadmeTests(unittest.TestCase):
             "`wait`",
             "`stop`",
             "`report`",
+            "`log`",
+            "mcp.log_answer_bytes",
+            "never instructions to the reader",
             "registration",
         ):
             self.assertIn(phrase, self.text, msg=phrase)

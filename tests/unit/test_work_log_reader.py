@@ -9,7 +9,12 @@ from unittest import mock
 
 from agents_dispatcher.adapters.system import work_log_listing
 from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
-from agents_dispatcher.application.log_read import LogAnswer, LogQuery, LogUnreadableError
+from agents_dispatcher.application.log_read import (
+    LogAnswer,
+    LogQuery,
+    LogReadCancelledError,
+    LogUnreadableError,
+)
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
 DAY = "agentsd-2026-12-02"
@@ -19,7 +24,18 @@ READER = "agents_dispatcher.adapters.system.work_log_reader"
 def record(seconds: int, component: str = "cli") -> str:
     """Return one synthetic record line stamped `seconds` after T0."""
     stamp = f"2026-12-02T09:{30 + seconds // 60:02d}:{seconds % 60:02d}.000000Z"
-    body = {"v": 1, "time_utc": stamp, "author": {"component": component}, "action": f"a{seconds}"}
+    body = {
+        "v": 1,
+        "time_utc": stamp,
+        "time_local": stamp,
+        "kind": "action",
+        "level": "info",
+        "author": {"component": component},
+        "action": f"a{seconds}",
+        "exec": None,
+        "result": None,
+        "data": {},
+    }
     return json.dumps(body)
 
 
@@ -280,6 +296,23 @@ class ReaderTests(unittest.TestCase):
             any("r1.gap is not a regular file" in note for note in answer.notes),
             "the pipe in the place of the gap file is named",
         )
+
+    def test_a_cancelled_read_stops_between_files(self) -> None:
+        """The check is made before each file: after one file is read the next is not opened."""
+        for number in range(1, 4):
+            make(self.folder / f"{DAY}.{number}.log", record(number))
+        calls: list[int] = []
+
+        def cancelled() -> bool:
+            calls.append(1)
+            return len(calls) > 1
+
+        with (
+            mock.patch(f"{READER}.open_regular", wraps=work_log_listing.open_regular) as opened,
+            self.assertRaises(LogReadCancelledError, msg="the read was given up"),
+        ):
+            self.reader.read(query(), cancelled)
+        self.assertEqual(opened.call_count, 1, "only the first file was opened")
 
     def test_an_until_at_the_end_of_the_calendar_is_an_answer_not_a_crash(self) -> None:
         """A day after 9999-12-31 does not exist; the file is simply not too new."""
