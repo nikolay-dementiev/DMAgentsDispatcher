@@ -262,7 +262,8 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
             f"is too large for mcp.frame.out_bytes: the answer is sent twice, escaped, and "
             f"{log_bytes} bytes could not fit in {frame_out}"
         )
-        raise _error("mcp.log_answer_bytes", problem)
+        key = "mcp.log_answer_bytes"
+        raise _error(key, problem)
     return McpSettings(
         transport=str(checked["mcp.transport"]),
         frame_in_bytes=int(str(checked["mcp.frame.in_bytes"])),
