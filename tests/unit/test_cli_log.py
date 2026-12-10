@@ -212,6 +212,17 @@ class LogTextTests(unittest.TestCase):
             self.assertNotIn(char, text, f"{char!r} must not reach the terminal")
         self.assertIn("\\x1b", text, "the escape is shown as text")
 
+    def test_a_signal_and_an_exit_code_are_told_apart_and_a_cut_summary_is_marked(self) -> None:
+        """Signal 15 is not exit 15, and a summary cut at the bound ends in a mark."""
+        signalled = written("process.end", result={"signal": 15, "excerpt": "stopped"})
+        exited = written("process.end", result={"exit_code": 15, "excerpt": "done"})
+        long_data = written("tool.call", data={"detail": "x" * 400})
+        text = invoke(["log", "--format", "text"], book_with(signalled, exited, long_data)).stdout
+        lines = text.splitlines()
+        self.assertIn("signal 15 stopped", lines[0], "a signal says so")
+        self.assertIn("exit 15 done", lines[1], "an exit code says so")
+        self.assertTrue(lines[2].endswith("..."), "a cut summary is marked")
+
     def test_the_bound_that_cut_the_answer_is_named(self) -> None:
         """The byte bound is told, and a larger limit is never advised."""
         book = book_with(written(), truncated=True, bytes_bound_hit=True)

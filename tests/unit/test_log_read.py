@@ -3,8 +3,10 @@
 import json
 import unittest
 from datetime import datetime
+from unittest import mock
 
 from agents_dispatcher.adapters.system.work_log_decoding import LineVerdict, decode_line
+from agents_dispatcher.application import log_read
 from agents_dispatcher.application.log_read import (
     MAX_PLACES,
     Collector,
@@ -237,6 +239,47 @@ class CollectorTests(unittest.TestCase):
         feed(collector, (5, "a"), (6, "a"), (1, "a"))
         self.assertEqual(seconds_of(collector), [6], "the newest only")
         self.assertTrue(collector.truncated, "older ones exist")
+
+    def test_the_byte_bound_is_not_blamed_once_the_limit_took_over(self) -> None:
+        """Two large records pass the bound early; small newer ones then fill the limit."""
+        big = len(line(1)) + 200
+        collector = Collector(query(limit=2, answer_bytes=big + 50))
+        for seconds in (1, 2):
+            raw = line(seconds, "a")
+            decoded = decode_line(raw)
+            assert isinstance(decoded, DecodedRecord)  # noqa: S101 - narrows the type
+            collector.offer(decoded, ("", 0), int(seconds), big)
+        feed(collector, (3, "a"), (4, "a"))
+        self.assertEqual(seconds_of(collector), [3, 4], "the limit's two newest are shown")
+        self.assertTrue(collector.truncated, "older ones were left out")
+        self.assertFalse(collector.bytes_bound_hit, "the limit cut the answer, not the bytes")
+
+    def test_finding_the_place_of_a_record_does_not_walk_the_held_ones(self) -> None:
+        """Older records arriving after newer ones cost a logarithm of the held count each."""
+        counted = [0]
+        real_key = log_read._key  # noqa: SLF001 - the ordering rule under test
+
+        def counting(held: object) -> object:
+            counted[0] += 1
+            return real_key(held)  # type: ignore[arg-type]
+
+        collector = Collector(query(limit=2000, answer_bytes=10**9))
+        with mock.patch.object(log_read, "_key", counting):
+            for number in range(4000, 2000, -1):
+                feed(collector, (float(number), "a"))
+        self.assertLess(counted[0], 100_000, "a walk past every held record would be millions")
+
+    def test_a_line_nested_beyond_what_can_be_written_back_is_damaged(self) -> None:
+        """Deep nesting can load and still break the printer; the line is counted, not shown."""
+        whole = json.loads(line(1))
+        whole["data"] = {"deep": json.loads("[" * 150 + "]" * 150)}
+        self.assertIs(
+            decode_line(json.dumps(whole).encode()), LineVerdict.DAMAGED, "nesting is bounded"
+        )
+
+    def test_a_file_changed_exactly_at_since_may_hold_the_first_record(self) -> None:
+        """The window includes `since`, so a file last changed at that instant is read."""
+        self.assertTrue(Collector(query(since=T0)).wants(T0), "equal times are inside the window")
 
     def test_a_count_cut_alone_does_not_name_the_byte_bound(self) -> None:
         """The two causes are told apart."""

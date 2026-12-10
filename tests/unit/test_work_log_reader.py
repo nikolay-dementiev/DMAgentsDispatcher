@@ -19,6 +19,7 @@ from agents_dispatcher.application.log_read import (
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
 DAY = "agentsd-2026-12-02"
 READER = "agents_dispatcher.adapters.system.work_log_reader"
+SECOND_LISTING = 2  # the listing that follows the first read, where a writer acts in these tests
 
 
 def record(seconds: int, component: str = "cli") -> str:
@@ -296,6 +297,52 @@ class ReaderTests(unittest.TestCase):
             any("r1.gap is not a regular file" in note for note in answer.notes),
             "the pipe in the place of the gap file is named",
         )
+
+    def test_a_file_that_grows_and_is_then_rotated_during_the_read_gives_up_its_new_records(
+        self,
+    ) -> None:
+        """r1 and r2 are read; r3 is appended, the file moves to .1 and r4 starts a new file."""
+        make(self.folder / f"{DAY}.log", record(1), record(2))
+        real = work_log_listing.daily_files
+        calls: list[int] = []
+
+        def listing_after_growth(directory: str) -> work_log_listing.Listing:
+            calls.append(1)
+            if len(calls) == SECOND_LISTING:
+                folder = Path(directory)
+                with (folder / f"{DAY}.log").open("a", encoding="utf-8") as handle:
+                    handle.write(record(3) + "\n")
+                (folder / f"{DAY}.log").rename(folder / f"{DAY}.1.log")
+                make(folder / f"{DAY}.log", record(4))
+            return real(directory)
+
+        with mock.patch(f"{READER}.daily_files", side_effect=listing_after_growth):
+            answer = self.reader.read(query())
+        self.assertEqual(actions(answer), ["a1", "a2", "a3", "a4"], "nothing lost, nothing doubled")
+        self.assertEqual(answer.notes, (), "a read that settled says nothing")
+
+    def test_a_file_cut_off_in_the_first_pass_is_read_whole_in_the_next(self) -> None:
+        """A last line without its line feed is read again from its start once it is finished."""
+        path = make(self.folder / f"{DAY}.log", record(1), record(2)[:20], end=False)
+        real = work_log_listing.daily_files
+        calls: list[int] = []
+
+        def listing_after_finish(directory: str) -> work_log_listing.Listing:
+            calls.append(1)
+            if len(calls) == SECOND_LISTING:
+                make(path, record(1), record(2), end=True)
+            return real(directory)
+
+        with mock.patch(f"{READER}.daily_files", side_effect=listing_after_finish):
+            answer = self.reader.read(query())
+        self.assertEqual(actions(answer), ["a1", "a2"], "the finished record is shown once")
+
+    def test_an_empty_outbox_is_not_told_as_held(self) -> None:
+        """Nothing held means nothing to say."""
+        make(self.folder / "runs" / "r1" / "run.log", record(1))
+        (self.outbox / "r1.outbox").write_text("", encoding="utf-8")
+        answer = self.reader.read(query(run_id="r1"))
+        self.assertEqual(answer.notes, (), "an empty outbox says nothing")
 
     def test_a_cancelled_read_stops_between_files(self) -> None:
         """The check is made before each file: after one file is read the next is not opened."""
