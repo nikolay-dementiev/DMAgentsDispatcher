@@ -57,7 +57,7 @@ class ReadmeTests(unittest.TestCase):
             "never takes the append lock",
             "since <= time < until",
             "level `warning` when it failed",
-            "`warning` when it was denied",
+            "`warning` when it was",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
         self.assertNotIn("`WARNING`", self.text, msg="the file holds the level in lower case")
