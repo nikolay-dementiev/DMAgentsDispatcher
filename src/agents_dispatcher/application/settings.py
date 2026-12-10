@@ -120,6 +120,9 @@ class Settings:
     public_summary_bytes: int
     public_list_default_items: int
     public_list_max_items: int
+    public_log_default_items: int
+    public_log_max_items: int
+    public_log_answer_bytes: int
     logging_directory: str
     logging_level: str
     logging_excerpt_bytes: int

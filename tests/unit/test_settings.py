@@ -164,19 +164,6 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="the user file sets all three",
         )
 
-    def test_invalid_log_bounds_are_refused_by_key(self) -> None:
-        """Zero is refused, and a default above the maximum is refused naming the default."""
-        cases = {
-            "public.log_default_items": "[public]\nlog_default_items = 0\n",
-            "public.log_max_items": "[public]\nlog_max_items = 0\n",
-            "public.log_answer_bytes": "[public]\nlog_answer_bytes = 0\n",
-        }
-        for key, text in cases.items():
-            with self.subTest(key=key):
-                self.assertIn(key, self.refused(text), msg="the error names the key")
-        above = self.refused("[public]\nlog_default_items = 30\nlog_max_items = 10\n")
-        self.assertIn("public.log_default_items", above, msg="the default above the maximum")
-
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
@@ -412,6 +399,19 @@ class ValidationTests(unittest.TestCase):
                 self.assertIn(key, self.refused(text), msg="the error names the key")
         above = self.refused("[public]\nlist_default_items = 30\nlist_max_items = 10\n")
         self.assertIn("public.list_default_items", above, msg="the default above the maximum")
+
+    def test_invalid_log_bounds_are_refused_by_key(self) -> None:
+        """Zero is refused, and a default above the maximum is refused naming the default."""
+        cases = {
+            "public.log_default_items": "[public]\nlog_default_items = 0\n",
+            "public.log_max_items": "[public]\nlog_max_items = 0\n",
+            "public.log_answer_bytes": "[public]\nlog_answer_bytes = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+        above = self.refused("[public]\nlog_default_items = 30\nlog_max_items = 10\n")
+        self.assertIn("public.log_default_items", above, msg="the default above the maximum")
 
     def test_a_non_positive_scan_interval_is_refused(self) -> None:
         """Zero would make the watchdog spin."""

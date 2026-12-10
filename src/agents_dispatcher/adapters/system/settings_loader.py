@@ -153,6 +153,9 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         public_summary_bytes=int(str(checked["public.summary_bytes"])),
         public_list_default_items=int(str(checked["public.list_default_items"])),
         public_list_max_items=int(str(checked["public.list_max_items"])),
+        public_log_default_items=int(str(checked["public.log_default_items"])),
+        public_log_max_items=int(str(checked["public.log_max_items"])),
+        public_log_answer_bytes=int(str(checked["public.log_answer_bytes"])),
         logging_directory=_resolve(
             account_home, store, "logging.directory", str(checked["logging.directory"])
         ),
@@ -270,11 +273,14 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
 
 
 def _check_list_bounds(checked: dict[str, object]) -> None:
-    """Refuse a default number of listed runs that is above the most a list may show."""
-    key = "public.list_default_items"
-    if int(str(checked[key])) > int(str(checked["public.list_max_items"])):
-        problem = "must not be above public.list_max_items"
-        raise _error(key, problem)
+    """Refuse a default count of listed runs or log records above the most that may be shown."""
+    for default, most in (
+        ("public.list_default_items", "public.list_max_items"),
+        ("public.log_default_items", "public.log_max_items"),
+    ):
+        if int(str(checked[default])) > int(str(checked[most])):
+            problem = f"must not be above {most}"
+            raise _error(default, problem)
 
 
 def _error(key: str, problem: str) -> InvalidSettingsError:
@@ -746,6 +752,9 @@ _VALIDATORS: Mapping[str, Validator] = {
     "public.summary_bytes": _positive_int,
     "public.list_default_items": _positive_int,
     "public.list_max_items": _positive_int,
+    "public.log_default_items": _positive_int,
+    "public.log_max_items": _positive_int,
+    "public.log_answer_bytes": _positive_int,
     "security.input_bytes": _positive_int,
     "logging.directory": _path,
     "logging.level": _log_level,
