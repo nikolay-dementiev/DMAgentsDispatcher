@@ -9,6 +9,7 @@ from types import TracebackType
 
 from agents_dispatcher.application.errors import StartFailedAfterAcceptError
 from agents_dispatcher.application.quarantine_resolution import Resolution
+from agents_dispatcher.application.log_read import LogAnswer, LogResult, Problems
 from agents_dispatcher.application.run_listing import ListedRun, RunListing, RunListingService
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
@@ -346,6 +347,40 @@ class FakeRunListing:
         return RunListing(self.runs, used, self.truncated)
 
 
+@dataclass
+class FakeLogReading:
+    """The work log of an account, answered from a script; records every question."""
+
+    answer: LogAnswer = field(
+        default_factory=lambda: LogAnswer((), False, False, Problems(), Problems(), (), 1)
+    )
+    error: Exception | None = None
+    asked: list[dict[str, object]] = field(default_factory=list)
+
+    def read(
+        self,
+        *,
+        run_id: object = None,
+        since: float | None = None,
+        until: float | None = None,
+        component: str | None = None,
+        limit: int | None = None,
+    ) -> LogResult:
+        """Record the question, then raise or answer with the scripted answer."""
+        self.asked.append(
+            {
+                "run_id": getattr(run_id, "value", None),
+                "since": since,
+                "until": until,
+                "component": component,
+                "limit": limit,
+            }
+        )
+        if self.error is not None:
+            raise self.error
+        return LogResult(self.answer, 200 if limit is None else limit)
+
+
 def listed_run(
     *,
     run_id: str = RUN_ID.value,
@@ -398,6 +433,7 @@ class Book:
     actions: SpyActions = field(default_factory=SpyActions)
     settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
     run_listing: FakeRunListing = field(default_factory=FakeRunListing)
+    log_reading: FakeLogReading = field(default_factory=FakeLogReading)
     factory_error: Exception | None = None
     factory_calls: int = 0
     admin_factory_error: Exception | None = None
@@ -411,6 +447,10 @@ class Book:
         if self.admin_factory_error is not None:
             raise self.admin_factory_error
         return self.settings_admin
+
+    def reader(self) -> FakeLogReading:
+        """Build the log reader."""
+        return self.log_reading
 
     def listing(self) -> RunListingService:
         """Build the run lister; count the call and fail when the test says so."""
@@ -455,6 +495,7 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         book.scope,
         settings_admin=book.admin,
         run_listing=book.listing,
+        log_reading=book.reader,
         actions=book.actions,
     )
     assert_listed(argv, code)
