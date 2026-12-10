@@ -30,7 +30,7 @@ class CoverageTests(unittest.TestCase):
     """The catalogue, the parsers and the exit-code table describe the same set."""
 
     def test_the_catalogue_has_an_entry_for_every_parser_and_nothing_else(self) -> None:
-        """The root and the ten commands; a parser without an entry fails here."""
+        """The root and the eleven commands; a parser without an entry fails here."""
         parsers = command_parsers(build_parser())
         self.assertEqual(set(CATALOGUE), set(parsers), msg="entries equal parsers")
         self.assertEqual(set(CATALOGUE), {(), *COMMANDS}, msg="the root and the eleven commands")

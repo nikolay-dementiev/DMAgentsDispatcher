@@ -203,12 +203,12 @@ class LogTextTests(unittest.TestCase):
         """A worker's output must not reach the terminal as an escape sequence."""
         hostile = written(
             "process.end",
-            result={"exit_code": 0, "excerpt": "\x1b[2J‮gone\x07"},
+            result={"exit_code": 0, "excerpt": "\x1b[2J" + chr(0x202E) + "gone\x07"},
             data={"line": "\x1b]0;title\x07"},
         )
         book = book_with(hostile, notes=("bad \x1b[31m note",))
         text = invoke(["log", "--format", "text"], book).stdout
-        for char in ("\x1b", "\x07", "‮"):
+        for char in ("\x1b", "\x07", chr(0x202E)):
             self.assertNotIn(char, text, f"{char!r} must not reach the terminal")
         self.assertIn("\\x1b", text, "the escape is shown as text")
 

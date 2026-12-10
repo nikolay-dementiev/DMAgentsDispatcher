@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from types import TracebackType
 
 from agents_dispatcher.application.errors import StartFailedAfterAcceptError
-from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.log_read import LogAnswer, LogResult, Problems
+from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_listing import ListedRun, RunListing, RunListingService
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
@@ -352,7 +352,15 @@ class FakeLogReading:
     """The work log of an account, answered from a script; records every question."""
 
     answer: LogAnswer = field(
-        default_factory=lambda: LogAnswer((), False, False, Problems(), Problems(), (), 1)
+        default_factory=lambda: LogAnswer(
+            (),
+            truncated=False,
+            bytes_bound_hit=False,
+            damaged=Problems(),
+            unknown_version=Problems(),
+            notes=(),
+            files_listed=1,
+        )
     )
     error: Exception | None = None
     asked: list[dict[str, object]] = field(default_factory=list)

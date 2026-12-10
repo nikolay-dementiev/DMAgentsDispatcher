@@ -26,13 +26,21 @@ class SpySource:
     def read(self, query: LogQuery) -> LogAnswer:
         """Remember the query and answer with no records."""
         self.asked.append(query)
-        return LogAnswer((), False, False, Problems(), Problems(), (), self.files)
+        return LogAnswer(
+            (),
+            truncated=False,
+            bytes_bound_hit=False,
+            damaged=Problems(),
+            unknown_version=Problems(),
+            notes=(),
+            files_listed=self.files,
+        )
 
 
 class SpyRuns:
     """A run directory that remembers how often it was asked."""
 
-    def __init__(self, known: bool) -> None:
+    def __init__(self, *, known: bool) -> None:
         """Know the run or not."""
         self.known = known
         self.asked = 0

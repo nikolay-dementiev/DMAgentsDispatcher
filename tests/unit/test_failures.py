@@ -24,6 +24,7 @@ from agents_dispatcher.application.errors import (
     WriteTaskNotAllowedError,
 )
 from agents_dispatcher.application.failures import FAILURE_CODES, FailureKind, describe
+from agents_dispatcher.application.log_read import LogUnreadableError
 from agents_dispatcher.application.settings import (
     InvalidSettingsError,
     SettingsError,
@@ -51,6 +52,7 @@ TABLE: tuple[tuple[Exception, FailureKind, str, str], ...] = (
         "AUTHORITY_VIOLATION: x",
     ),
     (DecisionLogError("x"), FailureKind.FAILURE, "LOG_UNAVAILABLE", "x"),
+    (LogUnreadableError("x"), FailureKind.FAILURE, "LOG_UNREADABLE", "x"),
     (WorkLogError("x"), FailureKind.FAILURE, "LOG_UNAVAILABLE", "x"),
     (StorageFullError("x"), FailureKind.FAILURE, "STORAGE_FULL", "STORAGE_FULL: x"),
     (UnknownRunError("x"), FailureKind.UNKNOWN_RUN, "UNKNOWN_RUN", "x"),

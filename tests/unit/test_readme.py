@@ -45,6 +45,23 @@ class ReadmeTests(unittest.TestCase):
         for phrase in ("temporary area", "write_roots"):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_reading_the_work_log_is_documented(self) -> None:
+        """The command, its bounds, what it tells instead of hiding, and the level in lower case."""
+        for phrase in (
+            "agentsd log [--run <run id>]",
+            "public.log_default_items",
+            "public.log_max_items",
+            "public.log_answer_bytes",
+            "LOG_UNREADABLE",
+            "cut off",
+            "never takes the append lock",
+            "since <= time < until",
+            "level `warning` when it failed",
+            "`warning` when it was denied",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+        self.assertNotIn("`WARNING`", self.text, msg="the file holds the level in lower case")
+
     def test_the_work_log_is_documented(self) -> None:
         """Where the files are, what a record holds, and what bounds the log."""
         for phrase in (
