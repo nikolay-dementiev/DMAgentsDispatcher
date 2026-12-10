@@ -183,6 +183,21 @@ class McpProcessTests(unittest.TestCase):
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="the blocked wait did not hold the exit")
 
+    def test_the_log_tool_answers_over_the_real_pipe_and_is_listed(self) -> None:
+        """`tools/list` names it last; a call answers in the text copy and the data copy."""
+        server = self.start()
+        server.open()
+        server.send({"jsonrpc": "2.0", "id": "l", "method": "tools/list"})
+        names = [tool["name"] for tool in server.receive()["result"]["tools"]]  # type: ignore[index]
+        self.assertEqual(names[-1], "log", msg="log is listed after the six")
+        server.send(call("c", "log", {"limit": 3}))
+        result = server.receive()["result"]
+        self.assertFalse(result["isError"], msg="an answer")  # type: ignore[index]
+        self.assertEqual(result["structuredContent"]["limit"], 3, msg="the data copy")  # type: ignore[index]
+        self.assertIn('"records"', result["content"][0]["text"], msg="the text copy")  # type: ignore[index]
+        server.close_input()
+        self.assertEqual(server.finish(), 0, msg="clean exit")
+
     def test_end_of_input_cancels_a_blocked_wait_so_the_drain_is_not_used_up(self) -> None:
         """The wait is told to stop, returns, and the exit does not wait out the drain bound."""
         server = self.start()
