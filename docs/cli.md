@@ -268,6 +268,78 @@ Example:
 agentsd list --state RUNNING --limit 5
 ```
 
+### `agentsd log`
+
+Read the work log of this account: what every command and run did, the oldest of the last records first. `--run` reads the log of one run; without it the daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; `since <= time < until`) and `--component` narrow it and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it creates, locks and removes nothing, and it works when the log can no longer be written. A damaged line is counted and named, never hidden. The exit code is 0 for a log that describes failed runs.
+
+Usage: `agentsd log [--format FORMAT] [--json] [--run RUN_ID] [--since SINCE] [--until UNTIL] [--component COMPONENT] [--limit LIMIT]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--run RUN_ID` | read the log of this run only |
+| `--since SINCE` | only records at or after this time |
+| `--until UNTIL` | only records before this time |
+| `--component COMPONENT` | only records of this component |
+| `--limit LIMIT` | show at most this many records |
+
+Output: one JSON object with the members records (each as written), count, limit, truncated, bytes_bound_hit, source, run_id, damaged, unknown_version and notes.
+
+```json
+{
+  "records": [
+    {
+      "v": 1,
+      "time_utc": "2026-12-02T09:30:05.250000Z",
+      "time_local": "2026-12-02T10:30:05.250000+01:00",
+      "kind": "action",
+      "level": "info",
+      "author": {
+        "component": "cli"
+      },
+      "action": "cli.command",
+      "exec": null,
+      "result": null,
+      "data": {
+        "command": "list",
+        "exit_code": 0
+      }
+    }
+  ],
+  "count": 1,
+  "limit": 200,
+  "truncated": false,
+  "bytes_bound_hit": false,
+  "source": "daily",
+  "run_id": null,
+  "damaged": {
+    "count": 0,
+    "where": []
+  },
+  "unknown_version": {
+    "count": 0,
+    "where": []
+  },
+  "notes": []
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+| 21 | unknown run id |
+
+Example:
+
+```bash
+agentsd log --since 2026-12-02T09:00:00Z --component supervisor
+```
+
 ### `agentsd wait`
 
 Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. The exit code is the one of the run's end state.
