@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
 
+from agents_dispatcher.adapters.system.work_log_decoding import LineVerdict, decode_line
 from agents_dispatcher.adapters.system.work_log_listing import (
     Listing,
     LogFile,
@@ -23,12 +24,10 @@ from agents_dispatcher.adapters.system.work_log_listing import (
 from agents_dispatcher.application.log_read import (
     Collector,
     DecodedRecord,
-    LineVerdict,
     LogAnswer,
     LogQuery,
     LogUnreadableError,
     Problems,
-    decode_line,
 )
 
 _ROUNDS = 4  # the first listing and up to three more that look for files a rotation moved

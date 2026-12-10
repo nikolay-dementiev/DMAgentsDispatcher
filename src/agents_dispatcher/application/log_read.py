@@ -1,22 +1,18 @@
 """Reading the work log back: the query, the line decoding and what an answer keeps.
 
-Pure rules, no files. The adapter that lists and opens the files feeds each line to `decode_line`
-and each record to a `Collector`, which keeps the last `limit` matches by time and never holds more
+Pure rules, no files. The adapter that lists and opens the files decodes each line and feeds each
+record to a `Collector`, which keeps the last `limit` matches by time and never holds more
 than `answer_bytes` of lines. A line is judged alone: a damaged one never hides its neighbours.
 """
 
-import bisect
-import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
-from enum import Enum
 from typing import Protocol
 
 from agents_dispatcher.application.errors import UnknownRunError
 from agents_dispatcher.domain.run import RunId
 
-KNOWN_VERSION = 1  # the members of record version 1 are the only ones this reader understands
 MAX_PLACES = 20  # how many places of damaged lines an answer names; the count is always whole
 
 
@@ -38,13 +34,6 @@ class LogQuery:
     component: str | None
     run_id: str | None
     answer_bytes: int
-
-
-class LineVerdict(Enum):
-    """Why a line is not shown."""
-
-    DAMAGED = "damaged"
-    UNKNOWN_VERSION = "unknown_version"
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,48 +82,55 @@ class LogSource(Protocol):
 
 def parse_instant(text: str) -> float:
     """Read an ISO 8601 time that carries its zone (`Z` or an offset) as epoch seconds."""
-    instant = _instant_of(text)
+    instant = instant_of(text)
     if instant is None:
         message = f"{text!r} is not an ISO 8601 time with a zone (for example 2026-12-02T09:30:00Z)"
         raise LogQueryError(message)
     return instant
 
 
-def decode_line(line: bytes) -> DecodedRecord | LineVerdict:
-    """Decode one line: a record, a record of another version, or damage.
+_INSTANT = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(?:(Z)|([+-])(\d{2}):(\d{2}))",
+    re.ASCII,
+)
+_FEBRUARY = 2
+_MONTHS = 12
+_LAST_HOUR, _LAST_MINUTE, _LAST_SECOND = 23, 59, 59
+_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
 
-    Bytes that are not text, a number too long to read and a nesting too deep to parse each cost
-    that one line and nothing else.
+
+def _is_leap(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def _days_since_epoch(year: int, month: int, day: int) -> int:
+    """Return the days from 1970-01-01 to the given proleptic Gregorian date."""
+    years = year - 1970
+    leaps = (year - 1) // 4 - (year - 1) // 100 + (year - 1) // 400 - 477
+    days = years * 365 + leaps + _DAYS_BEFORE_MONTH[month - 1] + day - 1
+    return days + 1 if month > _FEBRUARY and _is_leap(year) else days
+
+
+def instant_of(text: str) -> float | None:
+    """Return the epoch seconds of a time with a zone, or None for anything else.
+
+    Pure arithmetic: the inner layers hold no clock and no calendar library.
     """
-    try:
-        value = json.loads(line.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return LineVerdict.DAMAGED
-    if not isinstance(value, dict):
-        return LineVerdict.DAMAGED
-    version = value.get("v")
-    if not isinstance(version, int) or isinstance(version, bool):
-        return LineVerdict.DAMAGED
-    if version != KNOWN_VERSION:
-        return LineVerdict.UNKNOWN_VERSION
-    stamp = value.get("time_utc")
-    instant = _instant_of(stamp) if isinstance(stamp, str) else None
-    if instant is None:
-        return LineVerdict.DAMAGED
-    author = value.get("author")
-    component = author.get("component") if isinstance(author, dict) else None
-    return DecodedRecord(instant, component if isinstance(component, str) else None, value)
-
-
-def _instant_of(text: str) -> float | None:
-    """Return the epoch seconds of a time with a zone, or None for anything else."""
-    try:
-        moment = datetime.fromisoformat(text)
-        if moment.tzinfo is None:
-            return None
-        return moment.timestamp()
-    except (ValueError, OverflowError, OSError):
+    found = _INSTANT.fullmatch(text)
+    if found is None:
         return None
+    year, month, day, hour, minute, second = (int(found[number]) for number in range(1, 7))
+    month_days = (31, 29 if _is_leap(year) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    if not (year >= 1 and 1 <= month <= _MONTHS and 1 <= day <= month_days[month - 1]):
+        return None
+    if hour > _LAST_HOUR or minute > _LAST_MINUTE or second > _LAST_SECOND:
+        return None
+    offset_h, offset_m = int(found[10] or 0), int(found[11] or 0)
+    if offset_h > _LAST_HOUR or offset_m > _LAST_MINUTE:
+        return None
+    offset = (offset_h * 3600 + offset_m * 60) * (-1 if found[9] == "-" else 1)
+    seconds = _days_since_epoch(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+    return seconds + float(found[7] or 0) - offset
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,7 +195,10 @@ class Collector:
         if query.component is not None and decoded.component != query.component:
             return
         held = HeldRecord(decoded.time, decoded.component, decoded.record, order, line, size)
-        bisect.insort(self._held, held, key=_key)
+        position = len(self._held)
+        while position > 0 and _key(self._held[position - 1]) > _key(held):
+            position -= 1
+        self._held.insert(position, held)
         self._bytes += size
         while len(self._held) > self._query.limit + 1:
             self._bytes -= self._held.pop(0).size

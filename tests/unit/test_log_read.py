@@ -2,16 +2,16 @@
 
 import json
 import unittest
+from datetime import datetime
 
+from agents_dispatcher.adapters.system.work_log_decoding import LineVerdict, decode_line
 from agents_dispatcher.application.log_read import (
     MAX_PLACES,
     Collector,
     DecodedRecord,
-    LineVerdict,
     LogQuery,
     LogQueryError,
     Problems,
-    decode_line,
     parse_instant,
 )
 
@@ -73,6 +73,35 @@ class ParseInstantTests(unittest.TestCase):
         """A local guess is not an instant."""
         with self.assertRaises(LogQueryError, msg="no zone"):
             parse_instant("2026-12-02T09:30:00")
+
+    def test_the_pure_arithmetic_agrees_with_the_calendar_library(self) -> None:
+        """Leap days, century years, negative offsets and fractions give the library's seconds."""
+        for text in (
+            "1970-01-01T00:00:00Z",
+            "2000-02-29T12:00:00Z",
+            "2100-03-01T00:00:00+00:00",
+            "2024-12-31T23:59:59.123456-05:30",
+            "2026-03-01T00:00:00.5+14:00",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    parse_instant(text),
+                    datetime.fromisoformat(text).timestamp(),
+                    f"{text} is the same instant",
+                )
+
+    def test_dates_that_do_not_exist_are_refused(self) -> None:
+        """A day past the end of its month, a leap day of a common year, an hour of 24."""
+        for text in (
+            "2026-02-29T00:00:00Z",
+            "2100-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-12-02T24:00:00Z",
+            "2026-12-02T09:60:00Z",
+            "2026-12-02T09:30:00+24:00",
+        ):
+            with self.subTest(text=text), self.assertRaises(LogQueryError, msg=text):
+                parse_instant(text)
 
     def test_garbage_is_refused(self) -> None:
         """Anything else that is not ISO 8601 is refused with a message."""

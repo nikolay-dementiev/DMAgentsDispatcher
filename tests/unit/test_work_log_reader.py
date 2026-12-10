@@ -237,6 +237,16 @@ class ReaderTests(unittest.TestCase):
             "agentsd-2026-12-03.log", opened, "a file a day later may hold zone-shifted records"
         )
 
+    def test_a_rotated_file_with_a_newer_record_than_the_current_file_is_still_read(self) -> None:
+        """The stop rule goes by change time, not by file order."""
+        current = make(self.folder / f"{DAY}.log", record(10), record(11))
+        rotated = make(self.folder / f"{DAY}.1.log", record(5), record(30))
+        os.utime(current, (T0 + 11, T0 + 11))
+        os.utime(rotated, (T0 + 30, T0 + 30))
+        answer = self.reader.read(query(limit=1))
+        self.assertEqual(actions(answer), ["a30"], "the newest record is in the older file")
+        self.assertTrue(answer.truncated, "older records exist")
+
     def test_a_run_source_reads_only_that_runs_files_and_counts_them(self) -> None:
         """`run_id` reads `runs/<id>/` and nothing from the daily files."""
         make(self.folder / f"{DAY}.log", record(1))
