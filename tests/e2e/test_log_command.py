@@ -1,6 +1,7 @@
 """End-to-end tests of `agentsd log` as the installed script runs it, on real files and pipes."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -116,6 +117,31 @@ class LogCommandTests(unittest.TestCase):
             [],
             "no new name except a daily file for the command's own record",
         )
+
+    def test_a_fifo_and_a_link_with_a_log_name_do_not_block_or_leak(self) -> None:
+        """A named pipe and a link are skipped: the command ends and shows only the real file."""
+        (self.logs / DAY).write_text(record(1) + "\n", encoding="utf-8")
+        os.mkfifo(self.logs / "agentsd-2026-12-03.log")
+        secret = self.home / "secret.log"
+        secret.write_text(record(77) + "\n", encoding="utf-8")
+        (self.logs / "agentsd-2026-12-04.log").symlink_to(secret)
+        result = self.run_log("--limit", "10")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shown = [item["action"] for item in json.loads(result.stdout)["records"]]
+        self.assertIn("a1", shown, "the real file is read")
+        self.assertNotIn("a77", shown, "the link is not followed")
+
+    def test_a_run_log_is_read_when_the_run_store_is_damaged(self) -> None:
+        """A run with log files never asks the store, so a broken store changes nothing."""
+        store = self.home / ".local" / "state" / "agents-dispatcher" / "runs.sqlite3"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_bytes(b"not a database")
+        folder = self.logs / "runs" / RUN
+        folder.mkdir(parents=True)
+        (folder / "run.log").write_text(record(1) + "\n", encoding="utf-8")
+        result = self.run_log("--run", RUN)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["count"], 1, "the one record of the run")
 
     def test_a_writer_is_not_held_up_by_a_reader_whose_output_pipe_is_full(self) -> None:
         """Nobody reads the pipe, so the reader blocks while printing; the writer must still run."""
