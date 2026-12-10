@@ -266,7 +266,7 @@ class CollectorTests(unittest.TestCase):
         collector = Collector(query(limit=2000, answer_bytes=10**9))
         with mock.patch.object(log_read, "_key", counting):
             for number in range(4000, 2000, -1):
-                feed(collector, (float(number), "a"))
+                feed(collector, (number / 100_000, "a"))
         self.assertLess(counted[0], 100_000, "a walk past every held record would be millions")
 
     def test_a_line_nested_beyond_what_can_be_written_back_is_damaged(self) -> None:
