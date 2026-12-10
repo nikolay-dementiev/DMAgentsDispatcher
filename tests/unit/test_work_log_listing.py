@@ -68,8 +68,12 @@ class ListingTests(unittest.TestCase):
         make(self.folder / "notes.txt")
         make(self.folder / "agentsd-2026-12-01.log.bak")
         make(self.folder / "runs" / "r1" / "runfoo.log")
-        self.assertEqual(daily_files(str(self.folder)).files, (), "no daily file among foreign names")
-        self.assertEqual(run_files(str(self.folder), "r1").files, (), "no run file among foreign names")
+        self.assertEqual(
+            daily_files(str(self.folder)).files, (), "no daily file among foreign names"
+        )
+        self.assertEqual(
+            run_files(str(self.folder), "r1").files, (), "no run file among foreign names"
+        )
 
     def test_a_missing_folder_has_no_files(self) -> None:
         """Nothing was ever logged: an empty list, no error."""
@@ -80,7 +84,7 @@ class ListingTests(unittest.TestCase):
     def test_a_link_with_a_log_name_is_told_and_not_listed(self) -> None:
         """A link at a name of ours is never followed."""
         target = make(self.root / "outside.log")
-        os.symlink(target, self.folder / "agentsd-2026-12-01.log")
+        (self.folder / "agentsd-2026-12-01.log").symlink_to(target)
         listed = daily_files(str(self.folder))
         self.assertEqual(listed.files, (), "the link is not a log file")
         self.assertEqual(len(listed.notes), 1, "the skipped name is told once")
@@ -97,7 +101,7 @@ class ListingTests(unittest.TestCase):
         """`runs` as a link leads nowhere: no file, a note."""
         real = self.root / "elsewhere"
         make(real / "r1" / "run.log")
-        os.symlink(real, self.folder / "runs")
+        (self.folder / "runs").symlink_to(real)
         listed = run_files(str(self.folder), "r1")
         self.assertEqual(listed.files, (), "a file behind a linked `runs` is not listed")
         self.assertEqual(len(listed.notes), 1, "the link is told")
@@ -108,7 +112,7 @@ class ListingTests(unittest.TestCase):
         real = self.root / "elsewhere"
         make(real / "run.log")
         (self.folder / "runs").mkdir()
-        os.symlink(real, self.folder / "runs" / "r1")
+        (self.folder / "runs" / "r1").symlink_to(real)
         listed = run_files(str(self.folder), "r1")
         self.assertEqual(listed.files, (), "a file behind a linked run folder is not listed")
         self.assertEqual(len(listed.notes), 1, "the link is told")
@@ -116,7 +120,7 @@ class ListingTests(unittest.TestCase):
     def test_open_regular_refuses_a_link_a_fifo_and_a_gone_name(self) -> None:
         """The open itself refuses what the listing missed (a swap after the listing)."""
         target = make(self.root / "outside.log")
-        os.symlink(target, self.folder / "x.log")
+        (self.folder / "x.log").symlink_to(target)
         os.mkfifo(self.folder / "y.log")
         self.assertIsNone(open_regular(self.folder / "x.log"), "a link is not opened")
         self.assertIsNone(open_regular(self.folder / "y.log"), "a FIFO is not opened, nor blocks")
