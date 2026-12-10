@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 
+from agents_dispatcher.application.log_read import LogResult
 from agents_dispatcher.application.quarantine_resolution import Resolution
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
@@ -109,6 +110,26 @@ def list_payload(listing: RunListing, format_time: Callable[[float], str]) -> di
         "count": len(listing.runs),
         "limit": listing.limit,
         "truncated": listing.truncated,
+    }
+
+
+def log_payload(result: LogResult, run_id: str | None) -> dict[str, object]:
+    """Return what `log` shows: the records as they were written, and what was left out."""
+    answer = result.answer
+    return {
+        "records": [item.record for item in answer.records],
+        "count": len(answer.records),
+        "limit": result.limit,
+        "truncated": answer.truncated,
+        "bytes_bound_hit": answer.bytes_bound_hit,
+        "source": "daily" if run_id is None else "run",
+        "run_id": run_id,
+        "damaged": {"count": answer.damaged.count, "where": list(answer.damaged.where)},
+        "unknown_version": {
+            "count": answer.unknown_version.count,
+            "where": list(answer.unknown_version.where),
+        },
+        "notes": list(answer.notes),
     }
 
 

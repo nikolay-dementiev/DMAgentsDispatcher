@@ -12,7 +12,7 @@ from urllib.parse import quote
 from agents_dispatcher.adapters.system.sqlite_run_store import RUN_SELECT, shown_branch, stored_run
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.run_listing import ListedRun, RunListQuery
-from agents_dispatcher.domain.run import RunState
+from agents_dispatcher.domain.run import RunId, RunState
 
 
 class SqliteRunLister:
@@ -39,6 +39,29 @@ class SqliteRunLister:
         except (KeyError, ValueError) as error:  # a state, reason or mode this version lacks
             message = f"run store: {self._path} holds a run this version cannot read: {error!r}"
             raise RunStoreError(message) from error
+
+
+class SqliteRunDirectory:
+    """A `RunDirectory` over the run store's file; it only reads."""
+
+    def __init__(self, path: str, *, busy_s: float) -> None:
+        """Keep the store path and how long to wait for a writer, in seconds."""
+        self._path = path
+        self._busy_s = busy_s
+
+    def knows(self, run_id: RunId) -> bool:
+        """Say whether the store holds the run; no store file means it does not."""
+        try:
+            if not _store_exists(self._path):
+                return False
+            with closing(open_read_only(self._path, self._busy_s)) as connection:
+                row = connection.execute(
+                    "SELECT 1 FROM runs WHERE run_id = ?", (run_id.value,)
+                ).fetchone()
+        except (OSError, sqlite3.Error) as error:
+            message = f"run store: cannot read {self._path}: {error}"
+            raise RunStoreError(message) from error
+        return row is not None
 
 
 def _store_exists(path: str) -> bool:

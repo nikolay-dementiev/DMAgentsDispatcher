@@ -166,6 +166,65 @@ LIST_SCHEMA = _output(
         ["runs", "count", "limit", "truncated"],
     )
 )
+_PROBLEMS = _object(
+    {"count": {"type": "integer", "minimum": 0}, "where": {"type": "array", "items": _text()}},
+    ["count", "where"],
+)
+_NULLABLE_OBJECT: Schema = {"oneOf": [_ANY_OBJECT, {"type": "null"}]}
+_LOG_RECORD = _object(
+    {
+        "v": {"type": "integer"},
+        "time_utc": _text(minLength=1),
+        "time_local": _text(minLength=1),
+        "kind": _text(minLength=1),
+        "level": _text(minLength=1),
+        "author": _ANY_OBJECT,
+        "action": _text(minLength=1),
+        "exec": _NULLABLE_OBJECT,
+        "result": _NULLABLE_OBJECT,
+        "data": _ANY_OBJECT,
+    },
+    [
+        "v",
+        "time_utc",
+        "time_local",
+        "kind",
+        "level",
+        "author",
+        "action",
+        "exec",
+        "result",
+        "data",
+    ],
+)
+LOG_SCHEMA = _output(
+    _object(
+        {
+            "records": {"type": "array", "items": _LOG_RECORD},
+            "count": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1},
+            "truncated": {"type": "boolean"},
+            "bytes_bound_hit": {"type": "boolean"},
+            "source": {"type": "string", "enum": ["daily", "run"]},
+            "run_id": {"oneOf": [_RUN_ID, {"type": "null"}]},
+            "damaged": _PROBLEMS,
+            "unknown_version": _PROBLEMS,
+            "notes": {"type": "array", "items": _text()},
+        },
+        [
+            "records",
+            "count",
+            "limit",
+            "truncated",
+            "bytes_bound_hit",
+            "source",
+            "run_id",
+            "damaged",
+            "unknown_version",
+            "notes",
+        ],
+    )
+)
 CONFIG_INIT_SCHEMA = _output(
     _object({"path": _text(minLength=1), "created": {"type": "boolean"}}, ["path", "created"])
 )

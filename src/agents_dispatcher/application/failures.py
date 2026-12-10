@@ -28,6 +28,7 @@ from agents_dispatcher.application.errors import (
     WorkspaceNotGitError,
     WriteTaskNotAllowedError,
 )
+from agents_dispatcher.application.log_read import LogUnreadableError
 from agents_dispatcher.application.settings import (
     InvalidSettingsError,
     SettingsError,
@@ -78,6 +79,7 @@ _ROWS: tuple[tuple[type[Exception], FailureKind, str, str], ...] = (
     ),
     (DecisionLogError, FailureKind.FAILURE, "LOG_UNAVAILABLE", ""),
     (WorkLogError, FailureKind.FAILURE, "LOG_UNAVAILABLE", ""),
+    (LogUnreadableError, FailureKind.FAILURE, "LOG_UNREADABLE", ""),
     (StorageFullError, FailureKind.FAILURE, "STORAGE_FULL", "STORAGE_FULL: "),
     (QuarantineStateError, FailureKind.INVALID_INPUT, "NOT_QUARANTINED", ""),
     (ReleaseNotConfirmedError, FailureKind.INVALID_INPUT, "RELEASE_NOT_CONFIRMED", ""),
