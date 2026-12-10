@@ -74,7 +74,12 @@ def open_regular(path: Path) -> tuple[int, os.stat_result] | None:
             return None
         msg = f"cannot open {path}: {error}"
         raise LogUnreadableError(msg) from error
-    status = os.fstat(descriptor)
+    try:
+        status = os.fstat(descriptor)
+    except OSError as error:
+        os.close(descriptor)
+        msg = f"cannot look at {path}: {error}"
+        raise LogUnreadableError(msg) from error
     if not stat.S_ISREG(status.st_mode):
         os.close(descriptor)
         return None
@@ -100,8 +105,13 @@ def _list(folder: Path, name: re.Pattern[str], notes: tuple[str, ...]) -> Listin
     try:
         with os.scandir(folder) as scanned:
             entries = list(scanned)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         return Listing((), notes)
+    except NotADirectoryError as error:
+        if notes:
+            return Listing((), notes)
+        msg = f"cannot list {folder}: {error}"
+        raise LogUnreadableError(msg) from error
     except OSError as error:
         msg = f"cannot list {folder}: {error}"
         raise LogUnreadableError(msg) from error

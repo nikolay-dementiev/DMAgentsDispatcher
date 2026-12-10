@@ -42,17 +42,31 @@ class _Notes:
 
     def __init__(self) -> None:
         """Start with nothing told."""
-        self.items: tuple[str, ...] = ()
+        self._plain: tuple[str, ...] = ()
+        self._critical: tuple[str, ...] = ()
+        self._left_out = False
 
-    def add(self, note: str) -> None:
-        """Tell `note` once; past the bound, say that more were left out."""
+    @property
+    def items(self) -> tuple[str, ...]:
+        """Return what is told: the bounded notes, the left-out marker, then the critical ones."""
+        marker = ("more notes were left out",) if self._left_out else ()
+        return (*self._plain, *marker, *self._critical)
+
+    def add(self, note: str, *, critical: bool = False) -> None:
+        """Tell `note` once; past the bound, say that more were left out.
+
+        A critical note (records may be missing or undelivered) is never left out for the sake of
+        the others, so the answer cannot look complete when it is not.
+        """
         text = note[:_NOTE_CHARS]
-        if text in self.items:
+        if text in self._plain or text in self._critical:
             return
-        if len(self.items) == _MAX_NOTES:
-            self.items = (*self.items, "more notes were left out")
-        elif len(self.items) < _MAX_NOTES:
-            self.items = (*self.items, text)
+        if critical:
+            self._critical = (*self._critical, text)
+        elif len(self._plain) < _MAX_NOTES:
+            self._plain = (*self._plain, text)
+        else:
+            self._left_out = True
 
     def extend(self, notes: tuple[str, ...]) -> None:
         """Tell each of `notes`."""
@@ -96,7 +110,9 @@ class FileLogReader:
                 else:
                     considered.add(item.identity)
         if not settled:
-            notes.add("the log changed while it was read: some records may be missing")
+            notes.add(
+                "the log changed while it was read: some records may be missing", critical=True
+            )
         if query.run_id is not None:
             self._delivery_notes(query.run_id, notes)
         return LogAnswer(
@@ -123,11 +139,14 @@ class FileLogReader:
         gap = _peek(folder / f"{run_id}.gap", notes)
         if gap is not None:
             text = "; ".join(part for part in gap[0].splitlines() if part.strip())
-            notes.add(f"records of this run could not be delivered to the log: {text}")
+            notes.add(
+                f"records of this run could not be delivered to the log: {text}", critical=True
+            )
         held = _peek(folder / f"{run_id}.outbox", notes)
         if held is not None and held[1] > 0:
             notes.add(
-                f"records of this run are held in the outbox ({held[1]} bytes) and are not shown"
+                f"records of this run are held in the outbox ({held[1]} bytes) and are not shown",
+                critical=True,
             )
 
 
@@ -139,8 +158,11 @@ def _too_new(item: LogFile, query: LogQuery) -> bool:
     """
     if query.until is None or not item.order[0]:
         return False
-    until_day = datetime.fromtimestamp(query.until, tz=UTC).date()
-    return item.order[0] > (until_day + timedelta(days=1)).isoformat()
+    try:
+        until_day = datetime.fromtimestamp(query.until, tz=UTC).date()
+        return item.order[0] > (until_day + timedelta(days=1)).isoformat()
+    except (OverflowError, ValueError):
+        return False  # a time at the end of the calendar has no later day: nothing is too new
 
 
 def _peek(path: Path, notes: _Notes) -> tuple[str, int] | None:
@@ -151,6 +173,7 @@ def _peek(path: Path, notes: _Notes) -> tuple[str, int] | None:
         notes.add(str(error))
         return None
     if opened is None:
+        _tell_refused(path, notes)
         return None
     descriptor, status = opened
     try:
@@ -159,6 +182,12 @@ def _peek(path: Path, notes: _Notes) -> tuple[str, int] | None:
     except OSError as error:
         notes.add(f"cannot read {path}: {error}")
         return None
+
+
+def _tell_refused(path: Path, notes: _Notes) -> None:
+    """Say so when a name that is still there was not opened: a link, a pipe or the like."""
+    if os.path.lexists(path):
+        notes.add(f"{path} is not a regular file: skipped")
 
 
 def _read_file(
@@ -177,6 +206,7 @@ def _read_file(
     damaged, unknown, notes = problems
     handle_status = open_regular(item.path)
     if handle_status is None:
+        _tell_refused(item.path, notes)
         return None
     descriptor, status = handle_status
     identity = (status.st_dev, status.st_ino)

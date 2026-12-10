@@ -158,12 +158,13 @@ class Collector:
         self._query = query
         self._held: list[HeldRecord] = []
         self._bytes = 0
-        self._bytes_dropped = False
+        self._older = False  # an older match was dropped by the byte bound
+        self._bytes_dropped = False  # ... and it was one the answer would have shown
 
     @property
     def truncated(self) -> bool:
         """Whether older matching records exist than the answer holds."""
-        return len(self._held) > self._query.limit or self._bytes_dropped
+        return len(self._held) > self._query.limit or self._older
 
     @property
     def bytes_bound_hit(self) -> bool:
@@ -195,6 +196,8 @@ class Collector:
         if query.component is not None and decoded.component != query.component:
             return
         held = HeldRecord(decoded.time, decoded.component, decoded.record, order, line, size)
+        if self.truncated and self._held and _key(held) < _key(self._held[0]):
+            return
         position = len(self._held)
         while position > 0 and _key(self._held[position - 1]) > _key(held):
             position -= 1
@@ -202,13 +205,20 @@ class Collector:
         self._bytes += size
         while len(self._held) > self._query.limit + 1:
             self._bytes -= self._held.pop(0).size
-        while self._bytes > self._query.answer_bytes and self._held:
+        while self._window_bytes() > self._query.answer_bytes and self._held:
+            window_record = len(self._held) <= self._query.limit
             self._bytes -= self._held.pop(0).size
-            self._bytes_dropped = True
+            self._older = True
+            self._bytes_dropped = self._bytes_dropped or window_record
+
+    def _window_bytes(self) -> int:
+        """Return the bytes of the records the answer would show: the extra one is not counted."""
+        extra = self._held[0].size if len(self._held) > self._query.limit else 0
+        return self._bytes - extra
 
     def _floor(self) -> float | None:
         """Return the time of the oldest record held once the answer is full, else None."""
-        full = len(self._held) > self._query.limit or self._bytes_dropped
+        full = self.truncated
         return self._held[0].time if full and self._held else None
 
 
