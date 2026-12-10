@@ -212,7 +212,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(opened, ["agentsd-2026-12-06.log"], "no older file was opened")
 
     def test_a_daily_file_dated_after_the_window_is_not_opened(self) -> None:
-        """The name's date is at most a day from the UTC date of `until`; later files are skipped."""
+        """A file dated more than a day after `until` is skipped; the next day's is not."""
         make(self.folder / f"{DAY}.log", record(1))
         make(self.folder / "agentsd-2026-12-03.log", record(2))
         make(self.folder / "agentsd-2026-12-09.log", record(3))
