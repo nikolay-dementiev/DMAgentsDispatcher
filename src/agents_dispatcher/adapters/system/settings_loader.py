@@ -241,9 +241,9 @@ def _observation(checked: Mapping[str, object]) -> ObservationSettings:
     )
 
 
-# A log answer is sent as text and as data in one frame; escaping can widen each copy by up to
-# six times for a control character, so twelve times the raw bound plus room for the notes and
-# the counters is the most it can take.
+# A log answer is sent as text and as data in one frame. A raw byte of a line grows at most about
+# six and a half times over both copies (a two-byte character becomes a 13-byte escape in the text
+# copy); twelve times the raw bound plus room for the notes and the counters is a safe ceiling.
 _LOG_FRAME_FACTOR = 12
 _LOG_FRAME_ROOM = 262144
 

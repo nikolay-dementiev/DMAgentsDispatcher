@@ -17,6 +17,21 @@ class LineVerdict(Enum):
     UNKNOWN_VERSION = "unknown_version"
 
 
+def _refuse_constant(name: str) -> float:
+    """Refuse NaN and Infinity: JSON has no such numbers and the answer could not carry them."""
+    message = f"{name} is not a JSON number"
+    raise ValueError(message)
+
+
+def _finite_float(text: str) -> float:
+    """Read a fraction or exponent number; one too large for a float is refused."""
+    number = float(text)
+    if number in (float("inf"), float("-inf")):
+        message = f"{text} is beyond a float"
+        raise ValueError(message)
+    return number
+
+
 def decode_line(line: bytes) -> DecodedRecord | LineVerdict:
     """Decode one line: a record, a record of another version, or damage.
 
@@ -24,7 +39,9 @@ def decode_line(line: bytes) -> DecodedRecord | LineVerdict:
     that one line and nothing else.
     """
     try:
-        value = json.loads(line.decode("utf-8"))
+        value = json.loads(
+            line.decode("utf-8"), parse_constant=_refuse_constant, parse_float=_finite_float
+        )
     except (ValueError, RecursionError):
         return LineVerdict.DAMAGED
     version = value.get("v") if isinstance(value, dict) else None

@@ -314,6 +314,18 @@ class ReaderTests(unittest.TestCase):
             self.reader.read(query(), cancelled)
         self.assertEqual(opened.call_count, 1, "only the first file was opened")
 
+    def test_a_cancel_inside_one_long_file_ends_the_read(self) -> None:
+        """A single big file is not read to its end after the caller gave up."""
+        make(self.folder / f"{DAY}.log", *(record(1) for _ in range(3000)))
+        looks: list[int] = []
+
+        def cancelled() -> bool:
+            looks.append(1)
+            return len(looks) > 1  # not before the file is opened, only inside it
+
+        with self.assertRaises(LogReadCancelledError, msg="cancelled inside the file"):
+            self.reader.read(query(limit=3000), cancelled)
+
     def test_an_until_at_the_end_of_the_calendar_is_an_answer_not_a_crash(self) -> None:
         """A day after 9999-12-31 does not exist; the file is simply not too new."""
         make(self.folder / f"{DAY}.log", record(1))

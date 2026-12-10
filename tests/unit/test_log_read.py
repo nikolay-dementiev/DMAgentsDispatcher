@@ -156,6 +156,17 @@ class DecodeTests(unittest.TestCase):
                     decode_line(json.dumps(broken).encode()), LineVerdict.DAMAGED, f"{name} damaged"
                 )
 
+    def test_numbers_json_cannot_carry_make_the_line_damaged(self) -> None:
+        """NaN, Infinity and a number beyond a float would break the frame that carries them."""
+        whole = json.dumps(json.loads(line(1)))
+        for name, text in (
+            ("NaN", whole.replace('"data": {}', '"data": {"x": NaN}')),
+            ("Infinity", whole.replace('"data": {}', '"data": {"x": Infinity}')),
+            ("1e999", whole.replace('"data": {}', '"data": {"x": 1e999}')),
+        ):
+            with self.subTest(name=name):
+                self.assertIs(decode_line(text.encode()), LineVerdict.DAMAGED, f"{name} damaged")
+
     def test_another_version_is_told_apart_from_damage(self) -> None:
         """A record of a version this reader does not know is not damaged."""
         self.assertIs(

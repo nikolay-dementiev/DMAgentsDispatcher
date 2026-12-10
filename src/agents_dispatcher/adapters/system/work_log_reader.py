@@ -33,6 +33,7 @@ from agents_dispatcher.application.log_read import (
 
 _ROUNDS = 4  # the first listing and up to three more that look for files a rotation moved
 _CHUNK = 65536
+_CANCEL_EVERY = 1024  # lines between looks at the cancel check inside one file
 _PEEK = 4096
 _MAX_NOTES = 50
 _NOTE_CHARS = 1024
@@ -112,7 +113,12 @@ class FileLogReader:
                     raise LogReadCancelledError(message)
                 if collector.wants(item.mtime) and not _too_new(item, query):
                     identity = _read_file(
-                        item, collector, query.answer_bytes, (damaged, unknown, notes), opened
+                        item,
+                        collector,
+                        query.answer_bytes,
+                        (damaged, unknown, notes),
+                        opened,
+                        cancelled,
                     )
                     if identity is not None:
                         considered.add(identity)
@@ -199,12 +205,13 @@ def _tell_refused(path: Path, notes: _Notes) -> None:
         notes.add(f"{path} is not a regular file: skipped")
 
 
-def _read_file(
+def _read_file(  # noqa: PLR0913, PLR0917 - one file, its records, its notes and the cancel check
     item: LogFile,
     collector: Collector,
     max_line: int,
     problems: tuple[Problems, Problems, _Notes],
     opened: set[tuple[int, int]],
+    cancelled: Callable[[], bool],
 ) -> tuple[int, int] | None:
     """Offer every record of one file, as it was when opened, to the collector.
 
@@ -227,6 +234,9 @@ def _read_file(
     try:
         with os.fdopen(descriptor, "rb") as handle:
             for number, (raw, finished) in enumerate(_lines(handle, status.st_size, max_line), 1):
+                if number % _CANCEL_EVERY == 0 and cancelled():
+                    message = "the log read was cancelled"
+                    raise LogReadCancelledError(message)
                 if raw is None:
                     damaged.add(f"{name} line {number} (too long)")
                 elif not finished:
