@@ -165,6 +165,8 @@ shutdown_total_s = "5"
 priority_burst = 8
 # The longest a `wait` tool call may block, in seconds.
 wait_max_s = "20"
+# The most bytes of work log records one `log` tool answer holds; older records are left out.
+log_answer_bytes = 65536
 
 [mcp.frame]
 # The largest frame accepted from the client, in bytes.

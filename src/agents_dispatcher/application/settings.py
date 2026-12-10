@@ -69,6 +69,7 @@ class McpSettings:
     priority_burst: int
     wait_max_s: float
     aggregate_bytes: int
+    log_answer_bytes: int
 
 
 @dataclass(frozen=True)

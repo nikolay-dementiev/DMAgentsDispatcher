@@ -241,6 +241,13 @@ def _observation(checked: Mapping[str, object]) -> ObservationSettings:
     )
 
 
+# A log answer is sent as text and as data in one frame; escaping can widen each copy by up to
+# six times for a control character, so twelve times the raw bound plus room for the notes and
+# the counters is the most it can take.
+_LOG_FRAME_FACTOR = 12
+_LOG_FRAME_ROOM = 262144
+
+
 def _mcp(checked: Mapping[str, object]) -> McpSettings:
     """Build the MCP server settings; the drain is part of the total shutdown time."""
     drain = float(str(checked["mcp.shutdown_drain_s"]))
@@ -248,6 +255,14 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
     if drain > total:
         key = "mcp.shutdown_drain_s"
         raise _error(key, "must not exceed mcp.shutdown_total_s")
+    log_bytes = int(str(checked["mcp.log_answer_bytes"]))
+    frame_out = int(str(checked["mcp.frame.out_bytes"]))
+    if log_bytes * _LOG_FRAME_FACTOR + _LOG_FRAME_ROOM > frame_out:
+        problem = (
+            f"is too large for mcp.frame.out_bytes: the answer is sent twice, escaped, and "
+            f"{log_bytes} bytes could not fit in {frame_out}"
+        )
+        raise _error("mcp.log_answer_bytes", problem)
     return McpSettings(
         transport=str(checked["mcp.transport"]),
         frame_in_bytes=int(str(checked["mcp.frame.in_bytes"])),
@@ -269,6 +284,7 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
         priority_burst=int(str(checked["mcp.priority_burst"])),
         wait_max_s=float(str(checked["mcp.wait_max_s"])),
         aggregate_bytes=int(str(checked["mcp.input.aggregate_bytes"])),
+        log_answer_bytes=log_bytes,
     )
 
 
@@ -737,6 +753,7 @@ _VALIDATORS: Mapping[str, Validator] = {
     "mcp.control.workers": _positive_int,
     "mcp.control.queue": _positive_int,
     "mcp.input.aggregate_bytes": _positive_int,
+    "mcp.log_answer_bytes": _positive_int,
     "process.observation.process_interval_s": _seconds,
     "process.observation.process_max_age_s": _seconds,
     "process.observation.path_interval_s": _seconds,

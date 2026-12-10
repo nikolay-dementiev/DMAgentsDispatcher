@@ -793,6 +793,7 @@ class McpSettingsTests(unittest.TestCase):
         self.assertEqual(mcp.priority_burst, 8, msg="mcp.priority_burst")
         self.assertEqual(mcp.wait_max_s, 20.0, msg="mcp.wait_max_s")
         self.assertEqual(mcp.aggregate_bytes, 33_554_432, msg="mcp.input.aggregate_bytes")
+        self.assertEqual(mcp.log_answer_bytes, 65_536, msg="mcp.log_answer_bytes")
 
     def test_a_user_value_replaces_the_default(self) -> None:
         """A key under `[mcp]` is read."""
@@ -809,10 +810,22 @@ class McpSettingsTests(unittest.TestCase):
             ("[mcp.control]\nworkers = 0\n", "mcp.control.workers"),
             ('[mcp]\nshutdown_total_s = "0"\n', "mcp.shutdown_total_s"),
             ("[mcp]\npriority_burst = true\n", "mcp.priority_burst"),
+            ("[mcp]\nlog_answer_bytes = 0\n", "mcp.log_answer_bytes"),
         ):
             with self.subTest(key=key), self.assertRaises(SettingsError, msg=key) as caught:
                 load_shipped(text)
             self.assertIn(key, str(caught.exception), msg="names the key")
+
+    def test_a_log_answer_that_could_not_fit_the_frame_is_refused(self) -> None:
+        """The answer is sent twice, escaped; the bound must leave room in the frame."""
+        with self.assertRaises(SettingsError, msg="bound over the frame") as caught:
+            load_shipped("[mcp]\nlog_answer_bytes = 1000000\n[mcp.frame]\nout_bytes = 4194304\n")
+        self.assertIn("mcp.log_answer_bytes", str(caught.exception), msg="names the key")
+        self.assertEqual(
+            load_shipped("[mcp]\nlog_answer_bytes = 300000\n").mcp.log_answer_bytes,
+            300_000,
+            msg="a bound that fits is accepted",
+        )
 
     def test_the_drain_cannot_outlast_the_total(self) -> None:
         """Draining is part of shutting down."""
