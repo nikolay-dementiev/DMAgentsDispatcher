@@ -214,9 +214,9 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                 "daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; "
                 "`since <= time < until`) and `--component` narrow it and combine; `--limit` "
                 "bounds it, by default and at most as the `public` settings say. It only "
-                "reads: it removes and locks nothing and writes only its own record, and it works when the log can "
-                "no longer be written. A damaged line is counted and named, never hidden. The "
-                "exit code is 0 for a log that describes failed runs."
+                "reads: it removes and locks nothing and writes only its own record, and it "
+                "works when the log can no longer be written. A damaged line is counted and "
+                "named, never hidden. The exit code is 0 for a log that describes failed runs."
             ),
             output=(
                 "one JSON object with the members records (each as written), count, limit, "
