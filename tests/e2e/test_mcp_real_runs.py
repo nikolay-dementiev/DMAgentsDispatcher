@@ -5,20 +5,20 @@ supervisor is a real detached process and the command line is the second front e
 """
 
 import json
-import queue
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import BackgroundCase
 from tests.process.test_mcp_server_process import Server, call
 from tests.support.reply import reply_success, success_of
 
-SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 EXIT_COMPLETED = 0
 BOUND_MARGIN_S = 5.0
-ANSWER_SILENCE_S = 3.0
+# Below the 20 s the cancelled wait asks for: a wait that runs out its own time is too late.
+CANCEL_LOGGED_S = 15.0
 
 
 class RealServerCase(BackgroundCase):
@@ -62,6 +62,14 @@ class RealServerCase(BackgroundCase):
         assert isinstance(structured, dict)  # noqa: S101 - narrows the type
         return str(success_of(structured)["run_id"])
 
+    def wait_logged_as_cancelled(self) -> bool:
+        """Whether the server's work log says that its `wait` call ended as cancelled."""
+        return any(
+            "tool=wait" in line and "outcome=CANCELLED" in line
+            for path in Path(self.settings().logging_directory).glob("agentsd-*.log")
+            for line in path.read_text(encoding="utf-8").splitlines()
+        )
+
     def assert_run_completes_and_is_reportable(self, run_id: str) -> None:
         """Follow the run from the command line to its end and read its report."""
         waited = self.cli("wait", run_id)
@@ -98,20 +106,19 @@ class RealRunTests(RealServerCase):
             [],
             msg="the cancelled wait is never answered",
         )
+        # The run is still held, so only the cancel can have ended the call.
+        self.until(self.wait_logged_as_cancelled, "the wait to end as cancelled", CANCEL_LOGGED_S)
         self.release()
         self.assert_run_completes_and_is_reportable(run_id)
-        # A wait that went on would answer within one look after the run ended.
-        with self.assertRaises(queue.Empty, msg="nor once the run has ended"):
-            server.receive(timeout_s=ANSWER_SILENCE_S)
         self.assertEqual(
-            [raw for raw in server.raw if b'"id":2' in raw], [], msg="nor when its own time ran out"
+            [raw for raw in server.raw if b'"id":2' in raw], [], msg="nor once the run has ended"
         )
 
     def test_end_of_input_with_an_active_run_exits_within_the_bound_and_the_run_completes(
         self,
     ) -> None:
         """The client goes away mid-run: the server leaves in time, the run is reportable."""
-        self.install(SLOW)
+        self.install_held_worker()
         server = self.serve()
         run_id = self.route(server)
         self.running(run_id)
@@ -121,6 +128,7 @@ class RealRunTests(RealServerCase):
         code = server.finish(bound_s)
         self.assertEqual(code, 0, msg="a clean exit")
         self.assertLess(time.monotonic() - began, bound_s, msg="within the shutdown bound")
+        self.release()
         self.assert_run_completes_and_is_reportable(run_id)
 
 
