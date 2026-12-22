@@ -247,8 +247,9 @@ class SeatbeltConfinement:
             raise
         result = self._sweep(facts, observer, logs)
         if gone is not None:
-            if launched.worker.started_at is None and not (result.killed or result.survivors):
-                raise gone  # no report and no process of the run: nothing was started
+            nobody = result.verdict is CleanupVerdict.OBSERVED_EMPTY and not result.killed
+            if launched.worker.started_at is None and nobody:
+                raise gone  # no report and the run shown empty: nothing was started
             end = _WatchEnd(observation_lost=LAUNCHER_LOST)
         survivors = tuple(
             f"pid {pid}"
@@ -287,6 +288,8 @@ class SeatbeltConfinement:
         if result.unresolved():
             left = ", ".join(f"pid {item.pid}" for item in result.unresolved())
             _note(logs, f"the cleanup of a failed run left processes unresolved: {left}\n")
+        elif result.verdict is CleanupVerdict.CLEANUP_UNCERTAIN:
+            _note(logs, "the process table of a failed run could not be shown empty\n")
 
     def _shim_identity(self, shim_pid: int, logs: Path) -> ProcessIdentity:
         """Name the shim's group and start time; an unreadable start time is None and noted."""
