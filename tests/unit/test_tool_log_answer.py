@@ -69,9 +69,13 @@ class FullWarnings(ThreadWarnings):
 class FullAttention:
     """As many held runs as a reply lists."""
 
+    def __init__(self, count: int = 20) -> None:
+        """Keep how many items a reply lists."""
+        self.count = count
+
     def read(self) -> Attention:
-        """Return twenty items."""
-        ids = (f"{number:08d}-0000-4000-8000-000000000000" for number in range(20))
+        """Return the items."""
+        ids = (f"{number:08d}-0000-4000-8000-000000000000" for number in range(self.count))
         items = tuple(
             AttentionItem(f"quarantine:{i}", "RUN_QUARANTINED", f"run {i} is held", f"resolve {i}")
             for i in ids
@@ -149,6 +153,22 @@ class LogToolOverFilesTests(unittest.TestCase):
         frame = encode_frame(_result_for(1, outcome))
         floor = 12 * SETTINGS.mcp.log_answer_bytes + 256 * 1024  # the smallest frame allowed
         self.assertLessEqual(len(frame), floor, "it fits the smallest frame")
+
+    def test_the_largest_accepted_list_of_attention_fits_the_shipped_frame(self) -> None:
+        """The most items the settings accept, beside full warnings and a full log answer."""
+        filler = '"\\' * 900
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 400)) + "\n", encoding="utf-8"
+        )
+        most = (
+            20
+            + (SETTINGS.mcp.frame_out_bytes - 12 * SETTINGS.mcp.log_answer_bytes - 262144) // 1024
+        )
+        self.endpoint = endpoint_over(self.reading, FullWarnings(), FullAttention(most))
+        frame = encode_frame(
+            _result_for(1, self.endpoint.call("log", {"limit": 2000}, lambda: False))
+        )
+        self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
 
     def test_going_back_with_until_reaches_every_older_record_once(self) -> None:
         """Each call returns the newest page; `until` at the oldest time received moves back."""

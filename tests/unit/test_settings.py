@@ -176,6 +176,17 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="the user file sets both",
         )
 
+    def test_more_attention_items_than_one_frame_holds_are_refused(self) -> None:
+        """Each item takes its room beside the log answer and the warnings."""
+        most = 20 + (4194304 - 12 * 65536 - 262144) // 1024
+        accepted = load_shipped(f"[public]\nattention_max_items = {most}\n")
+        self.assertEqual(accepted.public_attention_max_items, most, msg="the largest")
+        with self.assertRaises(InvalidSettingsError, msg="one more") as caught:
+            load_shipped(f"[public]\nattention_max_items = {most + 1}\n")
+        self.assertIn("public.attention_max_items", str(caught.exception), msg="names the key")
+        smallest = load_shipped("[mcp.frame]\nout_bytes = 1048576\n")
+        self.assertEqual(smallest.public_attention_max_items, 20, msg="the smallest frame loads")
+
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
