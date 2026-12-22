@@ -1,12 +1,17 @@
 """Every command answers with the envelope, and `ok` follows what happened."""
 
+import io
 import json
 import unittest
-from typing import Any
+from dataclasses import replace
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
+from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.domain.run import TerminalReason
+from agents_dispatcher.interfaces.cli.app import main
 from agents_dispatcher.interfaces.cli.catalogue import CATALOGUE
 from tests.support.cli_book import (
     PENDING,
@@ -14,6 +19,7 @@ from tests.support.cli_book import (
     FakeQuarantine,
     FakeReport,
     FakeWait,
+    FixedVersion,
     ended,
     invoke,
     make_report,
@@ -21,6 +27,9 @@ from tests.support.cli_book import (
     report_text,
 )
 from tests.support.run_spies import RUN_ID
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ID = RUN_ID.value
 MEMBERS = ["schema_version", "operation", "ok", "result", "warnings", "attention"]
@@ -168,11 +177,100 @@ class OkTests(unittest.TestCase):
                 document = self.check_ok(["quarantine", "resolve", ID], book, 3, ok=True)
                 self.assertEqual(len(document["warnings"]), 1, msg="the note is told")
 
+    def test_a_log_answer_that_left_something_out_says_so(self) -> None:
+        """Damaged lines, lines of another version and notes are one warning; a whole log, none."""
+        _, whole = document_of(["log"], Book())
+        self.assertEqual(whole["warnings"], [], msg="nothing left out")
+        book = Book()
+        book.log_reading.answer = replace(book.log_reading.answer, notes=("a note",))
+        document = self.check_ok(["log"], book, 0, ok=True)
+        codes = [warning["code"] for warning in document["warnings"]]
+        self.assertEqual(codes, ["LOG_INCOMPLETE"], msg="told once")
+
     def test_the_text_form_is_the_answer_with_its_warnings_and_no_frame(self) -> None:
         """A person reads the result, not the envelope."""
         outcome = invoke(["quarantine", "resolve", ID, "--format", "text"], resolved("kept"))
         self.assertIn("QUARANTINE_FOLLOW_UP: kept", outcome.stdout, msg="the warning is shown")
         self.assertNotIn("schema_version", outcome.stdout, msg="no frame")
+
+
+def printed_without_checks(argv: list[str], book: Book) -> tuple[int, dict[str, Any]]:
+    """Run a command whose answer no schema accepts, as a damaged stored report is."""
+    stdout = io.StringIO()
+    code = main(argv, stdout, io.StringIO(), FixedVersion(), book.services, book.scope)
+    return code, json.loads(stdout.getvalue())
+
+
+class DamagedReportTests(unittest.TestCase):
+    """`ok` never comes from a name in the report when the reason is known or unreadable."""
+
+    def test_a_followed_run_takes_ok_from_the_reason_that_gives_its_exit_code(self) -> None:
+        """The store says FAILED; the report says nothing, or says otherwise."""
+        whole = make_report(TerminalReason.FAILED).as_dict()
+        silent = {key: value for key, value in whole.items() if key != "terminal_reason"}
+        for name, report in (
+            ("whole", whole),
+            ("no reason", silent),
+            ("another reason", whole | {"terminal_reason": "COMPLETED"}),
+        ):
+            with self.subTest(name):
+                stored = ReportResult(report_json=json.dumps(report), pending=None)
+                book = Book(
+                    wait=FakeWait([ended(TerminalReason.FAILED)]),
+                    report=FakeReport(result=stored),
+                )
+                code, document = printed_without_checks(["run", *SUBMIT], book)
+                self.assertNotEqual(code, 0, msg="a failed run")
+                self.assertFalse(document["ok"], msg="and not ok")
+
+    def test_a_report_without_a_readable_reason_is_never_ok(self) -> None:
+        """Absent, unknown and not a string."""
+        whole = make_report(TerminalReason.COMPLETED).as_dict()
+        silent = {key: value for key, value in whole.items() if key != "terminal_reason"}
+        for name, report in (
+            ("absent", silent),
+            ("unknown", whole | {"terminal_reason": "DONE"}),
+            ("not a string", whole | {"terminal_reason": ["COMPLETED"]}),
+        ):
+            with self.subTest(name):
+                stored = ReportResult(report_json=json.dumps(report), pending=None)
+                book = Book(report=FakeReport(result=stored))
+                code, document = printed_without_checks(["report", ID], book)
+                self.assertEqual(code, 0, msg="the question was answered")
+                self.assertFalse(document["ok"], msg="and the run is not known to have completed")
+
+
+class OkAgainstExitCodeTests(unittest.TestCase):
+    """Every command against the rule: `ok` is false whenever the exit code is not 0 or 3."""
+
+    def test_no_command_says_ok_with_a_failing_exit_code_or_the_reverse(self) -> None:
+        """Success, a failure to build the services, and every end of a run."""
+        books: list[tuple[str, Callable[[], Book]]] = [
+            ("success", resolved),
+            ("broken", lambda: Book(factory_error=RunStoreError("no store"),
+                                    admin_factory_error=RunStoreError("no settings"),
+                                    listing_factory_error=RunStoreError("no store"))),
+            ("follow-up", lambda: resolved("kept")),
+        ]  # fmt: skip
+        books.extend((reason.name, partial(book_ending, reason)) for reason in TerminalReason)
+        for _, argv, _ in COMMANDS:
+            for name, build in books:
+                with self.subTest(argv=argv, book=name):
+                    code, document = document_of(argv, build())
+                    failed_report = argv[0] == "report" and name in {
+                        reason.name for reason in TerminalReason if reason.name != "COMPLETED"
+                    }
+                    expected = code in {0, 3} and not failed_report
+                    self.assertEqual(document["ok"], expected, msg=f"exit code {code}")
+
+
+def book_ending(reason: TerminalReason) -> Book:
+    """Build a book whose run ended with `reason`, with the matching report."""
+    text = report_text(make_report(reason))
+    return Book(
+        wait=FakeWait([ended(reason)]),
+        report=FakeReport(result=ReportResult(report_json=text, pending=None)),
+    )
 
 
 if __name__ == "__main__":
