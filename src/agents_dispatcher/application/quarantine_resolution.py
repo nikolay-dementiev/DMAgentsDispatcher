@@ -122,7 +122,10 @@ class ResolveQuarantine:
         results: list[Resolution] = []
         for run_id in self._ledger.awaiting():
             try:
-                results.append(self.resolve(run_id))
+                resolution = self.resolve(run_id)
+                for warning in resolution.warnings:
+                    self._warn(warning)
+                results.append(resolution)
             except Exception as error:  # noqa: BLE001 - a start must never fail on a look; logged
                 for warning in self._log(
                     f"{self._stamp(self._epoch_s())} QUARANTINE_RECHECK_FAILED "
