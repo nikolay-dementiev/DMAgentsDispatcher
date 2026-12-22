@@ -69,7 +69,10 @@ class ProcessReadTests(HardTimeoutCase):
         self.addCleanup(stop, child)
         assert child.stdout is not None  # noqa: S101 - narrows the type for mypy
         self.assertEqual(child.stdout.readline().strip(), READY, "the child is ready")
-        self.assertEqual(self.table.cwd(child.pid), str(self.real), "the cwd is the folder")
+        reading = self.table.cwd(child.pid)
+        self.assertEqual(
+            reading, str(self.real), f"the cwd is the folder; child exit status {child.poll()}"
+        )
 
     def test_open_paths_list_a_file_the_child_holds(self) -> None:
         """A regular file held open is listed with its real path."""

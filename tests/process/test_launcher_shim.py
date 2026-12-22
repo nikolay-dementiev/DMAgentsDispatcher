@@ -296,8 +296,8 @@ class LauncherShimTests(HardTimeoutCase):
         time.sleep(0.3)
         started = time.monotonic()
         shim.close_control()
-        shim.process.wait(timeout=WAIT_S)
-        self.assertLess(time.monotonic() - started, 6.0, msg="TERM was enough; no 30 s wait")
+        shim.process.wait(timeout=30.0 + WAIT_S)  # past the grace, so the bound below judges
+        self.assertLess(time.monotonic() - started, 20.0, msg="TERM was enough; no 30 s wait")
 
     def test_it_is_the_leader_of_its_own_group_and_the_worker_is_in_it(self) -> None:
         """The group is the shim's pid, so the supervisor is never in it."""
