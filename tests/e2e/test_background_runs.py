@@ -25,6 +25,7 @@ from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.support.fake_executable import FakeExecutable
 from tests.support.git_repo import git, make_repo
+from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
 
 SRC = Path(__file__).resolve().parents[2] / "src"
@@ -94,8 +95,11 @@ class BackgroundCase(skeleton.SkeletonCase):
                 interpreter=sys.executable,
                 path=f"{self.bin}:/usr/bin:/bin",
                 user_settings=str(self.settings_file),
+                warnings=ThreadWarnings(),
             ),
             SignalInterrupts(),
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         return skeleton.Outcome(code, stdout.getvalue(), stderr.getvalue())
 
@@ -205,6 +209,7 @@ class StartWaitReportTests(BackgroundCase):
                 ),
                 SignalInterrupts(),
                 warnings=warnings,
+                attention=NoAttention(),
             )
         codes = [warning["code"] for warning in json.loads(stdout.getvalue())["warnings"]]
         self.assertEqual(codes, ["STORE_LEFTOVER"], msg="in the reply")

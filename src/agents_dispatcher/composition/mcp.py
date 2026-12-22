@@ -68,8 +68,8 @@ def serve_account(
     build_services: Callable[[], Services],
     stderr: TextIO = sys.stderr,
     *,
-    warnings: CallWarnings | None = None,
-    attention: AttentionReader | None = None,
+    warnings: CallWarnings,
+    attention: AttentionReader,
 ) -> int:
     """Serve the real account over standard input and output; return the exit code.
 
@@ -155,8 +155,8 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
     log: McpEventLog,
     shutdown: threading.Event,
     retain: Callable[[], None],
-    warnings: CallWarnings | None = None,
-    attention: AttentionReader | None = None,
+    warnings: CallWarnings,
+    attention: AttentionReader,
 ) -> int:
     """Serve over two descriptors until the input ends or `shutdown` is set."""
     mcp = settings.mcp

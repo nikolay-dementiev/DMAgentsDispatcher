@@ -2,7 +2,7 @@
 
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import partial
 
 from agents_dispatcher.adapters.system.account_settings import AccountSettings
@@ -51,6 +51,7 @@ from agents_dispatcher.application.call_warnings import (
     STORE_LEFTOVER,
     SWEEP_PROBLEM,
     WarningSink,
+    told_and_kept,
 )
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.log_read import LogReading
@@ -175,17 +176,16 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     interpreter: str,
     path: str,
     user_settings: str,
-    warnings: WarningSink | None = None,
+    warnings: WarningSink,
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
-    sink = warnings or ThreadWarnings()
     work_log = work_log_for(settings, caller="cli")
     starter = build_process_starter(settings, work_log)
     store = SqliteRunStore(
         f"{settings.store_path}/{STORE_FILE}",
         epoch_s=time.time,
         busy_s=settings.sqlite_busy_s,
-        warn=_warned(sink, STORE_LEFTOVER),
+        warn=told_and_kept(warnings, STORE_LEFTOVER, write_warning),
     )
     owners = FileRunOwners(f"{settings.store_path}/{CONTROL_DIR}")
     clock = SuspendInclusiveClock()
@@ -213,7 +213,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         run_area=settings.run_area_path,
         containment=cleanup,
         protected=protected,
-        notify=_warned(sink, SWEEP_PROBLEM),
+        notify=told_and_kept(warnings, SWEEP_PROBLEM, write_warning),
         residuals=FileResidualLog(work_log),
         fail_closed=settings.logging_failure_policy == "fail_closed",
         logged=logged,
@@ -234,7 +234,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         amender=JsonReportAmender(),
         events=FileQuarantineLog(work_log),
         epoch_s=time.time,
-        warn=_warned(sink, LOG_LINE_LOST),
+        warn=told_and_kept(warnings, LOG_LINE_LOST, write_warning),
         stamp=iso_utc,
     )
     return Services(
@@ -261,7 +261,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
                 allow_write_tasks=settings.allow_write_tasks,
             ),
             capacities={name: item.capacity for name, item in settings.providers.items()},
-            warnings=sink,
+            warnings=warnings,
             storage=StorageAdmission(
                 OsFreeSpace(), settings.run_area_path, settings.free_floor_bytes
             ),
@@ -297,13 +297,3 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         report=ReadReport(status=status),
         quarantine=quarantine,
     )
-
-
-def _warned(warnings: WarningSink, code: str) -> Callable[[str], None]:
-    """Return a writer that prints a warning and also keeps it for the reply of the call."""
-
-    def warn(message: str) -> None:
-        write_warning(message)
-        warnings.add(code, message)
-
-    return warn

@@ -7,8 +7,9 @@ operation is done, and its answer, such as the id of a started run, must still r
 from collections.abc import Callable
 from typing import Protocol
 
-from agents_dispatcher.application.reply import AttentionItem, Notice
+from agents_dispatcher.application.reply import MAX_WARNING_BYTES, AttentionItem, Notice
 from agents_dispatcher.domain.run import RunId
+from agents_dispatcher.domain.views import bounded_text
 
 ATTENTION_TRUNCATED = "ATTENTION_TRUNCATED"
 ATTENTION_UNAVAILABLE = "ATTENTION_UNAVAILABLE"
@@ -49,7 +50,9 @@ class ReadAttention:
             held, total = runs.held(limit)
         except BaseException as error:  # noqa: BLE001 - an interrupt must not lose the answer
             reason = str(error) or type(error).__name__
-            message = f"what waits for attention could not be read: {reason}"
+            message = bounded_text(
+                f"what waits for attention could not be read: {reason}", MAX_WARNING_BYTES
+            )
             return None, (Notice(ATTENTION_UNAVAILABLE, message),)
         items = tuple(_item(run_id) for run_id in held)
         if total <= len(items):

@@ -19,6 +19,7 @@ from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, VendorWrite
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.account_gates import ProviderAccountGate
 from agents_dispatcher.application.errors import (
@@ -95,6 +96,7 @@ class CompositionCase(unittest.TestCase):
             interpreter=interpreter,
             path=path or str(self.bin),
             user_settings=str(self.home / "settings.toml"),
+            warnings=ThreadWarnings(),
         )
 
     def store(self, settings: Settings) -> SqliteRunStore:

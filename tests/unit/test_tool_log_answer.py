@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
 from agents_dispatcher.application.log_read import ReadLog
 from agents_dispatcher.application.schema_check import check
@@ -14,6 +15,7 @@ from agents_dispatcher.domain.run import RunId
 from agents_dispatcher.interfaces.mcp.framing import encode_frame
 from agents_dispatcher.interfaces.mcp.server import _result_for
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
 from tests.support.reply import success_of
 
 SETTINGS = load_settings(
@@ -68,7 +70,12 @@ class LogToolOverFilesTests(unittest.TestCase):
         )
         book = Book()
         self.endpoint = ServicesToolEndpoint(
-            services=book.services(), wait_max_s=20.0, parse_json=json.loads, log_reading=reading
+            services=book.services(),
+            wait_max_s=20.0,
+            parse_json=json.loads,
+            log_reading=reading,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
 
     def call(self, arguments: dict[str, object]) -> dict[str, object]:

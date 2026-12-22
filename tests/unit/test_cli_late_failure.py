@@ -13,6 +13,7 @@ import unittest
 from dataclasses import replace
 from typing import TextIO
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     InputTooLargeError,
     NoProviderEligibleError,
@@ -42,6 +43,7 @@ from tests.support.cli_book import (
     report_text,
 )
 from tests.support.cli_failure import failure_reply
+from tests.support.quiet import NoAttention
 from tests.support.reply import reply_error, success_reply
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
@@ -274,7 +276,16 @@ class BrokenStreamTests(unittest.TestCase):
 
     def run_with(self, book: Book, stdout: TextIO, stderr: TextIO, argv: list[str] = RUN) -> int:
         """Run a command, `run` by default, on the given streams and return its exit code."""
-        return main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+        return main(
+            argv,
+            stdout,
+            stderr,
+            FixedVersion(),
+            book.services,
+            book.scope,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
+        )
 
     def test_a_failing_stderr_leaves_one_object_on_stdout(self) -> None:
         """The failure cannot be told on stderr; stdout is not printed a second time."""

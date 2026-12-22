@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from agents_dispatcher.application.log_read import LogResult
 from agents_dispatcher.application.quarantine_resolution import STILL_HELD, Resolution
-from agents_dispatcher.application.reply import Answer, Notice
+from agents_dispatcher.application.reply import Answer, Notice, bounded_notices
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.settings_admin import SettingsView
@@ -180,7 +180,7 @@ def stop_answer(receipt: StopReceipt) -> Answer:
 
 def quarantine_answer(resolution: Resolution) -> Answer:
     """Answer a resolution: a run that stays held is pending; else a follow-up problem counts."""
-    warnings = tuple(Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings)
+    warnings = bounded_notices(Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings)
     went_well = resolution.outcome in STILL_HELD or not warnings
     return Answer(quarantine_payload(resolution), went_well, warnings)
 

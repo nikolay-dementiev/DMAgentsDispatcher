@@ -1,5 +1,6 @@
 """What went wrong beside a call and did not stop it, gathered for that call's reply."""
 
+from collections.abc import Callable
 from typing import Protocol
 
 from agents_dispatcher.application.reply import Notice
@@ -27,3 +28,18 @@ class CallWarnings(WarningSink, Protocol):
     def taken(self) -> tuple[Notice, ...]:
         """Return what was kept since `begin`, in the order it came."""
         ...
+
+
+def told_and_kept(
+    sink: WarningSink, code: str, write: Callable[[str], None]
+) -> Callable[[str], None]:
+    """Return a writer that keeps a warning for the reply of the call, then writes it.
+
+    Kept first: standard error that is gone must not also take the warning from the reply.
+    """
+
+    def warn(message: str) -> None:
+        sink.add(code, message)
+        write(message)
+
+    return warn

@@ -19,6 +19,7 @@ from agents_dispatcher.adapters.system.detached_launcher import (
     DetachedSupervisorLauncher,
 )
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import LaunchLostError, StartFailedAfterAcceptError
 from agents_dispatcher.application.ports import AcceptedRun
 from agents_dispatcher.composition.cli import build_services
@@ -139,6 +140,7 @@ class LostRunTests(SupervisorCase):
             interpreter=sys.executable,
             path=f"{self.bin}:/usr/bin:/bin",
             user_settings=str(self.settings_file),
+            warnings=ThreadWarnings(),
         )
         original = DetachedSupervisorLauncher.launch
         cut = TASK[:9]

@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -27,6 +28,7 @@ from tests.support.cli_book import (
     make_status,
     report_text,
 )
+from tests.support.quiet import NoAttention
 from tests.support.reply import error_of, success_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
@@ -51,6 +53,8 @@ def make_endpoint(book: Book) -> ServicesToolEndpoint:
         wait_max_s=WAIT_MAX_S,
         parse_json=json.loads,
         log_reading=book.log_reading,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
     )
 
 

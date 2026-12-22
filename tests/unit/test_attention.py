@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.sqlite_held_runs import SqliteHeldRuns
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.attention import (
     ATTENTION_TRUNCATED,
     ATTENTION_UNAVAILABLE,
@@ -167,6 +168,7 @@ class FrontEndAttentionTests(unittest.TestCase):
             book.services,
             book.scope,
             attention=reading(source),
+            warnings=ThreadWarnings(),
         )
         return code, stdout.getvalue()
 
@@ -212,6 +214,7 @@ class FrontEndAttentionTests(unittest.TestCase):
             parse_json=json.loads,
             log_reading=book.log_reading,
             attention=reading(Held(OTHER)),
+            warnings=ThreadWarnings(),
         )
         outcome = endpoint.call("status", {"run_id": ID}, lambda: False)
         self.assertEqual(outcome.payload["attention"], [ITEM], msg="listed")

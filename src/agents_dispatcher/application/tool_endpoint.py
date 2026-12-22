@@ -44,8 +44,8 @@ class ServicesToolEndpoint:
         wait_max_s: float,
         parse_json: Callable[[str], object],
         log_reading: LogReading,
-        warnings: CallWarnings | None = None,
-        attention: AttentionReader | None = None,
+        warnings: CallWarnings,
+        attention: AttentionReader,
     ) -> None:
         """Keep the use cases, the wait bound, the parser of stored reports and the log reader."""
         self._services = services
@@ -75,11 +75,10 @@ class ServicesToolEndpoint:
         handler = self._handlers.get(name)
         if handler is None:  # the name is foreign text, so no operation is told
             return error_outcome(INVALID_ARGUMENT, f"unknown tool {name!r}")
-        if self._warnings is not None:
-            self._warnings.begin()
+        self._warnings.begin()
         outcome = self._answer(name, handler, arguments, cancelled)
-        told = self._warnings.taken() if self._warnings is not None else ()
-        items, noticed = self._attention.read() if self._attention is not None else (None, ())
+        told = self._warnings.taken()
+        items, noticed = self._attention.read()
         return replace(outcome, operation=name, warnings=(*told, *noticed), attention=items)
 
     def _answer(

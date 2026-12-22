@@ -17,6 +17,7 @@ from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.seatbelt_confinement import MARKER_ENV
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.composition.cli import build_services
 from agents_dispatcher.interfaces.cli.app import main
@@ -24,6 +25,7 @@ from tests.support.cli_failure import failure_of
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import checkout_bytes, git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
 from tests.support.supervisors import wait_for_supervisors
 
@@ -148,8 +150,11 @@ class SkeletonCase(HardTimeoutCase):
                 interpreter=sys.executable,
                 path=f"{self.bin}:/usr/bin:/bin",
                 user_settings=str(self.settings_file),
+                warnings=ThreadWarnings(),
             ),
             SignalInterrupts(),
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         return Outcome(code, stdout.getvalue(), stderr.getvalue())
 

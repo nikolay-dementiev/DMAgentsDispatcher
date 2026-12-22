@@ -4,9 +4,11 @@ The result is a tagged union: the answer of the operation, or an error. A caller
 arrived. `ok` says something else: whether everything went well.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, assert_never
+
+from agents_dispatcher.domain.views import bounded_text
 
 SCHEMA_VERSION = 1
 
@@ -111,6 +113,31 @@ def error_values(error: ReplyError) -> dict[str, object]:
     """Return an error as plain values; `code` and `message` are there whatever its type says."""
     fixed: dict[str, object] = {"code": error.code, "message": error.message}
     return fixed | {key: value for key, value in error.as_dict().items() if key not in fixed}
+
+
+MAX_WARNINGS_PER_CODE = 20
+MAX_WARNING_BYTES = 1024
+WARNINGS_TRUNCATED = "WARNINGS_TRUNCATED"
+
+
+def bounded_notices(notices: Iterable[Notice], rest: str = "") -> tuple[Notice, ...]:
+    """Return the notices a reply can carry: each cut, a flood of one code cut and counted.
+
+    The bound is for each code, so that a flood of one does not hide another. `rest` ends the
+    count and says where the notices left out can be read.
+    """
+    kept: list[Notice] = []
+    seen: dict[str, int] = {}
+    for notice in notices:
+        seen[notice.code] = seen.get(notice.code, 0) + 1
+        if seen[notice.code] <= MAX_WARNINGS_PER_CODE:
+            kept.append(Notice(notice.code, bounded_text(notice.message, MAX_WARNING_BYTES)))
+    for code, count in seen.items():
+        if count > MAX_WARNINGS_PER_CODE:
+            left = count - MAX_WARNINGS_PER_CODE
+            message = f"{left} more {code} warnings are left out{rest}"
+            kept.append(Notice(WARNINGS_TRUNCATED, message))
+    return tuple(kept)
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ import io
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.run_queries import ReportResult
 from agents_dispatcher.domain.run import TerminalReason
 from agents_dispatcher.interfaces.cli.app import main
@@ -20,6 +21,7 @@ from tests.support.cli_book import (
     ended,
     make_report,
 )
+from tests.support.quiet import NoAttention
 from tests.support.reply import reply_error, reply_success
 from tests.support.run_spies import RUN_ID
 
@@ -31,7 +33,16 @@ DAMAGED = ("[1, 2]", "not json at all", '"a string"', "null", "")
 def run_command(argv: list[str], book: Book) -> tuple[int, str, str]:
     """Run a command against the fakes and return its exit code, stdout and stderr."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FixedVersion(),
+        book.services,
+        book.scope,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     return code, stdout.getvalue(), stderr.getvalue()
 
 

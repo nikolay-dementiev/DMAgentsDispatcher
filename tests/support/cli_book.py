@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from types import TracebackType
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import StartFailedAfterAcceptError
 from agents_dispatcher.application.log_read import LogAnswer, LogResult, Problems
 from agents_dispatcher.application.quarantine_resolution import Resolution
@@ -36,6 +37,7 @@ from agents_dispatcher.interfaces.cli.app import main
 from agents_dispatcher.interfaces.cli.services import InterruptFlag
 from tests.support.cli_exit_check import assert_listed
 from tests.support.cli_schema_check import assert_conforms
+from tests.support.quiet import NoAttention
 from tests.support.routing import ROUTING
 from tests.support.run_spies import BASE, RUN_ID
 
@@ -508,6 +510,8 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         run_listing=book.listing,
         log_reading=book.reader,
         actions=book.actions,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
     )
     assert_listed(argv, code)
     assert_conforms(argv, stdout.getvalue())

@@ -14,6 +14,7 @@ from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Book, FakeStatus, FixedVersion
+from tests.support.quiet import NoAttention
 from tests.support.run_spies import RUN_ID
 
 ID = RUN_ID.value
@@ -65,6 +66,7 @@ class CommandWarningTests(unittest.TestCase):
             book.services,
             book.scope,
             warnings=warnings,
+            attention=NoAttention(),
         )
         document = json.loads(stdout.getvalue())
         self.assertEqual(code, 0, msg="unchanged")
@@ -92,6 +94,7 @@ class ToolWarningTests(unittest.TestCase):
             parse_json=json.loads,
             log_reading=book.log_reading,
             warnings=warnings,
+            attention=NoAttention(),
         )
         answers: dict[str, object] = {}
 

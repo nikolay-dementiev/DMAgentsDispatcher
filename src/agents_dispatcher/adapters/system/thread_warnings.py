@@ -2,7 +2,7 @@
 
 import threading
 
-from agents_dispatcher.application.reply import Notice
+from agents_dispatcher.application.reply import Notice, bounded_notices
 
 
 class ThreadWarnings:
@@ -28,4 +28,5 @@ class ThreadWarnings:
 
     def taken(self) -> tuple[Notice, ...]:
         """Return the warnings of this thread's call."""
-        return tuple(getattr(self._local, "kept", ()))
+        kept: list[Notice] = getattr(self._local, "kept", [])
+        return bounded_notices(kept, "; standard error has them all")

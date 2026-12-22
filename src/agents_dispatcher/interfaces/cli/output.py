@@ -31,8 +31,8 @@ class Output:
         *,
         text: bool = False,
         operation: str | None = None,
-        warnings: CallWarnings | None = None,
-        attention: AttentionReader | None = None,
+        warnings: CallWarnings | None,
+        attention: AttentionReader | None,
     ) -> None:
         """Keep the stream, the format and the operation the replies are about."""
         self._stream = stream

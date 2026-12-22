@@ -8,12 +8,14 @@ import io
 import re
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application import tool_schemas
 from agents_dispatcher.domain import routing, run
 from agents_dispatcher.domain.run import MAX_MEMORY_BYTES, RunId, TaskSpec
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Book, FixedVersion
 from tests.support.cli_failure import failure_of
+from tests.support.quiet import NoAttention
 
 RUN_ID_SCHEMA_TODAY = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 NAME_SCHEMA_TODAY = "^[a-z][a-z0-9-]{0,31}$"
@@ -126,7 +128,16 @@ class MemoryBoundTests(unittest.TestCase):
                 argv = [command, "--repo", "r", "--task", "t", "--memory-bytes", str(2**63)]
                 if command == "start":
                     argv += ["--provider", "codex"]
-                code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+                code = main(
+                    argv,
+                    stdout,
+                    stderr,
+                    FixedVersion(),
+                    book.services,
+                    book.scope,
+                    warnings=ThreadWarnings(),
+                    attention=NoAttention(),
+                )
                 self.assertEqual(code, 2, msg="invalid input")
                 self.assertEqual(
                     failure_of(stdout.getvalue())["code"], "INVALID_ARGUMENT", msg="the code"

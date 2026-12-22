@@ -7,6 +7,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
@@ -26,6 +27,7 @@ from tests.support.cli_book import (
     make_status,
     report_text,
 )
+from tests.support.quiet import NoAttention
 from tests.support.run_spies import RUN_ID
 
 if TYPE_CHECKING:
@@ -197,7 +199,16 @@ class OkTests(unittest.TestCase):
 def printed_without_checks(argv: list[str], book: Book) -> tuple[int, dict[str, Any]]:
     """Run a command whose answer no schema accepts, as a damaged stored report is."""
     stdout = io.StringIO()
-    code = main(argv, stdout, io.StringIO(), FixedVersion(), book.services, book.scope)
+    code = main(
+        argv,
+        stdout,
+        io.StringIO(),
+        FixedVersion(),
+        book.services,
+        book.scope,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     return code, json.loads(stdout.getvalue())
 
 

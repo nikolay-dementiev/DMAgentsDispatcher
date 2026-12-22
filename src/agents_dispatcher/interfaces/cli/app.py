@@ -336,7 +336,7 @@ def _parse(
         stdout.write(request.parser.format_help())
         return EXIT_OK
     except _InvalidInputError as error:
-        output = Output(stdout, operation=_recognised(parser, argv))
+        output = Output(stdout, operation=_recognised(parser, argv), warnings=None, attention=None)
         return _refuse(output, stderr, refusal(str(error)), usage=error.usage)
     if extras:
         message = f"unrecognized arguments: {' '.join(extras)}"
@@ -344,6 +344,8 @@ def _parse(
             stdout,
             text=getattr(arguments, "format", JSON) == TEXT,
             operation=_recognised(parser, argv),
+            warnings=None,
+            attention=None,
         )
         return _refuse(output, stderr, refusal(message), usage=_usage_of(parser, arguments))
     return arguments
@@ -364,7 +366,7 @@ def _help(
     if path not in parsers:
         message = f"unknown command to show help for: {' '.join(path)}"
         return _refuse(
-            Output(stdout, operation="help"),
+            Output(stdout, operation="help", warnings=None, attention=None),
             stderr,
             refusal(message),
             usage=parsers[("help",)].format_usage(),
@@ -398,8 +400,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     run_listing: RunListingFactory | None = None,
     log_reading: LogReadingFactory | None = None,
     actions: ActionLog | None = None,
-    warnings: CallWarnings | None = None,
-    attention: AttentionReader | None = None,
+    warnings: CallWarnings,
+    attention: AttentionReader,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -411,8 +413,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if isinstance(parsed, int):
         return parsed
     arguments = parsed
-    if warnings is not None:
-        warnings.begin()
+    warnings.begin()
     early = _answer_without_a_command(arguments, parser, version_source, stdout, stderr)
     if early is not None:
         return early
@@ -654,13 +655,17 @@ def _mcp(
     """Hand over to the MCP server; it builds its own services and reads its settings once."""
     if arguments.mcp_command != "serve":
         return _refuse(
-            Output(stdout, operation="mcp"),
+            Output(stdout, operation="mcp", warnings=None, attention=None),
             stderr,
             refusal("mcp needs a subcommand: serve"),
             usage=usage,
         )
     if serve_mcp is None:
-        return _refuse(Output(stdout, operation="mcp.serve"), stderr, MCP_UNAVAILABLE)
+        return _refuse(
+            Output(stdout, operation="mcp.serve", warnings=None, attention=None),
+            stderr,
+            MCP_UNAVAILABLE,
+        )
     return _guarded(serve_mcp, stderr, None)
 
 
@@ -678,14 +683,19 @@ def _answer_without_a_command(
     if arguments.version:
         version = version_source.installed_version()
         if version is None:
-            return _refuse(Output(stdout), stderr, VERSION_UNKNOWN)
+            return _refuse(Output(stdout, warnings=None, attention=None), stderr, VERSION_UNKNOWN)
         stdout.write(f"{PROGRAM} {version}\n")
         return EXIT_OK
     if arguments.command == "help":
         return _help(arguments, parser, stdout, stderr)
     if arguments.command is None:
         failure = refusal("nothing to do; try --help")
-        return _refuse(Output(stdout), stderr, failure, usage=parser.format_usage())
+        return _refuse(
+            Output(stdout, warnings=None, attention=None),
+            stderr,
+            failure,
+            usage=parser.format_usage(),
+        )
     return None
 
 

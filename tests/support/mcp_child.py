@@ -14,6 +14,7 @@ from collections.abc import Callable
 from agents_dispatcher.adapters.system.decision_log import FileMcpLog
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals, claim_stdio
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.run_queries import WaitResult
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.composition.mcp import serve
@@ -26,6 +27,7 @@ from tests.support.cli_book import (
     make_status,
     make_summary,
 )
+from tests.support.quiet import NoAttention
 from tests.support.work_log import make_work_log
 
 CONCURRENT_START = threading.Barrier(2, timeout=10)
@@ -107,6 +109,8 @@ def main() -> int:
             log=FileMcpLog(make_work_log(log_directory), _warn),
             shutdown=shutdown,
             retain=lambda: None,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
 
 

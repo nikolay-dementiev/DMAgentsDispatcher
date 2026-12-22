@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import UnknownRunError
 from agents_dispatcher.application.log_read import LogUnreadableError
 from agents_dispatcher.application.public_views import log_payload
@@ -10,6 +11,7 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
 from tests.support.reply import error_of, success_of
 from tests.support.run_spies import RUN_ID
 
@@ -32,6 +34,8 @@ class LogToolTests(unittest.TestCase):
             wait_max_s=20.0,
             parse_json=json.loads,
             log_reading=self.book.log_reading,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
 
     def call(self, arguments: object, cancelled: object = never) -> ToolOutcome:

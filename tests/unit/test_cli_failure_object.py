@@ -9,6 +9,7 @@ import io
 import unittest
 from dataclasses import dataclass
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     LaunchLostError,
     QuarantineStateError,
@@ -34,6 +35,7 @@ from tests.support.cli_book import (
     FixedVersion,
 )
 from tests.support.cli_failure import failure_of, failure_reply
+from tests.support.quiet import NoAttention
 from tests.support.reply import reply_error
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_failures import TABLE
@@ -194,7 +196,16 @@ class FailureObjectTests(unittest.TestCase):
                 book = Book()
                 stdout, stderr = io.StringIO(), io.StringIO()
                 version = FixedVersion() if known else NoVersion()
-                result = main(argv, stdout, stderr, version, book.services, book.scope)
+                result = main(
+                    argv,
+                    stdout,
+                    stderr,
+                    version,
+                    book.services,
+                    book.scope,
+                    warnings=ThreadWarnings(),
+                    attention=NoAttention(),
+                )
                 self.assertEqual(result, exit_code, msg="the exit code is unchanged")
                 self.assertEqual(
                     stdout.getvalue(),
@@ -218,7 +229,16 @@ class Result:
 def run_command(argv: list[str], book: Book) -> Result:
     """Run a command against the fakes without the catalogue check: any exit code may come out."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FixedVersion(),
+        book.services,
+        book.scope,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     return Result(code, stdout.getvalue(), stderr.getvalue())
 
 
@@ -330,6 +350,8 @@ class ServeTests(unittest.TestCase):
             book.services,
             book.scope,
             serve_mcp=serve,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         self.assertEqual(code, 1, msg="a failure")
         self.assertEqual(stdout.getvalue(), "protocol bytes", msg="no object after the protocol")
