@@ -17,6 +17,7 @@ from agents_dispatcher.application.run_queries import ReportResult
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.application.tool_schemas import tool_definitions
 from agents_dispatcher.domain.routing import Recommendation, Rejected, TaskMode
 from agents_dispatcher.domain.run import RunState, TerminalReason
 from tests.support.cli_book import (
@@ -452,6 +453,17 @@ class ReviewFindingsTests(unittest.TestCase):
             outcome = rig.call("route", {"repo": "/r", "task": "t", "hard_s": value})
             self.assertEqual(error_code(outcome), "INVALID_ARGUMENT", msg=f"{value!r:.20}")
         self.assertEqual(rig.book.start.specs, [], msg="nothing started")
+
+
+class ReplyDescriptionTests(unittest.TestCase):
+    """The tools whose reply can work and still not be ok say how to read that."""
+
+    def test_wait_and_report_explain_the_result_case_and_ok(self) -> None:
+        """A caller that reads only `isError` must not miss a failed run."""
+        by_name = {str(tool["name"]): str(tool["description"]) for tool in tool_definitions(20.0)}
+        for name in ("wait", "report"):
+            for phrase in ("result.success", "ok false", "failed run"):
+                self.assertIn(phrase, by_name[name], msg=f"{name}: {phrase}")
 
 
 if __name__ == "__main__":

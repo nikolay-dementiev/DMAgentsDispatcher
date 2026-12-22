@@ -48,6 +48,38 @@ class ReadmeTests(unittest.TestCase):
         for phrase in ("temporary area", "write_roots"):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_the_reply_envelope_is_documented(self) -> None:
+        """Its members, both axes with the example, the version rule, warnings and attention."""
+        for phrase in (
+            "### The reply",
+            '"schema_version": 1',
+            '"ok": false',
+            '"success"',
+            '"completion"',
+            "`report` of a run that did not complete",
+            "`schema_version` rises",
+            "A client ignores",
+            "RUN_WITHOUT_REASON",
+            "QUARANTINE_FOLLOW_UP",
+            "LOG_INCOMPLETE",
+            "STORE_LEFTOVER",
+            "SWEEP_PROBLEM",
+            "LOG_LINE_LOST",
+            "WARNINGS_TRUNCATED",
+            "ATTENTION_TRUNCATED",
+            "ATTENTION_UNAVAILABLE",
+            "RUN_QUARANTINED",
+            "public.attention_max_items",
+            "public.attention_busy_s",
+            "`mcp serve` prints that one on standard error only",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+
+    def test_nothing_describes_the_shape_before_the_envelope(self) -> None:
+        """No reply has a top-level `error` member or a `result` that is a word."""
+        for stale in ('"result": "PENDING"', '"result": "READY"', '{"error": {'):
+            self.assertNotIn(stale, self.text, msg=stale)
+
     def test_reading_the_work_log_is_documented(self) -> None:
         """The command, its bounds, what it tells instead of hiding, and the level in lower case."""
         for phrase in (
