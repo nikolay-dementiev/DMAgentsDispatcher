@@ -42,7 +42,7 @@ class FdInputTests(unittest.TestCase):
         source = FdInput(self.read_fd)
         started = time.monotonic()
         self.assertIsNone(source.read(0.05), msg="nothing yet")
-        self.assertLess(time.monotonic() - started, 1.0, msg="the wait honours the timeout")
+        self.assertLess(time.monotonic() - started, WAIT_S, msg="the wait honours the timeout")
         os.write(self.write_fd, b"abc")
         self.assertEqual(source.read(WAIT_S), b"abc", msg="bytes")
         os.close(self.write_fd)

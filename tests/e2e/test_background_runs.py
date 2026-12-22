@@ -88,6 +88,22 @@ class BackgroundCase(skeleton.SkeletonCase):
         """Install a fake claude with this body."""
         FakeExecutable("claude", skeleton.VERSION_GUARD + body, skeleton.SPEC).write_to(self.bin)
 
+    def install_held_worker(self) -> None:
+        """Install a worker that ends only after `release`, so no load can end it too early."""
+        gate = self.root / "release-the-worker"
+        self.install(
+            "waited=0\n"
+            f"while [ ! -e '{gate}' ]; do\n"
+            "  waited=$((waited+1)); [ $waited -gt 600 ] && exit 9\n"
+            "  /bin/sleep 0.1\n"
+            "done\n"
+            "printf '%s\\n' x > done.txt\n" + skeleton.success_json("held and done")
+        )
+
+    def release(self) -> None:
+        """Let the held worker end."""
+        (self.root / "release-the-worker").touch()
+
     def cli(self, *argv: str) -> skeleton.Outcome:
         """Run one command in this process against the temporary account."""
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -151,11 +167,12 @@ class StartWaitReportTests(BackgroundCase):
 
     def test_start_returns_at_once_and_wait_and_report_follow_the_run(self) -> None:
         """`start` does not wait for the worker; `wait` ends with the run; `report` prints it."""
-        self.install(SLOW)
-        began = time.monotonic()
+        self.install_held_worker()
         run_id = self.start()
-        self.assertLess(time.monotonic() - began, 2.5, msg="start came back before the worker")
-        self.assertEqual(self.cli("report", run_id).code, 3, msg="an unfinished run is pending")
+        self.assertEqual(
+            self.cli("report", run_id).code, 3, msg="start did not wait for the worker"
+        )
+        self.release()
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
         self.assertEqual(reply_success(waited.stdout)["completion"], "READY", msg="ready")

@@ -5,6 +5,7 @@ supervisor is a real detached process and the command line is the second front e
 """
 
 import json
+import queue
 import tempfile
 import time
 import unittest
@@ -17,6 +18,7 @@ from tests.support.reply import reply_success, success_of
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 EXIT_COMPLETED = 0
 BOUND_MARGIN_S = 5.0
+ANSWER_SILENCE_S = 3.0
 
 
 class RealServerCase(BackgroundCase):
@@ -81,7 +83,7 @@ class RealRunTests(RealServerCase):
 
     def test_cancelling_a_wait_ends_the_wait_and_the_run_continues_to_its_end(self) -> None:
         """The client gives up waiting; the run does not."""
-        self.install(SLOW)
+        self.install_held_worker()
         server = self.serve()
         run_id = self.route(server)
         server.send(call(2, "wait", {"run_id": run_id, "timeout_s": 20}))
@@ -96,7 +98,14 @@ class RealRunTests(RealServerCase):
             [],
             msg="the cancelled wait is never answered",
         )
+        self.release()
         self.assert_run_completes_and_is_reportable(run_id)
+        # A wait that went on would answer within one look after the run ended.
+        with self.assertRaises(queue.Empty, msg="nor once the run has ended"):
+            server.receive(timeout_s=ANSWER_SILENCE_S)
+        self.assertEqual(
+            [raw for raw in server.raw if b'"id":2' in raw], [], msg="nor when its own time ran out"
+        )
 
     def test_end_of_input_with_an_active_run_exits_within_the_bound_and_the_run_completes(
         self,

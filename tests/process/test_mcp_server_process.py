@@ -18,7 +18,10 @@ from tests.support.run_spies import RUN_ID
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN = RUN_ID.value
-WAIT_S = 20.0
+# Only a hang reaches it. A `route` answer contains a login check of up to
+# `inspector.timeout_s` = 20 s for the one provider these tests enable, then git and the wait for
+# the supervisor's claim; so 20 s was no larger than one of its own steps.
+WAIT_S = 60.0
 INIT = {
     "jsonrpc": "2.0",
     "id": "init",
