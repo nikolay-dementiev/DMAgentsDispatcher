@@ -191,6 +191,7 @@ class ReadmeTests(unittest.TestCase):
             "resources.capture.output_bytes",
             "storage.free_floor_bytes",
             "RESOURCE_OBSERVATION_LOST",
+            "launcher process",
             "no kqueue",
             "Git objects",
             "zombie",

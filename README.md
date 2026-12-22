@@ -499,7 +499,9 @@ An enforced limit stops the offending call at once. A monitored limit is read at
 (`process.observation.*`, `resources.walk.*`), so a burst between two looks can pass it before
 the run is stopped; the run then ends with exit code 16 and the setting named in its report.
 When a look cannot be completed within its maximum age the run is stopped with the problem
-`RESOURCE_OBSERVATION_LOST`. `watchdog.scan_s` is how often the watch loop wakes; the process
+`RESOURCE_OBSERVATION_LOST`. The same problem ends a run whose launcher process, which starts
+the worker and reports how it ended, is gone before that report: the run's processes are stopped
+and it ends with exit code 10. `watchdog.scan_s` is how often the watch loop wakes; the process
 look has its own interval and runs only when the loop is awake.
 
 Known gaps, stated as residual risk: descendants are found by polling the process table, with
