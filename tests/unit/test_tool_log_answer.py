@@ -63,7 +63,7 @@ class FullWarnings(ThreadWarnings):
         super().begin()
         for code in ("STORE_LEFTOVER", "SWEEP_PROBLEM", "LOG_LINE_LOST"):
             for _ in range(30):
-                self.add(code, '"\\' * 1000)
+                self.add(code, '"\\' * 5000)
 
 
 class FullAttention:
