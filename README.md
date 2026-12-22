@@ -596,6 +596,7 @@ uv sync --locked
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
+uv build
 uv run --locked python -W error -m unittest discover -s tests -t . -v
 ```
 
