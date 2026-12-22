@@ -99,6 +99,7 @@ class EveryCommandTests(unittest.TestCase):
             (["start", "--task", "x"], "start"),
             (["quarantine", "resolve"], "quarantine.resolve"),
             (["list", "--nothing"], "list"),
+            (["start", "--repo", ".", "--task", "x", "--bogus"], "route"),
             (["no-such-command"], None),
         )
         for argv, operation in cases:
