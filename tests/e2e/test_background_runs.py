@@ -16,6 +16,7 @@ from collections.abc import Callable
 from contextlib import redirect_stderr
 from pathlib import Path
 
+from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
@@ -25,6 +26,7 @@ from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.support.fake_executable import FakeExecutable
 from tests.support.git_repo import git, make_repo
+from tests.support.narrow import present
 from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
 
@@ -315,6 +317,25 @@ class SurvivalTests(BackgroundCase):
         self.release()
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
+
+    def test_a_killed_launcher_ends_the_run_as_failed_and_leaves_no_worker(self) -> None:
+        """The supervisor lives on: it ends the worker itself and names what it lost."""
+        self.install_held_worker()
+        run_id = self.start()
+        rid = self.running(run_id)
+        # The run is RUNNING before the supervisor has stored the launcher's group.
+        self.until(lambda: self.store().get(rid).pgid is not None, "the launcher to be stored")
+        launcher = present(self.store().get(rid).pgid)
+        table = LibprocProcessTable()
+        # The worker is in the launcher's group; a system shell hides the run marker from us.
+        self.until(lambda: len(table.group_members(launcher)) > 1, "the worker to be there")
+        os.kill(launcher, signal.SIGKILL)
+        waited = self.cli("wait", run_id)
+        self.assertEqual(waited.code, 10, msg=f"failed, not never started: {waited.stderr}")
+        report = reply_success(self.cli("report", run_id).stdout)
+        self.assertEqual(report["problem"], "RESOURCE_OBSERVATION_LOST", msg="the code")
+        self.assertIn("launcher", " ".join(report["notes"]), msg="the note names what was lost")
+        self.assertEqual(table.group_members(launcher), [], msg="no worker process is left")
 
     def test_a_killed_supervisor_is_noticed_by_wait_and_its_worker_is_stopped(self) -> None:
         """SIGKILL of the supervisor: the run ends ORPHANED (14) and nothing stays running."""

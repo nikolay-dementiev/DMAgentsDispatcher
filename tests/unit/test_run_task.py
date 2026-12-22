@@ -350,6 +350,24 @@ class FailurePathTests(unittest.TestCase):
         )
         self.assertEqual(report.problem, "RESOURCE_OBSERVATION_LOST", msg="and as a code")
 
+    def test_a_lost_view_with_a_leftover_process_holds_the_run_and_seals_nothing(self) -> None:
+        """A lost launcher whose worker cannot be ended: quarantine, and the sandbox stays."""
+        rig = make_rig()
+        rig.confinement.outcome = ExecutionOutcome(
+            exit_status=None,
+            stdout="",
+            observation_lost="the launcher is gone",
+            survivors=("pid 9",),
+            unresolved=(LEFTOVER,),
+        )
+        report = rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+        self.assertEqual(report.state, RunState.QUARANTINED, msg="the run is held back")
+        self.assertIn(
+            "RESOURCE_OBSERVATION_LOST: the launcher is gone", report.notes, msg="the loss is named"
+        )
+        self.assertNotIn("workspace.seal", rig.journal.events, msg="nothing is sealed")
+        self.assertEqual(rig.workspace.keep_sandbox_calls, [True], msg="sandbox kept")
+
     def test_unreadable_processes_are_named_in_a_note_and_the_run_is_not_failed(self) -> None:
         """A denied path read is evidence the owner may want; it is not a failure of the run."""
         rig = make_rig()
