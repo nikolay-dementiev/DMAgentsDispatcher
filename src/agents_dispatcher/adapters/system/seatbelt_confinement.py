@@ -28,6 +28,7 @@ from agents_dispatcher.adapters.system.seatbelt_profile import (
     render_profile,
 )
 from agents_dispatcher.application.containment import (
+    CleanupResult,
     CleanupVerdict,
     ContainmentCleanup,
     RunObserver,
@@ -63,6 +64,7 @@ MARKER_ENV = "AGENTSD_RUN_ID"
 PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 SHIM_EXIT_MARGIN_S = 2.0
+LAUNCHER_LOST = "the launcher of the worker ended without reporting how the worker ended"
 CAPTURED_LOGS = ("stdout.txt", "stderr.txt")
 TAIL_CHUNK_BYTES = 1_048_576  # one look at the output of the worker reads at most this much
 STARTED_PREFIX = "STARTED "
@@ -216,27 +218,38 @@ class SeatbeltConfinement:
         before_start = time.time()
         launched = self._start_shim(command, workspace, egress, logs, marker, mode)
         shim = launched.shim
-        facts = self._facts(shim.pid, before_start, marker, workspace)
+        try:
+            facts = self._facts(shim.pid, before_start, marker, workspace)
+        except BaseException:
+            self._stop(launched, logs)  # without the facts there is no sweep, only the group's end
+            raise
         observer = RunObserver(self._census, self._clock, self._config.observation, facts)
         disk = DiskWatch(self._disk_walk, self._clock, self._config.walk, facts.roots)
-        disk.start()
         tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
         end = _WatchEnd()  # replaced when the watch ends; an error leaves it as it is
+        gone: _LauncherGoneError | None = None
         try:
-            on_started(self._shim_identity(shim.pid, logs))
-            end = self._watch(
-                shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
-            )
-        finally:
-            disk.stop()
-            self._stop(launched, logs)
-            self._follow(tail, logs, everything=True)
-            self._worker_ended(launched.worker, end, logs)
-        cleanup = ContainmentCleanup(
-            self._census, self._signaller, self._sleeper, self._config.observation, self._observer
-        )
-        result = cleanup.run(replace(facts, remembered=observer.remembered))
-        self._note_cleanup_faults(logs, result.log_faults)
+            try:
+                disk.start()
+                on_started(self._shim_identity(shim.pid, logs))
+                end = self._watch(
+                    shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
+                )
+            except _LauncherGoneError as error:
+                gone = error  # judged below, by what the sweep finds
+            finally:
+                disk.stop()
+                self._stop(launched, logs)
+                self._follow(tail, logs, everything=True)
+                self._worker_ended(launched.worker, end, logs)
+        except BaseException:
+            self._sweep_after_failure(facts, observer, logs)
+            raise
+        result = self._sweep(facts, observer, logs)
+        if gone is not None:
+            if launched.worker.started_at is None and not (result.killed or result.survivors):
+                raise gone  # no report and no process of the run: nothing was started
+            end = _WatchEnd(observation_lost=LAUNCHER_LOST)
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
@@ -254,6 +267,26 @@ class SeatbeltConfinement:
             cleanup_uncertain=result.verdict is CleanupVerdict.CLEANUP_UNCERTAIN,
             unreadable=tuple(f"pid {key.pid}" for key in result.unreadable),
         )
+
+    def _sweep(self, facts: RunFacts, observer: RunObserver, logs: Path) -> CleanupResult:
+        """End every process of the run that is still there and note what could not be recorded."""
+        cleanup = ContainmentCleanup(
+            self._census, self._signaller, self._sleeper, self._config.observation, self._observer
+        )
+        result = cleanup.run(replace(facts, remembered=observer.remembered))
+        self._note_cleanup_faults(logs, result.log_faults)
+        return result
+
+    def _sweep_after_failure(self, facts: RunFacts, observer: RunObserver, logs: Path) -> None:
+        """Sweep a run that is ending with an error; nothing here may replace that error."""
+        try:
+            result = self._sweep(facts, observer, logs)
+        except Exception as error:  # noqa: BLE001 - the first error reaches the caller
+            _note(logs, f"the cleanup of a failed run did not finish: {error!r}\n")
+            return
+        if result.unresolved():
+            left = ", ".join(f"pid {item.pid}" for item in result.unresolved())
+            _note(logs, f"the cleanup of a failed run left processes unresolved: {left}\n")
 
     def _shim_identity(self, shim_pid: int, logs: Path) -> ProcessIdentity:
         """Name the shim's group and start time; an unreadable start time is None and noted."""
@@ -462,7 +495,7 @@ class SeatbeltConfinement:
             text = line.strip()
             if not text:
                 message = "the launcher shim ended without reporting"
-                raise LaunchError(message)
+                raise _LauncherGoneError(message)
             if text.startswith(FAILED_PREFIX):
                 raise LaunchError(text.removeprefix(FAILED_PREFIX))
             if text.startswith(STARTED_PREFIX):
@@ -590,6 +623,10 @@ class SeatbeltConfinement:
             )
         except (WorkLogError, ValueError) as error:
             _note(logs, f"a look at the process table could not be recorded: {error}\n")
+
+
+class _LauncherGoneError(LaunchError):
+    """The launcher's reports ended before the end of the worker was among them."""
 
 
 def _note(logs: Path, text: str) -> None:
