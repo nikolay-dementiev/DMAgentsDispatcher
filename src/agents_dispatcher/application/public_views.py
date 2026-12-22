@@ -154,7 +154,6 @@ def _listed_run(run: ListedRun, format_time: Callable[[float], str]) -> dict[str
 # made of it, so it cannot contradict the exit code the command line takes from the same result.
 
 RUN_WITHOUT_REASON = "RUN_WITHOUT_REASON"
-QUARANTINE_FOLLOW_UP = "QUARANTINE_FOLLOW_UP"
 LOG_INCOMPLETE = "LOG_INCOMPLETE"
 
 
@@ -180,10 +179,7 @@ def stop_answer(receipt: StopReceipt) -> Answer:
 
 def quarantine_answer(resolution: Resolution) -> Answer:
     """Answer a resolution: a run that stays held is pending; else a follow-up problem counts."""
-    warnings = bounded_notices(
-        (Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings),
-        "; standard error has them all",
-    )
+    warnings = bounded_notices(resolution.warnings, "; standard error has them all")
     went_well = resolution.outcome in STILL_HELD or not warnings
     return Answer(quarantine_payload(resolution), went_well, warnings)
 

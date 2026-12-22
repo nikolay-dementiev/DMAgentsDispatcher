@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Protocol
 
+from agents_dispatcher.application.call_warnings import LOG_LINE_LOST
 from agents_dispatcher.application.cleanup_notes import unreadable_notes
 from agents_dispatcher.application.errors import (
     DecisionLogError,
@@ -30,6 +31,7 @@ from agents_dispatcher.application.ports import (
     RunSweeper,
     SealedResult,
 )
+from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunId, RunState, Survivor, TerminalReason
 
@@ -57,11 +59,11 @@ class Resolution:
     run_id: RunId
     outcome: ResolutionOutcome
     survivors: tuple[Survivor, ...] = ()
-    warnings: tuple[str, ...] = ()
+    warnings: tuple[Notice, ...] = ()
 
 
-# A follow-up problem that begins so is a line the quarantine log did not take.
-LOST_LINE = "the quarantine log could not be written: "
+# What went wrong in a resolution beside a lost line of the quarantine log.
+QUARANTINE_FOLLOW_UP = "QUARANTINE_FOLLOW_UP"
 
 
 class ResolveQuarantine:
@@ -144,17 +146,17 @@ class ResolveQuarantine:
                     f"{self._stamp(self._epoch_s())} QUARANTINE_RECHECK_FAILED "
                     f"run={run_id.value} error={error}"
                 ):
-                    self._warn(warning)
+                    self._warn(warning.message)
         return results
 
-    def _tell(self, run_id: RunId, warnings: tuple[str, ...]) -> None:
+    def _tell(self, run_id: RunId, warnings: tuple[Notice, ...]) -> None:
         """Tell what followed a look nobody asked for, so each says which run it is about."""
         for warning in warnings:
-            if warning.startswith(LOST_LINE):
-                self._warn(warning)
+            text = warning.message
+            if warning.code == LOG_LINE_LOST:
+                self._warn(text)
                 continue
-            named = run_id.value in warning
-            self._follow_up(warning if named else f"run {run_id.value}: {warning}")
+            self._follow_up(text if run_id.value in text else f"run {run_id.value}: {text}")
 
     def _log_unreadable(self, run: HeldRun, names: tuple[str, ...]) -> None:
         """Write the unreadable processes of a look to the log; a lost line is only a warning."""
@@ -162,14 +164,14 @@ class ResolveQuarantine:
             for warning in self._log(
                 f"{self._stamp(self._epoch_s())} UNREADABLE_RESIDUAL run={run.run_id.value} {name}"
             ):
-                self._warn(warning)
+                self._warn(warning.message)
 
-    def _log(self, line: str) -> tuple[str, ...]:
+    def _log(self, line: str) -> tuple[Notice, ...]:
         """Write one log line; a log that cannot be written is a warning, never a failure."""
         try:
             self._events.record(line)
         except DecisionLogError as error:
-            return (f"{LOST_LINE}{error}",)
+            return (Notice(LOG_LINE_LOST, f"the quarantine log could not be written: {error}"),)
         return ()
 
     def _require(self, run_id: RunId) -> HeldRun:
@@ -196,13 +198,13 @@ class ResolveQuarantine:
                 run.run_id,
                 ResolutionOutcome.STILL_QUARANTINED,
                 found.survivors,
-                warnings=found.notes,
+                warnings=_follow_ups(found.notes),
             )
         if found.residual:
             return Resolution(
                 run.run_id,
                 ResolutionOutcome.STILL_QUARANTINED,
-                warnings=(*found.notes, _held_folder(run, found.residual)),
+                warnings=_follow_ups((*found.notes, _held_folder(run, found.residual))),
             )
         kept = self._kept(run.run_id)
         self._log_unreadable(run, found.unreadable)
@@ -231,7 +233,7 @@ class ResolveQuarantine:
         )
         self._ledger.settle(run.run_id, record, verified_at=now)
         warnings = (
-            *found.notes,
+            *_follow_ups(found.notes),
             *self._log(f"{self._stamp(now)} QUARANTINE_SETTLED run={run.run_id.value}"),
             *self._remove(run),
         )
@@ -245,34 +247,37 @@ class ResolveQuarantine:
                 run.run_id,
                 ResolutionOutcome.STILL_UNVERIFIED,
                 found.survivors,
-                warnings=found.notes,
+                warnings=_follow_ups(found.notes),
             )
         if found.residual:
             return Resolution(
                 run.run_id,
                 ResolutionOutcome.STILL_UNVERIFIED,
-                warnings=(*found.notes, _held_folder(run, found.residual)),
+                warnings=_follow_ups((*found.notes, _held_folder(run, found.residual))),
             )
         self._log_unreadable(run, found.unreadable)
         removal = self._remove(run)
         if removal:
             return Resolution(
-                run.run_id, ResolutionOutcome.STILL_UNVERIFIED, warnings=(*found.notes, *removal)
+                run.run_id,
+                ResolutionOutcome.STILL_UNVERIFIED,
+                warnings=(*_follow_ups(found.notes), *removal),
             )
         now = self._epoch_s()
         self._ledger.mark_verified(run.run_id, verified_at=now)
         warnings = (
-            *found.notes,
+            *_follow_ups(found.notes),
             *self._log(f"{self._stamp(now)} QUARANTINE_VERIFIED run={run.run_id.value}"),
         )
         return Resolution(run.run_id, ResolutionOutcome.VERIFIED, warnings=warnings)
 
-    def _remove(self, run: HeldRun) -> tuple[str, ...]:
+    def _remove(self, run: HeldRun) -> tuple[Notice, ...]:
         """Remove the sandbox; the run is already over, so a failure is only reported."""
         try:
             self._workspace.remove(run)
         except (OSError, WorkspaceError) as error:
-            return (f"the sandbox of run {run.run_id.value} could not be removed: {error}",)
+            message = f"the sandbox of run {run.run_id.value} could not be removed: {error}"
+            return (Notice(QUARANTINE_FOLLOW_UP, message),)
         return ()
 
 
@@ -301,6 +306,11 @@ class SweepAndRecheck:
         closed = self._sweeper.sweep()
         self._rechecker.recheck_all()
         return closed
+
+
+def _follow_ups(texts: tuple[str, ...]) -> tuple[Notice, ...]:
+    """Code what the look and the workspace tell."""
+    return tuple(Notice(QUARANTINE_FOLLOW_UP, text) for text in texts)
 
 
 def _held_folder(run: HeldRun, holders: tuple[str, ...]) -> str:

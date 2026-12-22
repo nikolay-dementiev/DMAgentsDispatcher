@@ -10,8 +10,12 @@ from agents_dispatcher.application.errors import (
     ReleaseNotConfirmedError,
     UnknownRunError,
 )
-from agents_dispatcher.application.public_views import QUARANTINE_FOLLOW_UP, quarantine_payload
-from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
+from agents_dispatcher.application.public_views import quarantine_payload
+from agents_dispatcher.application.quarantine_resolution import (
+    QUARANTINE_FOLLOW_UP,
+    Resolution,
+    ResolutionOutcome,
+)
 from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.domain.run import Survivor
 from agents_dispatcher.interfaces.cli.app import main

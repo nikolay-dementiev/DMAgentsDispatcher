@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
@@ -762,8 +763,13 @@ def _quarantine(
         resolution = services.quarantine.release(arguments.run_id, confirm=arguments.confirm)
     else:
         resolution = services.quarantine.resolve(arguments.run_id)
-    stderr.writelines(f"{PROGRAM}: warning: {warning}\n" for warning in resolution.warnings)
     stdout.emit(Success(quarantine_answer(resolution)))
+    # The reply is out and holds these: a standard error that is gone must not change the answer.
+    with suppress(OSError, ValueError):
+        stderr.writelines(
+            f"{PROGRAM}: warning: {escape_controls(warning.message)}\n"
+            for warning in resolution.warnings
+        )
     if resolution.outcome in STILL_HELD:
         return EXIT_PENDING
     return EXIT_FAILURE if resolution.warnings else EXIT_OK
