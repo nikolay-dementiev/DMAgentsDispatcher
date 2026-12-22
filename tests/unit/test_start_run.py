@@ -2,9 +2,10 @@
 
 import json
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from agents_dispatcher.adapters.system.json_report import JsonReportRenderer
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     DecisionLogError,
     InputTooLargeError,
@@ -22,10 +23,13 @@ from agents_dispatcher.application.errors import (
     WriteTaskNotAllowedError,
 )
 from agents_dispatcher.application.ports import FinishRecord
+from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.domain.routing import (
     Disposition,
     Evaluation,
+    Problem,
+    ProblemCode,
     Recommendation,
     Rejected,
     RouteMode,
@@ -93,13 +97,14 @@ class Rig:
     storage: SpyStorage
 
 
-def make_rig(
+def make_rig(  # noqa: PLR0913 - one knob per thing a test scripts
     *,
     claim_at_sleep: int | None = None,
     fault_at_sleep: int | None = None,
     interrupt_at_sleep: int | None = None,
     startup_s: float = STARTUP_S,
     input_bytes: int = 1024,
+    warnings: ThreadWarnings | None = None,
 ) -> Rig:
     """Build the use case; the fake supervisor claims the run at the given sleep, or never."""
     journal = Journal()
@@ -140,6 +145,7 @@ def make_rig(
         decisions=decisions,
         capacities={"anthropic": 5, "openai": 3},
         storage=storage,
+        warnings=warnings or ThreadWarnings(),
     )
     return Rig(
         start,
@@ -211,6 +217,18 @@ class StartTests(unittest.TestCase):
         rig.launcher.claims_at_once = True
         rig.start.start(SPEC)
         self.assertEqual(rig.sleeper.calls, [], msg="no waiting")
+
+    def test_the_warnings_of_the_selected_link_are_told_to_the_call(self) -> None:
+        """What did not stop the run is said in the reply, not only in the run."""
+        warnings = ThreadWarnings()
+        warnings.begin()
+        built = make_rig(claim_at_sleep=1, warnings=warnings)
+        problem = Problem(ProblemCode.QUOTA_UNKNOWN_ALLOWED, "quota is not known")
+        selected = replace(STARTED.selected, warnings=(problem,))
+        built.router.decision = Started(selected, (selected,))
+        built.start.start(SPEC)
+        expected = (Notice("QUOTA_UNKNOWN_ALLOWED", "quota is not known"),)
+        self.assertEqual(warnings.taken(), expected, msg="told once")
 
     def test_a_full_storage_refuses_the_start_before_anything_is_created(self) -> None:
         """No decision is logged, no run is accepted, nothing is launched."""

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
 from agents_dispatcher.application import reply
+from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -396,6 +397,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     run_listing: RunListingFactory | None = None,
     log_reading: LogReadingFactory | None = None,
     actions: ActionLog | None = None,
+    warnings: CallWarnings | None = None,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -407,6 +409,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if isinstance(parsed, int):
         return parsed
     arguments = parsed
+    if warnings is not None:
+        warnings.begin()
     early = _answer_without_a_command(arguments, parser, version_source, stdout, stderr)
     if early is not None:
         return early
@@ -417,6 +421,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
             stdout,
             text=getattr(arguments, "format", JSON) == TEXT,
             operation=_operation(arguments),
+            warnings=warnings,
         ),
         stdout,
         stderr,

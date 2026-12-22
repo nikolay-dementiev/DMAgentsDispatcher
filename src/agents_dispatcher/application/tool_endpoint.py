@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -42,9 +43,11 @@ class ServicesToolEndpoint:
         wait_max_s: float,
         parse_json: Callable[[str], object],
         log_reading: LogReading,
+        warnings: CallWarnings | None = None,
     ) -> None:
         """Keep the use cases, the wait bound, the parser of stored reports and the log reader."""
         self._services = services
+        self._warnings = warnings
         self._log_reading = log_reading
         self._wait_max_s = wait_max_s
         self._parse_json = parse_json
@@ -69,7 +72,11 @@ class ServicesToolEndpoint:
         handler = self._handlers.get(name)
         if handler is None:  # the name is foreign text, so no operation is told
             return error_outcome(INVALID_ARGUMENT, f"unknown tool {name!r}")
-        return replace(self._answer(name, handler, arguments, cancelled), operation=name)
+        if self._warnings is not None:
+            self._warnings.begin()
+        outcome = self._answer(name, handler, arguments, cancelled)
+        told = self._warnings.taken() if self._warnings is not None else ()
+        return replace(outcome, operation=name, warnings=told)
 
     def _answer(
         self, name: str, handler: Handler, arguments: object, cancelled: Callable[[], bool]

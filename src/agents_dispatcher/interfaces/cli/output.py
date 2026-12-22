@@ -3,6 +3,7 @@
 import json
 from typing import TextIO, assert_never
 
+from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.reply import (
     Answer,
     Failure,
@@ -23,11 +24,19 @@ FORMATS = (JSON, TEXT)
 class Output:
     """Standard output with a format: JSON for a program, text for a person."""
 
-    def __init__(self, stream: TextIO, *, text: bool = False, operation: str | None = None) -> None:
+    def __init__(
+        self,
+        stream: TextIO,
+        *,
+        text: bool = False,
+        operation: str | None = None,
+        warnings: CallWarnings | None = None,
+    ) -> None:
         """Keep the stream, the format and the operation the replies are about."""
         self._stream = stream
         self._text = text
         self._operation = operation
+        self._warnings = warnings
         self._answered = False
 
     @property
@@ -37,7 +46,8 @@ class Output:
 
     def emit(self, result: Result[Answer]) -> None:
         """Print one reply: the envelope as JSON, or what it says as text."""
-        reply = reply_to(self._operation, result)
+        told = self._warnings.taken() if self._warnings is not None else ()
+        reply = reply_to(self._operation, result, told)
         if self._text:
             self._write(_as_text(reply))
         else:

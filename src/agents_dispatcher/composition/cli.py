@@ -2,7 +2,8 @@
 
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 
 from agents_dispatcher.adapters.system.account_settings import AccountSettings
 from agents_dispatcher.adapters.system.boot_identity import SystemBootIdentity
@@ -38,10 +39,17 @@ from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore, write_warning
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog
+from agents_dispatcher.application.call_warnings import (
+    LOG_LINE_LOST,
+    STORE_LEFTOVER,
+    SWEEP_PROBLEM,
+    WarningSink,
+)
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.log_read import LogReading
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
@@ -74,18 +82,21 @@ UNCLAIMED_MARGIN_S = 5.0
 
 def main() -> int:
     """Entry point of the console script."""
+    warnings = ThreadWarnings()
+    services = partial(build_account_services, warnings)
     return run_cli(
         sys.argv[1:],
         sys.stdout,
         sys.stderr,
         PackageMetadataVersionSource(),
-        build_account_services,
+        services,
         SignalInterrupts(),
-        serve_mcp=lambda: serve_account(build_account_services),
+        serve_mcp=lambda: serve_account(services, warnings=warnings),
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
         log_reading=build_account_log_reading,
         actions=AccountActionLog(),
+        warnings=warnings,
     )
 
 
@@ -106,7 +117,7 @@ class AccountActionLog:
             apply_account_retention(settings, log)
 
 
-def build_account_services() -> Services:
+def build_account_services(warnings: WarningSink) -> Services:
     """Load the settings of the real account and wire the services; called only for a command."""
     account_home = account_home_dir()
     return build_services(
@@ -116,6 +127,7 @@ def build_account_services() -> Services:
         interpreter=sys.executable,
         path=DEFAULT_PATH,
         user_settings=user_settings_path(account_home),
+        warnings=warnings,
     )
 
 
@@ -146,12 +158,17 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     interpreter: str,
     path: str,
     user_settings: str,
+    warnings: WarningSink | None = None,
 ) -> Services:
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
+    sink = warnings or ThreadWarnings()
     work_log = work_log_for(settings, caller="cli")
     starter = build_process_starter(settings, work_log)
     store = SqliteRunStore(
-        f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
+        f"{settings.store_path}/{STORE_FILE}",
+        epoch_s=time.time,
+        busy_s=settings.sqlite_busy_s,
+        warn=_warned(sink, STORE_LEFTOVER),
     )
     owners = FileRunOwners(f"{settings.store_path}/{CONTROL_DIR}")
     clock = SuspendInclusiveClock()
@@ -179,7 +196,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         run_area=settings.run_area_path,
         containment=cleanup,
         protected=protected,
-        notify=write_warning,
+        notify=_warned(sink, SWEEP_PROBLEM),
         residuals=FileResidualLog(work_log),
         fail_closed=settings.logging_failure_policy == "fail_closed",
         logged=logged,
@@ -200,7 +217,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         amender=JsonReportAmender(),
         events=FileQuarantineLog(work_log),
         epoch_s=time.time,
-        warn=write_warning,
+        warn=_warned(sink, LOG_LINE_LOST),
         stamp=iso_utc,
     )
     return Services(
@@ -227,6 +244,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
                 allow_write_tasks=settings.allow_write_tasks,
             ),
             capacities={name: item.capacity for name, item in settings.providers.items()},
+            warnings=sink,
             storage=StorageAdmission(
                 OsFreeSpace(), settings.run_area_path, settings.free_floor_bytes
             ),
@@ -262,3 +280,13 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         report=ReadReport(status=status),
         quarantine=quarantine,
     )
+
+
+def _warned(warnings: WarningSink, code: str) -> Callable[[str], None]:
+    """Return a writer that prints a warning and also keeps it for the reply of the call."""
+
+    def warn(message: str) -> None:
+        write_warning(message)
+        warnings.add(code, message)
+
+    return warn

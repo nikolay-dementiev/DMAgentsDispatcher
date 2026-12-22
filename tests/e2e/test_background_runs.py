@@ -5,6 +5,7 @@ The worker is the same fake `claude` as in the walking-skeleton tests. Every com
 """
 
 import io
+import json
 import os
 import signal
 import subprocess
@@ -12,10 +13,12 @@ import sys
 import time
 import unittest
 from collections.abc import Callable
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.composition.cli import build_services
 from agents_dispatcher.domain.run import RunId, RunState
 from agents_dispatcher.interfaces.cli.app import main
@@ -28,6 +31,7 @@ SRC = Path(__file__).resolve().parents[2] / "src"
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 STARTER = """\
 import io
+import json
 import sys
 
 sys.path.insert(0, {src!r})
@@ -177,6 +181,34 @@ class StartWaitReportTests(BackgroundCase):
         self.assertEqual(
             reply_success(ran.stdout)["worker"]["model"], "claude-sonnet-5-5", msg="model in report"
         )
+
+    def test_a_leftover_beside_the_store_is_told_in_the_reply_and_on_stderr(self) -> None:
+        """The wiring carries what the store warns about to the answer of the command."""
+        folder = Path(self.settings().store_path)
+        (folder / "supervisor.lock").mkdir(parents=True)
+        warnings = ThreadWarnings()
+        stdout, printed = io.StringIO(), io.StringIO()
+        with redirect_stderr(printed):  # the warning writer takes the process's own stream
+            main(
+                ["status", "00000000-0000-4000-8000-000000000000"],
+                stdout,
+                io.StringIO(),
+                skeleton.FixedVersion(),
+                lambda: build_services(
+                    self.settings(),
+                    account_home=str(self.home),
+                    account_user="example",
+                    interpreter=sys.executable,
+                    path=f"{self.bin}:/usr/bin:/bin",
+                    user_settings=str(self.settings_file),
+                    warnings=warnings,
+                ),
+                SignalInterrupts(),
+                warnings=warnings,
+            )
+        codes = [warning["code"] for warning in json.loads(stdout.getvalue())["warnings"]]
+        self.assertEqual(codes, ["STORE_LEFTOVER"], msg="in the reply")
+        self.assertIn("agentsd: warning: run store:", printed.getvalue(), msg="and on stderr")
 
     def test_status_shows_a_live_owner_and_an_unknown_id_exits_twenty_one(self) -> None:
         """The owner lock is what `owner_alive` reports."""
