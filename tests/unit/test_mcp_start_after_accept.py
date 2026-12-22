@@ -10,6 +10,7 @@ from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.domain.routing import Rejected
+from tests.support.reply import error_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_start_after_accept import EXPECTED, book_over
@@ -48,7 +49,7 @@ class ToolFailureTests(unittest.TestCase):
                     error = {"code": expected.code, "message": expected.message}
                     self.assertTrue(outcome.is_error, msg="an error")
                     self.assertEqual(
-                        outcome.payload, {"error": error, "run_id": ID}, msg="names the run"
+                        error_of(outcome.payload), {**error, "run_id": ID}, msg="names the run"
                     )
 
     def test_a_value_error_after_the_accept_keeps_its_code_and_names_the_run(self) -> None:
@@ -60,7 +61,7 @@ class ToolFailureTests(unittest.TestCase):
                 outcome = self.call(name, arguments, rig)
                 error = {"code": "INVALID_ARGUMENT", "message": "a stored value cannot be read"}
                 self.assertEqual(
-                    outcome.payload, {"error": error, "run_id": ID}, msg="names the run"
+                    error_of(outcome.payload), {**error, "run_id": ID}, msg="names the run"
                 )
 
     def test_a_failure_that_stored_nothing_names_no_run(self) -> None:
@@ -68,11 +69,14 @@ class ToolFailureTests(unittest.TestCase):
         for name, arguments in TOOLS:
             rejected = make_rig()
             rejected.router.decision = Rejected((REFUSED,), task_type=None)
-            cases = ((make_rig(input_bytes=1), ["error"]), (rejected, ["error", "rejection"]))
+            cases = (
+                (make_rig(input_bytes=1), ["code", "message"]),
+                (rejected, ["code", "message", "rejection"]),
+            )
             for rig, members in cases:
                 with self.subTest(tool=name, members=members):
                     outcome = self.call(name, arguments, rig)
-                    self.assertEqual(list(outcome.payload), members, msg="no run_id")
+                    self.assertEqual(list(error_of(outcome.payload)), members, msg="no run_id")
 
 
 class ServerAnswerTests(unittest.TestCase):
@@ -90,7 +94,9 @@ class ServerAnswerTests(unittest.TestCase):
         error = {"code": "RUN_STORE_ERROR", "message": "the store is gone"}
         self.assertTrue(result["isError"], msg="an error result")
         self.assertEqual(
-            result["structuredContent"], {"error": error, "run_id": ID}, msg="names the run"
+            error_of(dict(result["structuredContent"])),  # type: ignore[call-overload]
+            {**error, "run_id": ID},
+            msg="names the run",
         )
 
 

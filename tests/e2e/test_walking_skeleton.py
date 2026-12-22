@@ -6,7 +6,6 @@ result line only.
 """
 
 import io
-import json
 import sys
 import tempfile
 import unittest
@@ -25,6 +24,7 @@ from tests.support.cli_failure import failure_of
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import checkout_bytes, git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.reply import reply_success
 from tests.support.supervisors import wait_for_supervisors
 
 SPEC = SourceRef(
@@ -68,11 +68,7 @@ class Outcome:
     @property
     def report(self) -> dict[str, object]:
         """The JSON report printed on stdout."""
-        loaded = json.loads(self.stdout)
-        if not isinstance(loaded, dict):
-            message = f"the report is not an object: {self.stdout!r}"
-            raise TypeError(message)
-        return loaded
+        return reply_success(self.stdout)
 
     @property
     def limit_hit(self) -> object:

@@ -12,6 +12,7 @@ import unittest
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import BackgroundCase
 from tests.process.test_mcp_server_process import Server, call
+from tests.support.reply import reply_success
 
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 EXIT_COMPLETED = 0
@@ -66,11 +67,11 @@ class RealServerCase(BackgroundCase):
         report = self.cli("report", run_id)
         self.assertEqual(report.code, 0, msg=f"the report is printed: {report.stderr}")
         self.assertEqual(
-            json.loads(report.stdout)["terminal_reason"], "COMPLETED", msg="and it completed"
+            reply_success(report.stdout)["terminal_reason"], "COMPLETED", msg="and it completed"
         )
         # The supervisor may still be closing its files; the account folder is removed after this.
         self.until(
-            lambda: not json.loads(self.cli("status", run_id).stdout)["owner_alive"],
+            lambda: not reply_success(self.cli("status", run_id).stdout)["owner_alive"],
             "the supervisor to exit",
         )
 

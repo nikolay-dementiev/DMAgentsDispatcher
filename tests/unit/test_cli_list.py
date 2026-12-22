@@ -1,6 +1,5 @@
 """Tests of `agentsd list`: the stored runs, newest first, as the command prints them."""
 
-import json
 import unittest
 
 from agents_dispatcher.application.errors import RunStoreError
@@ -9,6 +8,7 @@ from agents_dispatcher.application.settings import SettingsError
 from agents_dispatcher.domain.run import RunState
 from tests.support.cli_book import Book, invoke, listed_run
 from tests.support.cli_failure import failure_of
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 
 OTHER = "7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"
@@ -33,7 +33,7 @@ class ListPayloadTests(unittest.TestCase):
     def test_it_prints_the_runs_the_count_the_limit_and_whether_more_exist(self) -> None:
         """One closed object; each run carries its facts and its times in UTC."""
         outcome = invoke(["list"], book_with())
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(outcome.code, 0, msg="a read succeeds")
         self.assertEqual(
             (shown["count"], shown["limit"], shown["truncated"]),
@@ -59,7 +59,7 @@ class ListPayloadTests(unittest.TestCase):
 
     def test_an_unfinished_run_has_no_reason_and_no_end_time(self) -> None:
         """Null, not missing."""
-        run = json.loads(invoke(["list"], book_with()).stdout)["runs"][1]
+        run = reply_success(invoke(["list"], book_with()).stdout)["runs"][1]
         self.assertEqual(
             (run["state"], run["reason"], run["finished_at"]),
             ("RUNNING", None, None),
@@ -68,7 +68,7 @@ class ListPayloadTests(unittest.TestCase):
 
     def test_the_order_is_the_one_the_use_case_gave(self) -> None:
         """The command does not reorder."""
-        runs = json.loads(invoke(["list"], book_with()).stdout)["runs"]
+        runs = reply_success(invoke(["list"], book_with()).stdout)["runs"]
         self.assertEqual(
             [run["run_id"] for run in runs],
             [RUN_ID.value, OTHER],
@@ -77,14 +77,14 @@ class ListPayloadTests(unittest.TestCase):
 
     def test_truncation_is_reported(self) -> None:
         """The flag comes from the use case."""
-        shown = json.loads(invoke(["list"], book_with(truncated=True)).stdout)
+        shown = reply_success(invoke(["list"], book_with(truncated=True)).stdout)
         self.assertTrue(shown["truncated"], msg="more runs exist")
 
     def test_no_runs_is_an_empty_list_and_exit_0(self) -> None:
         """A fresh account is not an error."""
         outcome = invoke(["list"], Book())
         self.assertEqual(outcome.code, 0, msg="nothing is wrong")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual((shown["runs"], shown["count"]), ([], 0), msg="no runs")
 
 

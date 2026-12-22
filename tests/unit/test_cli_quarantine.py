@@ -1,6 +1,5 @@
 """Tests of `agentsd quarantine resolve`: the re-check, the release and their exit codes."""
 
-import json
 import unittest
 
 from agents_dispatcher.application.errors import (
@@ -12,6 +11,7 @@ from agents_dispatcher.application.public_views import quarantine_payload
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
 from agents_dispatcher.domain.run import Survivor
 from tests.support.cli_book import Book, invoke
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 
 HELD = Resolution(
@@ -36,7 +36,7 @@ class ResolveTests(unittest.TestCase):
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 0, msg="settled is success")
         self.assertEqual(
-            json.loads(outcome.stdout),
+            reply_success(outcome.stdout),
             quarantine_payload(book.quarantine.result),
             msg="the printed payload is the shared one",
         )
@@ -48,7 +48,7 @@ class ResolveTests(unittest.TestCase):
         book.quarantine.result = HELD
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 3, msg="still quarantined is exit 3")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(shown["outcome"], "STILL_QUARANTINED", msg="the outcome is named")
         self.assertEqual(
             shown["survivors"],
@@ -76,7 +76,7 @@ class ResolveTests(unittest.TestCase):
         book.quarantine.result = resolved(ResolutionOutcome.SETTLED, "sandbox kept")
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 1, msg="a warning is not success")
-        self.assertEqual(json.loads(outcome.stdout)["warnings"], ["sandbox kept"], msg="shown")
+        self.assertEqual(reply_success(outcome.stdout)["warnings"], ["sandbox kept"], msg="shown")
 
     def test_an_unknown_run_exits_twenty_one(self) -> None:
         """The standard code of an id the store does not know."""

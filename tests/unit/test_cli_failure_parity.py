@@ -15,6 +15,7 @@ from agents_dispatcher.domain.routing import Rejected
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Book, FakeStart, FakeStatus, FakeStop, FixedVersion
 from tests.support.cli_failure import failure_of
+from tests.support.reply import error_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_failure_object import RAISED
@@ -35,9 +36,7 @@ def cli_failure(argv: list[str], book: Book) -> tuple[int, dict[str, str]]:
 def tool_failure(name: str, arguments: dict[str, object], book: Book) -> dict[str, object]:
     """Call the tool and return the `error` object of its payload."""
     outcome = make_endpoint(book).call(name, arguments, never)
-    error = outcome.payload["error"]
-    assert isinstance(error, dict)  # noqa: S101 - narrows the type
-    return error
+    return error_of(outcome.payload)
 
 
 class RaisedParityTests(unittest.TestCase):

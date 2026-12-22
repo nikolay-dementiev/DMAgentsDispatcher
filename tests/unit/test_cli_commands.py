@@ -1,6 +1,5 @@
 """Unit tests of `agentsd start | status | wait | stop | report`: output, exit codes, interrupts."""
 
-import json
 import unittest
 
 from agents_dispatcher.application.errors import (
@@ -40,6 +39,7 @@ from tests.support.cli_book import (
 )
 from tests.support.cli_failure import failure_of
 from tests.support.clock import FakeClock
+from tests.support.reply import reply_error, reply_success
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
@@ -57,7 +57,7 @@ class StartTests(unittest.TestCase):
         outcome = invoke(START, book)
         self.assertEqual(outcome.code, 0, msg="an accepted run exits 0")
         self.assertEqual(
-            json.loads(outcome.stdout), {"run_id": ID, "state": "RUNNING"}, msg="the object"
+            reply_success(outcome.stdout), {"run_id": ID, "state": "RUNNING"}, msg="the object"
         )
         self.assertEqual(outcome.stderr, "", msg="no message")
 
@@ -82,8 +82,8 @@ class StartTests(unittest.TestCase):
         self.assertEqual(outcome.code, 17, msg="LAUNCH_LOST exits 17")
         self.assertIn(ID, outcome.stderr, msg="the run id is named")
         self.assertIn("no acknowledgement in 30 s", outcome.stderr, msg="the cause is shown")
-        document = json.loads(outcome.stdout)
-        self.assertEqual(document["error"]["code"], "LAUNCH_LOST", msg="the failure object")
+        document = reply_error(outcome.stdout)
+        self.assertEqual(document["code"], "LAUNCH_LOST", msg="the failure object")
         self.assertEqual(document["run_id"], ID, msg="with the run beside it")
 
     def test_a_task_over_the_input_bound_exits_two_and_names_the_bound(self) -> None:
@@ -184,7 +184,7 @@ class RoutingCommandTests(unittest.TestCase):
         outcome = invoke(START, Book(start=FakeStart(result=RECOMMENDATION)))
         self.assertEqual(outcome.code, 0, msg="a recommendation exits 0")
         self.assertEqual(
-            json.loads(outcome.stdout), RECOMMENDATION.as_dict(), msg="the recommendation object"
+            reply_success(outcome.stdout), RECOMMENDATION.as_dict(), msg="the recommendation object"
         )
 
     def test_a_rejection_prints_every_refusal_and_exits_twenty(self) -> None:
@@ -194,8 +194,8 @@ class RoutingCommandTests(unittest.TestCase):
         self.assertEqual(outcome.code, 20, msg="a rejected submission exits 20")
         failure = describe(error)
         self.assertEqual(
-            json.loads(outcome.stdout),
-            {"error": {"code": "NO_PROVIDER_ELIGIBLE", "message": failure.text}}
+            reply_error(outcome.stdout),
+            {"code": "NO_PROVIDER_ELIGIBLE", "message": failure.text}
             | {"rejection": REJECTED.as_dict()},
             msg="the failure object of MCP, with the evaluated links beside it",
         )
@@ -233,7 +233,7 @@ class StatusTests(unittest.TestCase):
         outcome = invoke(["status", ID], book)
         self.assertEqual(outcome.code, 0, msg="status exits 0")
         self.assertEqual(
-            json.loads(outcome.stdout), book.status.result.as_dict(), msg="the contract view"
+            reply_success(outcome.stdout), book.status.result.as_dict(), msg="the contract view"
         )
         self.assertEqual(book.status.asked, [RUN_ID], msg="the run id was parsed")
 
@@ -265,7 +265,7 @@ class StopTests(unittest.TestCase):
                 outcome = invoke(["stop", ID, "--reason", "enough"], book)
                 self.assertEqual(outcome.code, 0, msg="stop exits 0")
                 self.assertEqual(
-                    json.loads(outcome.stdout)["disposition"],
+                    reply_success(outcome.stdout)["disposition"],
                     disposition.value,
                     msg="the disposition",
                 )
@@ -310,7 +310,7 @@ class WaitTests(unittest.TestCase):
             with self.subTest(reason=reason.name):
                 outcome = invoke(["wait", ID], Book(wait=FakeWait([ended(reason)])))
                 self.assertEqual(outcome.code, code, msg=f"exit code of {reason.name}")
-                body = json.loads(outcome.stdout)
+                body = reply_success(outcome.stdout)
                 self.assertEqual(body["result"], "READY", msg="result")
                 self.assertEqual(body["status"]["run"]["reason"], reason.name, msg="status")
 
@@ -326,7 +326,7 @@ class WaitTests(unittest.TestCase):
         book.wait.cost = spend
         outcome = invoke(["wait", ID, "--timeout-s", "5"], book)
         self.assertEqual(outcome.code, 3, msg="PENDING exits 3")
-        self.assertEqual(json.loads(outcome.stdout)["result"], "PENDING", msg="result")
+        self.assertEqual(reply_success(outcome.stdout)["result"], "PENDING", msg="result")
         self.assertEqual([timeout for _, timeout in book.wait.calls], [5.0], msg="one deadline")
         self.assertLessEqual(clock.now(), 5.0 + SCAN_S, msg="at most one scan past the timeout")
 
@@ -394,7 +394,7 @@ class ReportTests(unittest.TestCase):
         book = Book(report=FakeReport(result=ReportResult(None, make_status())))
         outcome = invoke(["report", ID], book)
         self.assertEqual(outcome.code, 3, msg="unfinished exits 3")
-        body = json.loads(outcome.stdout)
+        body = reply_success(outcome.stdout)
         self.assertEqual(body["result"], "PENDING", msg="result")
         self.assertEqual(body["status"], make_status().as_dict(), msg="status")
 

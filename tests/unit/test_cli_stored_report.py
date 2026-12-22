@@ -20,6 +20,7 @@ from tests.support.cli_book import (
     ended,
     make_report,
 )
+from tests.support.reply import reply_error
 from tests.support.run_spies import RUN_ID
 
 ID = RUN_ID.value
@@ -52,10 +53,8 @@ class DamagedReportTests(unittest.TestCase):
                 with self.subTest(command=argv[0], text=text):
                     code, stdout, stderr = run_command(argv, book_with(text))
                     self.assertEqual(code, 25, msg="the report is unavailable")
-                    document = json.loads(stdout)
-                    self.assertEqual(
-                        document["error"]["code"], "REPORT_UNAVAILABLE", msg="the code"
-                    )
+                    document = reply_error(stdout)
+                    self.assertEqual(document["code"], "REPORT_UNAVAILABLE", msg="the code")
                     named = ID if argv[0] == "run" else None
                     self.assertEqual(document.get("run_id"), named, msg="`run` names its run")
                     self.assertIn("stored report", stderr, msg="stderr says what is wrong")

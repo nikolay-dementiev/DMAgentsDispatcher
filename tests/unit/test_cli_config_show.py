@@ -6,6 +6,7 @@ import unittest
 from agents_dispatcher.application.settings import InvalidSettingsError, SettingsError
 from agents_dispatcher.application.settings_admin import SettingEntry
 from tests.support.cli_book import Book, invoke
+from tests.support.reply import reply_error, reply_success
 
 PATH = "/home/example/.config/agents-dispatcher/settings.toml"
 ENTRIES = (
@@ -31,7 +32,7 @@ class ShowTests(unittest.TestCase):
         """Not effective, not explained: the object has the file and the values, no source."""
         book = book_with()
         outcome = invoke(["config", "show"], book)
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(outcome.code, 0, msg="a plain read succeeds")
         self.assertEqual(book.settings_admin.asked, [False], msg="the user's keys were asked for")
         self.assertEqual(
@@ -47,12 +48,12 @@ class ShowTests(unittest.TestCase):
         book = book_with()
         outcome = invoke(["config", "show", "--effective"], book)
         self.assertEqual(book.settings_admin.asked, [True], msg="the whole merge was asked for")
-        self.assertTrue(json.loads(outcome.stdout)["effective"], msg="shown as effective")
+        self.assertTrue(reply_success(outcome.stdout)["effective"], msg="shown as effective")
 
     def test_explain_adds_the_source_of_every_value_as_the_reader_gave_it(self) -> None:
         """A user value is shown as the user's and a default as a default."""
         outcome = invoke(["config", "show", "--effective", "--explain"], book_with())
-        sources = {item["key"]: item["source"] for item in json.loads(outcome.stdout)["values"]}
+        sources = {item["key"]: item["source"] for item in reply_success(outcome.stdout)["values"]}
         self.assertEqual(
             sources,
             {
@@ -67,7 +68,7 @@ class ShowTests(unittest.TestCase):
         """A list stays a list and a string a string."""
         values = {
             item["key"]: item["value"]
-            for item in json.loads(invoke(["config", "show"], book_with()).stdout)["values"]
+            for item in reply_success(invoke(["config", "show"], book_with()).stdout)["values"]
         }
         self.assertEqual(values["security.allow_write_tasks"], ["implement"], msg="a list")
         self.assertEqual(values["watchdog.startup_s"], "45", msg="a string")
@@ -75,7 +76,7 @@ class ShowTests(unittest.TestCase):
     def test_a_missing_file_is_not_a_failure(self) -> None:
         """An account that never wrote one has defaults; the object says the file is absent."""
         outcome = invoke(["config", "show"], book_with((), exists=False))
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(outcome.code, 0, msg="nothing is wrong")
         self.assertEqual(shown["values"], [], msg="no user values")
         self.assertFalse(shown["settings_file"]["exists"], msg="the file is absent")
@@ -109,7 +110,7 @@ class FailureTests(unittest.TestCase):
         book = book_with()
         book.settings_admin.error = error
         outcome = invoke(["config", "show"], book)
-        return outcome.code, str(json.loads(outcome.stdout)["error"]["code"])
+        return outcome.code, str(reply_error(outcome.stdout)["code"])
 
     def test_an_invalid_file_is_invalid_settings_and_exit_2(self) -> None:
         """The user is told which key is wrong."""

@@ -10,6 +10,7 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from tests.support.cli_book import Book
+from tests.support.reply import error_of
 from tests.support.run_spies import RUN_ID
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
@@ -106,7 +107,7 @@ class LogToolTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments):
                 outcome = self.call(arguments)
-                error = outcome.payload["error"]
+                error = error_of(outcome.payload)
                 assert isinstance(error, dict)  # noqa: S101 - narrows the type
                 self.assertEqual(error["code"], "INVALID_ARGUMENT", "refused")
                 self.assertEqual(self.book.log_reading.asked, [], "the reader was not asked")
@@ -121,7 +122,7 @@ class LogToolTests(unittest.TestCase):
                 self.book.log_reading.error = error
                 outcome = self.call({})
                 self.assertTrue(outcome.is_error, "a failure")
-                failure = outcome.payload["error"]
+                failure = error_of(outcome.payload)
                 assert isinstance(failure, dict)  # noqa: S101 - narrows the type
                 self.assertEqual(failure["code"], code, "the code of the command")
 

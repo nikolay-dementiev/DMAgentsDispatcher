@@ -13,6 +13,7 @@ from agents_dispatcher.interfaces.mcp.outbox import Outbox
 from agents_dispatcher.interfaces.mcp.ports import ToolEndpoint
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
 from agents_dispatcher.interfaces.mcp.server import McpServer, ServerLimits
+from tests.support.reply import error_of
 
 TOOLS: list[dict[str, object]] = [{"name": name} for name in ("status", "wait", "start", "route")]
 FRAME = FrameLimits(in_bytes=4096, depth=8, nodes=1000, numeric_token_bytes=32)
@@ -152,9 +153,7 @@ def error_code_of(message: dict[str, object]) -> str:
     """Return the `error.code` of a tool error payload."""
     payload = result_of(message)["structuredContent"]
     assert isinstance(payload, dict)  # noqa: S101 - narrows the type
-    error = payload["error"]
-    assert isinstance(error, dict)  # noqa: S101 - narrows the type
-    return str(error["code"])
+    return str(error_of(payload)["code"])
 
 
 class DispatchTests(unittest.TestCase):

@@ -27,6 +27,7 @@ from tests.support.cli_book import (
     make_report,
     report_text,
 )
+from tests.support.reply import reply_error
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_failure_object import run_command
@@ -122,7 +123,7 @@ class ConflictTests(unittest.TestCase):
         """Exit 2; the failure is JSON because the format is not known."""
         outcome = run_command(["status", "--format", "xml", ID], Book())
         self.assertEqual(outcome.code, 2, msg="a usage error")
-        self.assertIn("json", json.loads(outcome.stdout)["error"]["message"], msg="the choices")
+        self.assertIn("json", reply_error(outcome.stdout)["message"], msg="the choices")
 
     def test_the_flag_is_not_accepted_before_the_command(self) -> None:
         """`agentsd --format text status ID` is a usage error."""
@@ -194,9 +195,7 @@ class FailureFormatTests(unittest.TestCase):
         """The format is not known when the arguments did not parse."""
         outcome = run_command(["wait", ID, "--timeout-s", "0", "--format", "text"], Book())
         self.assertEqual(outcome.code, 2, msg="a usage error")
-        self.assertEqual(
-            json.loads(outcome.stdout)["error"]["code"], "INVALID_ARGUMENT", msg="JSON"
-        )
+        self.assertEqual(reply_error(outcome.stdout)["code"], "INVALID_ARGUMENT", msg="JSON")
 
 
 if __name__ == "__main__":

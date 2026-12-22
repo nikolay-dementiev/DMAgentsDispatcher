@@ -5,7 +5,6 @@ The worker is the same fake `claude` as in the walking-skeleton tests. Every com
 """
 
 import io
-import json
 import os
 import signal
 import subprocess
@@ -23,6 +22,7 @@ from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.support.fake_executable import FakeExecutable
 from tests.support.git_repo import git, make_repo
+from tests.support.reply import reply_success
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
@@ -107,7 +107,7 @@ class BackgroundCase(skeleton.SkeletonCase):
             "implement",
         )
         self.assertEqual(outcome.code, 0, msg=outcome.stderr)
-        return str(json.loads(outcome.stdout)["run_id"])
+        return str(reply_success(outcome.stdout)["run_id"])
 
     def store(self) -> SqliteRunStore:
         """Open the store the commands use."""
@@ -142,10 +142,10 @@ class StartWaitReportTests(BackgroundCase):
         self.assertEqual(self.cli("report", run_id).code, 3, msg="an unfinished run is pending")
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
-        self.assertEqual(json.loads(waited.stdout)["result"], "READY", msg="ready")
+        self.assertEqual(reply_success(waited.stdout)["result"], "READY", msg="ready")
         report = self.cli("report", run_id)
         self.assertEqual(report.code, 0, msg=report.stderr)
-        self.assertEqual(json.loads(report.stdout)["terminal_reason"], "COMPLETED", msg="reason")
+        self.assertEqual(reply_success(report.stdout)["terminal_reason"], "COMPLETED", msg="reason")
         self.assertEqual(
             git(self.repo, "show", f"agentsd-run-{run_id}:done.txt"), "x\n", msg="the work landed"
         )
@@ -157,7 +157,7 @@ class StartWaitReportTests(BackgroundCase):
             "run", "--repo", str(self.repo), "--task", skeleton.TASK, "--task-type", "implement"
         )
         self.assertEqual(ran.code, 0, msg=ran.stderr)
-        run_id = str(json.loads(ran.stdout)["run_id"])
+        run_id = str(reply_success(ran.stdout)["run_id"])
         self.assertEqual(self.cli("report", run_id).stdout, ran.stdout, msg="same text")
 
     def test_the_report_names_the_model_the_cli_result_reports(self) -> None:
@@ -173,14 +173,14 @@ class StartWaitReportTests(BackgroundCase):
         )
         self.assertEqual(ran.code, 0, msg=ran.stderr)
         self.assertEqual(
-            json.loads(ran.stdout)["worker"]["model"], "claude-sonnet-5-5", msg="model in report"
+            reply_success(ran.stdout)["worker"]["model"], "claude-sonnet-5-5", msg="model in report"
         )
 
     def test_status_shows_a_live_owner_and_an_unknown_id_exits_twenty_one(self) -> None:
         """The owner lock is what `owner_alive` reports."""
         self.install(SLOW)
         run_id = self.start()
-        status = json.loads(self.cli("status", run_id).stdout)
+        status = reply_success(self.cli("status", run_id).stdout)
         self.assertTrue(status["owner_alive"], msg="the supervisor holds the run")
         self.cli("wait", run_id)
         unknown = self.cli("status", "3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a")
@@ -190,7 +190,7 @@ class StartWaitReportTests(BackgroundCase):
         """The selected link carries what the account gate read, and a warning for no quota."""
         self.install(SLOW)
         run_id = self.start()
-        status = json.loads(self.cli("status", run_id).stdout)
+        status = reply_success(self.cli("status", run_id).stdout)
         (selected,) = [item for item in status["route"] if item["disposition"] == "SELECTED"]
         self.assertEqual(selected["evidence"]["login"], {"state": "LOGGED_IN"}, msg="login")
         self.assertEqual(
@@ -245,7 +245,7 @@ class SurvivalTests(BackgroundCase):
             check=False,
         )
         self.assertEqual(completed.returncode, 0, msg=completed.stderr)
-        run_id = str(json.loads(completed.stdout)["run_id"])
+        run_id = str(reply_success(completed.stdout)["run_id"])
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
 
@@ -272,7 +272,7 @@ class StopTests(BackgroundCase):
         self.running(run_id)
         stopped = self.cli("stop", run_id, "--reason", "enough")
         self.assertEqual(stopped.code, 0, msg=stopped.stderr)
-        self.assertEqual(json.loads(stopped.stdout)["disposition"], "EFFECTIVE", msg="effective")
+        self.assertEqual(reply_success(stopped.stdout)["disposition"], "EFFECTIVE", msg="effective")
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 13, msg=waited.stderr)
         self.assertEqual(self.marked_processes(run_id), [], msg="nothing is left running")
@@ -306,7 +306,7 @@ class ConcurrencyAndConfinementTests(BackgroundCase):
         )
         self.assertEqual(outcome.code, 0, msg=outcome.stderr)
         self.assertEqual(
-            json.loads(outcome.stdout)["result_text"],
+            reply_success(outcome.stdout)["result_text"],
             "store:DENIED logs:DENIED",
             msg="the worker's own view agrees",
         )

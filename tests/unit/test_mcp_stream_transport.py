@@ -13,6 +13,7 @@ from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.interfaces.mcp.framing import FrameLimits
 from agents_dispatcher.interfaces.mcp.server import ServerLimits
 from agents_dispatcher.interfaces.mcp.stream_transport import StreamTransport, Timings
+from tests.support.reply import error_of
 
 WAIT_S = 10.0
 NORMAL_WORKERS = 2
@@ -453,9 +454,7 @@ class ShutdownAccountingTests(unittest.TestCase):
         assert isinstance(result, dict)  # noqa: S101 - narrows the type
         structured = result["structuredContent"]
         assert isinstance(structured, dict)  # noqa: S101 - narrows the type
-        error = structured["error"]
-        assert isinstance(error, dict)  # noqa: S101 - narrows the type
-        self.assertEqual(error["code"], "SHUTTING_DOWN", msg="and told why")
+        self.assertEqual(error_of(structured)["code"], "SHUTTING_DOWN", msg="and told why")
 
 
 class ReviewFindingsTests(unittest.TestCase):

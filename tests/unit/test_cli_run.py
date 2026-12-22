@@ -28,6 +28,7 @@ from tests.support.cli_book import (
     make_status,
     report_text,
 )
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 
 ARGS = ["run", "--repo", "/work/example", "--task", "add a function"]
@@ -95,7 +96,7 @@ class QuarantineTests(unittest.TestCase):
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 3, msg="pending, not a failure and not a hang")
         self.assertEqual(len(book.wait.calls), 2, msg="it stopped looking at the quarantine")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(
             shown["status"]["quarantine"]["action"],
             f"agentsd quarantine resolve {RUN_ID.value}",
@@ -124,7 +125,7 @@ class ExitCodeTests(unittest.TestCase):
                 self.assertIn(reason.name, outcome.stderr, msg="the reason is named")
                 self.assertIn(RUN_ID.value, outcome.stderr, msg="the run id is named")
                 self.assertEqual(
-                    json.loads(outcome.stdout)["terminal_reason"],
+                    reply_success(outcome.stdout)["terminal_reason"],
                     reason.name,
                     msg="the report is still printed",
                 )
@@ -210,7 +211,7 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual(outcome.code, 3, msg="a second interrupt exits 3 like a pending wait")
         self.assertEqual(book.stop.calls, [(RUN_ID, "interrupted")], msg="the one request stays")
         self.assertEqual(len(book.wait.calls), 2, msg="the waiting ended at the second interrupt")
-        self.assertEqual(json.loads(outcome.stdout)["result"], "PENDING", msg="status on stdout")
+        self.assertEqual(reply_success(outcome.stdout)["result"], "PENDING", msg="status on stdout")
         self.assertIn(RUN_ID.value, outcome.stderr, msg="the run id is named")
         self.assertIn("keeps stopping", outcome.stderr, msg="and what happens to the run")
 

@@ -41,6 +41,7 @@ from tests.support.cli_book import (
     make_report,
     report_text,
 )
+from tests.support.reply import reply_error
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
@@ -136,7 +137,7 @@ class RaisedAfterTheStartTests(unittest.TestCase):
     def test_a_stored_report_that_is_not_an_object_names_the_run(self) -> None:
         """The report is read and refused."""
         outcome = invoke(RUN, stored("[1, 2]"))
-        message = json.loads(outcome.stdout)["error"]["message"]
+        message = reply_error(outcome.stdout)["message"]
         self.assertIn("the stored report cannot be read", message, msg="what is wrong")
         self.assert_names_the_run(outcome, 25, "REPORT_UNAVAILABLE", message)
 
@@ -151,9 +152,7 @@ class RaisedAfterTheStartTests(unittest.TestCase):
         self.assertNotIn("\x1b", outcome.stderr, msg="no raw ESC on stderr")
         self.assertIn("\\x1b", outcome.stderr, msg="shown as an escape")
         self.assertIn(ID, outcome.stderr, msg="the run is named")
-        self.assertEqual(
-            json.loads(outcome.stdout)["error"]["message"], "bad\x1b[2J text", msg="exact"
-        )
+        self.assertEqual(reply_error(outcome.stdout)["message"], "bad\x1b[2J text", msg="exact")
 
 
 class NamedPathsTests(unittest.TestCase):

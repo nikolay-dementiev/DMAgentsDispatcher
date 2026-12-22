@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from agents_dispatcher.domain.routing import Rejected
 from tests.support.cli_book import Book, invoke
+from tests.support.reply import reply_error
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_start_failure_after_accept import SITES
@@ -114,14 +115,14 @@ class NothingStoredTests(unittest.TestCase):
             rejected = make_rig()
             rejected.router.decision = Rejected((REFUSED,), task_type=None)
             cases = (
-                (make_rig(input_bytes=1), 2, ["error"]),
-                (rejected, 20, ["error", "rejection"]),
+                (make_rig(input_bytes=1), 2, ["code", "message"]),
+                (rejected, 20, ["code", "message", "rejection"]),
             )
             for rig, exit_code, members in cases:
                 with self.subTest(command=argv[0], exit_code=exit_code):
                     outcome = invoke(argv, book_over(rig))
                     self.assertEqual(outcome.code, exit_code, msg="the exit code")
-                    self.assertEqual(list(json.loads(outcome.stdout)), members, msg="no run_id")
+                    self.assertEqual(list(reply_error(outcome.stdout)), members, msg="no run_id")
                     self.assertNotIn("agentsd status", outcome.stderr, msg="nothing to follow")
 
 

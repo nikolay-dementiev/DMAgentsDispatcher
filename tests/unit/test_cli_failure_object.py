@@ -35,6 +35,7 @@ from tests.support.cli_book import (
     FixedVersion,
 )
 from tests.support.cli_failure import failure_of
+from tests.support.reply import reply_error
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_failures import TABLE
 
@@ -280,9 +281,9 @@ class RaisedFailureTests(unittest.TestCase):
         book = Book(report=FakeReport(result=ReportResult(report_json=None, pending=None)))
         outcome = run_command(["run", "--repo", "r", "--task", "t"], book)
         self.assertEqual(outcome.code, 1, msg="a failure")
-        document = json.loads(outcome.stdout)
-        self.assertEqual(document["error"]["code"], "NO_STORED_REPORT", msg="the code")
-        self.assertIn(ID, document["error"]["message"], msg="the run in the text")
+        document = reply_error(outcome.stdout)
+        self.assertEqual(document["code"], "NO_STORED_REPORT", msg="the code")
+        self.assertIn(ID, document["message"], msg="the run in the text")
         self.assertEqual(document["run_id"], ID, msg="and beside the error")
         self.assertEqual(
             outcome.stderr,

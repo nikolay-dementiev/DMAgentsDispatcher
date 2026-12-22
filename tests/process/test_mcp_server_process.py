@@ -13,6 +13,7 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
+from tests.support.reply import error_of, success_of
 from tests.support.run_spies import RUN_ID
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -193,7 +194,7 @@ class McpProcessTests(unittest.TestCase):
         server.send(call("c", "log", {"limit": 3}))
         result = server.receive()["result"]
         self.assertFalse(result["isError"], msg="an answer")  # type: ignore[index]
-        self.assertEqual(result["structuredContent"]["limit"], 3, msg="the data copy")  # type: ignore[index]
+        self.assertEqual(success_of(result["structuredContent"])["limit"], 3, msg="the data copy")  # type: ignore[index]
         self.assertIn('"records"', result["content"][0]["text"], msg="the text copy")  # type: ignore[index]
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="clean exit")
@@ -237,7 +238,7 @@ class McpProcessTests(unittest.TestCase):
         result = answer["result"]
         assert isinstance(result, dict)  # noqa: S101 - narrows the type
         self.assertTrue(result["isError"], msg="a tool error")
-        self.assertEqual(result["structuredContent"]["error"]["code"], "BUSY", msg="BUSY")
+        self.assertEqual(error_of(result["structuredContent"])["code"], "BUSY", msg="BUSY")
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="exit")
 

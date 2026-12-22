@@ -20,6 +20,7 @@ from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import SLOW, BackgroundCase
 from tests.support import cli_real_child
 from tests.support.cli_failure import failure_of
+from tests.support.reply import reply_success
 
 ROOT = Path(__file__).resolve().parents[2]
 MISSING_RUN = "0b8e5f4a-3c1d-4e2a-9b7c-1d2e3f4a5b6c"
@@ -65,13 +66,13 @@ class RealCliCase(BackgroundCase):
             "start", "--repo", str(self.repo), "--task", skeleton.TASK, "--task-type", "implement"
         )
         self.assertEqual(outcome.code, 0, msg=f"the run starts: {outcome.stderr}")
-        self.assertEqual(set(json.loads(outcome.stdout)), {"run_id", "state"}, msg="one object")
-        return str(json.loads(outcome.stdout)["run_id"])
+        self.assertEqual(set(reply_success(outcome.stdout)), {"run_id", "state"}, msg="one object")
+        return str(reply_success(outcome.stdout)["run_id"])
 
     def supervisor_gone(self, run_id: str) -> None:
         """Wait until the run's supervisor has exited, so the account can be removed."""
         self.until(
-            lambda: not json.loads(self.run_cli("status", run_id).stdout)["owner_alive"],
+            lambda: not reply_success(self.run_cli("status", run_id).stdout)["owner_alive"],
             "the supervisor to exit",
         )
 
@@ -117,18 +118,18 @@ class RunLifecycleTests(RealCliCase):
         self.running(run_id)
         status = self.run_cli("status", run_id)
         self.assertEqual(status.code, 0, msg="status exits 0 for any state")
-        self.assertEqual(json.loads(status.stdout)["run"]["run_id"], run_id, msg="the run")
+        self.assertEqual(reply_success(status.stdout)["run"]["run_id"], run_id, msg="the run")
         pending = self.run_cli("wait", run_id, "--timeout-s", "0.5")
         self.assertEqual(pending.code, EXIT_PENDING, msg="not ended yet")
-        self.assertEqual(json.loads(pending.stdout)["result"], "PENDING", msg="pending")
+        self.assertEqual(reply_success(pending.stdout)["result"], "PENDING", msg="pending")
         stopped = self.run_cli("stop", run_id, "--reason", "enough")
         self.assertEqual(stopped.code, 0, msg=f"the stop is accepted: {stopped.stderr}")
         waited = self.run_cli("wait", run_id)
         self.assertEqual(waited.code, EXIT_STOPPED, msg="the run ended STOPPED")
-        self.assertEqual(json.loads(waited.stdout)["result"], "READY", msg="ready")
+        self.assertEqual(reply_success(waited.stdout)["result"], "READY", msg="ready")
         report = self.run_cli("report", run_id)
         self.assertEqual(report.code, 0, msg="report exits 0 for an ended run")
-        self.assertEqual(json.loads(report.stdout)["terminal_reason"], "STOPPED", msg="stopped")
+        self.assertEqual(reply_success(report.stdout)["terminal_reason"], "STOPPED", msg="stopped")
         self.supervisor_gone(run_id)
 
     def test_status_in_text_format_prints_lines_for_a_person(self) -> None:
@@ -174,7 +175,7 @@ class ConfigShowTests(RealCliCase):
         """The account's keys are the user's, every other key is a default."""
         outcome = self.run_cli("config", "show", "--effective", "--explain")
         self.assertEqual(outcome.code, 0, msg=f"a read succeeds: {outcome.stderr}")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         sources = {item["key"]: item["source"] for item in shown["values"]}
         self.assertEqual(sources["watchdog.scan_s"], "user", msg="written in the account's file")
         self.assertEqual(sources["watchdog.hard_s"], "default", msg="never written")
@@ -208,7 +209,7 @@ class ConfigShowTests(RealCliCase):
         """Absent is not an error; the object says so."""
         self.settings_file.unlink()
         outcome = self.run_cli("config", "show")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(outcome.code, 0, msg="nothing is wrong")
         self.assertEqual(shown["values"], [], msg="no user values")
         self.assertFalse(shown["settings_file"]["exists"], msg="the file is absent")
@@ -261,14 +262,14 @@ class ListTests(RealCliCase):
         )
         self.assertFalse(self.store_file().exists(), msg="no run store was made")
         self.assertEqual(outcome.code, 0, msg=f"an empty list is not a failure: {outcome.stderr}")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual((shown["runs"], shown["count"]), ([], 0), msg="no runs")
 
     def test_a_started_run_is_listed_and_the_filters_narrow_the_list(self) -> None:
         """The id `start` printed is found again; a filter that does not match hides it."""
         run_id = self.start_run()
         self.running(run_id)
-        listed = json.loads(self.run_cli("list").stdout)
+        listed = reply_success(self.run_cli("list").stdout)
         self.assertEqual(
             [run["run_id"] for run in listed["runs"]], [run_id], msg="the run is in the list"
         )
@@ -276,16 +277,16 @@ class ListTests(RealCliCase):
         self.assertEqual(listed["limit"], 20, msg="the shipped default limit")
         for narrowing in (["--state", "TERMINAL"], ["--provider", "openai"], ["--task", "review"]):
             with self.subTest(filter=narrowing):
-                shown = json.loads(self.run_cli("list", *narrowing).stdout)
+                shown = reply_success(self.run_cli("list", *narrowing).stdout)
                 self.assertEqual(shown["runs"], [], msg="nothing matches")
         both = self.run_cli("list", "--provider", "anthropic", "--task", "implement")
-        matching = json.loads(both.stdout)
+        matching = reply_success(both.stdout)
         self.assertEqual(matching["count"], 1, msg="both filters match the run")
-        still = json.loads(self.run_cli("list").stdout)["runs"][0]["state"]
+        still = reply_success(self.run_cli("list").stdout)["runs"][0]["state"]
         self.assertEqual(still, "RUNNING", msg="the worker has not ended on its own before stop")
         self.run_cli("stop", run_id, "--reason", "done with the test")
         self.supervisor_gone(run_id)
-        ended = json.loads(self.run_cli("list", "--state", "TERMINAL").stdout)
+        ended = reply_success(self.run_cli("list", "--state", "TERMINAL").stdout)
         self.assertEqual(ended["runs"][0]["reason"], "STOPPED", msg="the end is listed")
 
     def test_listing_leaves_the_store_file_as_it_was(self) -> None:
@@ -329,7 +330,7 @@ class ConfigInitTests(RealCliCase):
         outcome = self.init()
         self.assertEqual(outcome.code, 0, msg=f"created: {outcome.stderr}")
         self.assertEqual(
-            json.loads(outcome.stdout), {"path": str(self.file), "created": True}, msg="object"
+            reply_success(outcome.stdout), {"path": str(self.file), "created": True}, msg="object"
         )
         self.assertEqual(
             self.file.read_text(encoding="utf-8"), starter_text(shipped_defaults_text())
@@ -341,10 +342,10 @@ class ConfigInitTests(RealCliCase):
     def test_the_file_it_made_is_valid_settings_that_change_nothing(self) -> None:
         """`config show` reads it and finds no value of the account's own."""
         self.init()
-        shown = json.loads(child(str(self.fresh), "config", "show", "--effective").stdout)
+        shown = reply_success(child(str(self.fresh), "config", "show", "--effective").stdout)
         self.assertEqual(shown["settings_file"]["exists"], True, msg="the file is there")
         self.assertNotEqual(shown["values"], [], msg="the effective values are the defaults")
-        own = json.loads(child(str(self.fresh), "config", "show").stdout)
+        own = reply_success(child(str(self.fresh), "config", "show").stdout)
         self.assertEqual(own["values"], [], msg="the file sets no value")
 
     def test_a_second_run_fails_names_the_file_and_leaves_it_untouched(self) -> None:
