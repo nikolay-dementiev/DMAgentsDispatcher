@@ -176,6 +176,7 @@ _LISTED_RUN = _object(
         "branch": _NULLABLE_TEXT,
         "accepted_at": _text(minLength=1),
         "finished_at": _NULLABLE_TEXT,
+        "caller_ref": _NULLABLE_TEXT,
     },
     [
         "run_id",
@@ -188,6 +189,7 @@ _LISTED_RUN = _object(
         "branch",
         "accepted_at",
         "finished_at",
+        "caller_ref",
     ],
 )
 LIST_SCHEMA = _output(
@@ -272,6 +274,10 @@ def _submission_properties() -> dict[str, Schema]:
         "task": _text(minLength=1, description="the task text"),
         "task_type": _text(
             pattern=NAME_PATTERN, description="sets the mode and the provider chain"
+        ),
+        "caller_ref": _text(
+            pattern=f"^{run.CALLER_REF_PATTERN}$",
+            description="your own reference for this run; status and list show it",
         ),
         "hard_s": {"type": "number", "exclusiveMinimum": 0},
         "memory_bytes": {"type": "integer", "minimum": 1, "maximum": run.MAX_MEMORY_BYTES},

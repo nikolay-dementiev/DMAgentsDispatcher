@@ -57,6 +57,7 @@ from agents_dispatcher.domain.run import (
     RunState,
     TaskSpec,
     TerminalReason,
+    validate_caller_ref,
 )
 from agents_dispatcher.domain.views import RunSummary, escape_controls
 from agents_dispatcher.interfaces.cli.catalogue import CATALOGUE, render_help, render_root_help
@@ -194,6 +195,14 @@ def _run_state(text: str) -> RunState:
         raise argparse.ArgumentTypeError(message) from error
 
 
+def _caller_ref(text: str) -> str:
+    """Parse a caller reference; a filter that no run could match is refused."""
+    try:
+        return validate_caller_ref(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def _add_format(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Give a command `--format json|text` and `--json`; the last one given wins."""
     command.add_argument(
@@ -218,6 +227,10 @@ def _add_task_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         "--provider", help="use only this provider of the task's chain, with no fallback"
+    )
+    command.add_argument(
+        "--caller-ref",
+        help="your own reference for the run, up to 128 ASCII characters; shown by status and list",
     )
     command.add_argument("--hard-s", type=float, help="override the hard time limit, in seconds")
     command.add_argument("--memory-bytes", type=int, help="override the memory limit, in bytes")
@@ -252,6 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--state", type=_run_state, help="only runs in this state")
     listing.add_argument("--provider", help="only runs on this provider")
     listing.add_argument("--task", help="only runs of this task type")
+    listing.add_argument(
+        "--caller-ref", type=_caller_ref, help="only runs with exactly this reference"
+    )
     listing.add_argument("--limit", type=int, help="show at most this many runs")
     log = _add_format(_command(commands, ("log",)))
     log.add_argument("--run", dest="run_id", type=_run_id, help="read the log of this run only")
@@ -529,6 +545,7 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
                 memory_bytes=arguments.memory_bytes,
                 task_type=arguments.task_type,
                 provider=arguments.provider,
+                caller_ref=arguments.caller_ref,
             )
         except ValueError as error:
             return _refuse(out, stderr, refusal(str(error)))
@@ -607,6 +624,7 @@ def _list(
                 state=arguments.state,
                 provider=arguments.provider,
                 task_type=arguments.task,
+                caller_ref=arguments.caller_ref,
                 limit=arguments.limit,
             )
         except ListLimitError as error:

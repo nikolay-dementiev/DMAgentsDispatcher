@@ -120,6 +120,7 @@ class ServicesToolEndpoint:
             memory_bytes=_int(arguments.get("memory_bytes")),
             task_type=_optional_text(arguments.get("task_type")),
             provider=provider,
+            caller_ref=_optional_text(arguments.get("caller_ref")),
         )
 
     def _submit(self, spec: TaskSpec, cancelled: Callable[[], bool]) -> ToolOutcome:

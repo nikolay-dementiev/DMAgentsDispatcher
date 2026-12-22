@@ -31,7 +31,7 @@ Every command answers `-h` and `--help` with its arguments, its output, its exit
 
 Start one coding task in a supervised background run and return at once with its run id; follow it with `status`, `wait` or `report`.
 
-Usage: `agentsd start [--format FORMAT] [--json] --repo REPO --task TASK [--task-type TASK_TYPE] [--provider PROVIDER] [--hard-s HARD_S] [--memory-bytes MEMORY_BYTES]`
+Usage: `agentsd start [--format FORMAT] [--json] --repo REPO --task TASK [--task-type TASK_TYPE] [--provider PROVIDER] [--caller-ref CALLER_REF] [--hard-s HARD_S] [--memory-bytes MEMORY_BYTES]`
 
 | Argument | Meaning |
 |---|---|
@@ -41,6 +41,7 @@ Usage: `agentsd start [--format FORMAT] [--json] --repo REPO --task TASK [--task
 | `--task TASK` (required) | the task text; sent on standard input |
 | `--task-type TASK_TYPE` | the kind of task: sets its mode (read or write) and the providers tried, in order |
 | `--provider PROVIDER` | use only this provider of the task's chain, with no fallback |
+| `--caller-ref CALLER_REF` | your own reference for the run, up to 128 ASCII characters; shown by status and list |
 | `--hard-s HARD_S` | override the hard time limit, in seconds |
 | `--memory-bytes MEMORY_BYTES` | override the memory limit, in bytes |
 
@@ -75,7 +76,7 @@ agentsd start --repo ./project --task "explain what main() does"
 
 Start one coding task, wait for the run to end and print its stored report. The exit code is the one of the run's end state.
 
-Usage: `agentsd run [--format FORMAT] [--json] --repo REPO --task TASK [--task-type TASK_TYPE] [--provider PROVIDER] [--hard-s HARD_S] [--memory-bytes MEMORY_BYTES]`
+Usage: `agentsd run [--format FORMAT] [--json] --repo REPO --task TASK [--task-type TASK_TYPE] [--provider PROVIDER] [--caller-ref CALLER_REF] [--hard-s HARD_S] [--memory-bytes MEMORY_BYTES]`
 
 | Argument | Meaning |
 |---|---|
@@ -85,6 +86,7 @@ Usage: `agentsd run [--format FORMAT] [--json] --repo REPO --task TASK [--task-t
 | `--task TASK` (required) | the task text; sent on standard input |
 | `--task-type TASK_TYPE` | the kind of task: sets its mode (read or write) and the providers tried, in order |
 | `--provider PROVIDER` | use only this provider of the task's chain, with no fallback |
+| `--caller-ref CALLER_REF` | your own reference for the run, up to 128 ASCII characters; shown by status and list |
 | `--hard-s HARD_S` | override the hard time limit, in seconds |
 | `--memory-bytes MEMORY_BYTES` | override the memory limit, in bytes |
 
@@ -184,7 +186,8 @@ Output: one JSON object with the members target, revision, run, route, owner_ali
     "provider": "anthropic",
     "state": "RUNNING",
     "reason": null,
-    "branch": null
+    "branch": null,
+    "caller_ref": "ticket-42"
   },
   "route": [
     {
@@ -217,9 +220,9 @@ agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
 
 ### `agentsd list`
 
-List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads the run store at `store.path` (`config show` prints it) and creates no store; when that file does not exist yet, the list is empty and the exit code is 0.
+List the runs this account has started, the newest first, one entry per run. Use it to find a run id again. `--state`, `--provider` and `--task` (a task type) narrow the list and combine, as does `--caller-ref`, which matches the reference given at the start exactly; `--limit` bounds it, by default and at most as the `public` settings say. It only reads the run store at `store.path` (`config show` prints it) and creates no store; when that file does not exist yet, the list is empty and the exit code is 0.
 
-Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROVIDER] [--task TASK] [--limit LIMIT]`
+Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROVIDER] [--task TASK] [--caller-ref CALLER_REF] [--limit LIMIT]`
 
 | Argument | Meaning |
 |---|---|
@@ -228,6 +231,7 @@ Usage: `agentsd list [--format FORMAT] [--json] [--state STATE] [--provider PROV
 | `--state STATE` | only runs in this state |
 | `--provider PROVIDER` | only runs on this provider |
 | `--task TASK` | only runs of this task type |
+| `--caller-ref CALLER_REF` | only runs with exactly this reference |
 | `--limit LIMIT` | show at most this many runs |
 
 Output: one JSON object with the members runs, count, limit and truncated; truncated is true when older runs exist.
@@ -245,7 +249,8 @@ Output: one JSON object with the members runs, count, limit and truncated; trunc
       "reason": "COMPLETED",
       "branch": "agentsd-run-0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
       "accepted_at": "2026-12-02T09:30:00Z",
-      "finished_at": "2026-12-02T09:31:12Z"
+      "finished_at": "2026-12-02T09:31:12Z",
+      "caller_ref": null
     }
   ],
   "count": 1,
@@ -389,7 +394,8 @@ Output: one JSON object with the members completion ("READY" or "PENDING") and s
       "provider": "anthropic",
       "state": "RUNNING",
       "reason": null,
-      "branch": null
+      "branch": null,
+      "caller_ref": "ticket-42"
     },
     "route": [
       {

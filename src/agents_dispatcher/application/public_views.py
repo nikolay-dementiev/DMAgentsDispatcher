@@ -147,6 +147,7 @@ def _listed_run(run: ListedRun, format_time: Callable[[float], str]) -> dict[str
         "branch": run.branch,
         "accepted_at": format_time(run.accepted_at),
         "finished_at": None if run.finished_at is None else format_time(run.finished_at),
+        "caller_ref": run.caller_ref,
     }
 
 
