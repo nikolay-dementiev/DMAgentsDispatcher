@@ -336,6 +336,28 @@ class ReaderTests(unittest.TestCase):
         with mock.patch(f"{READER}.daily_files", side_effect=listing_after_finish):
             answer = self.reader.read(query())
         self.assertEqual(actions(answer), ["a1", "a2"], "the finished record is shown once")
+        self.assertEqual(answer.notes, (), "a record read whole later is not told as cut off")
+
+    def test_a_skipped_file_that_a_writer_changes_is_judged_again(self) -> None:
+        """A file last changed before `since` is passed over until a writer adds to it."""
+        old = make(self.folder / "agentsd-2026-12-01.log", record(1))
+        os.utime(old, (T0 + 1, T0 + 1))
+        current = make(self.folder / f"{DAY}.log", record(150))
+        os.utime(current, (T0 + 150, T0 + 150))
+        real = work_log_listing.daily_files
+        calls: list[int] = []
+
+        def listing_after_append(directory: str) -> work_log_listing.Listing:
+            calls.append(1)
+            if len(calls) == SECOND_LISTING:
+                with old.open("a", encoding="utf-8") as handle:
+                    handle.write(record(160) + "\n")
+                os.utime(old, (T0 + 160, T0 + 160))
+            return real(directory)
+
+        with mock.patch(f"{READER}.daily_files", side_effect=listing_after_append):
+            answer = self.reader.read(query(since=T0 + 100))
+        self.assertEqual(actions(answer), ["a150", "a160"], "the appended record is found")
 
     def test_an_empty_outbox_is_not_told_as_held(self) -> None:
         """Nothing held means nothing to say."""

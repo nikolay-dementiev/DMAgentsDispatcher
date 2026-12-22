@@ -223,6 +223,12 @@ class LogTextTests(unittest.TestCase):
         self.assertIn("exit 15 done", lines[1], "an exit code says so")
         self.assertTrue(lines[2].endswith("..."), "a cut summary is marked")
 
+    def test_a_process_whose_end_is_unknown_says_so(self) -> None:
+        """Neither an exit code nor a signal was seen: no "None" reaches the reader."""
+        lost = written("process.end", result={"exit_code": None, "signal": None, "excerpt": "lost"})
+        text = invoke(["log", "--format", "text"], book_with(lost)).stdout
+        self.assertIn("end unknown lost", text, "the missing status is said in words")
+
     def test_the_bound_that_cut_the_answer_is_named(self) -> None:
         """The byte bound is told, and a larger limit is never advised."""
         book = book_with(written(), truncated=True, bytes_bound_hit=True)
