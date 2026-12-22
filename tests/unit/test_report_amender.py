@@ -39,6 +39,7 @@ class AmenderTests(unittest.TestCase):
             commits=1,
             notes=("absence verified",),
             resolved=True,
+            reason=TerminalReason.COMPLETED,
         )
         shown = json.loads(text)
         self.assertEqual(
@@ -52,7 +53,12 @@ class AmenderTests(unittest.TestCase):
     def test_a_released_report_keeps_the_problem_and_the_notes_that_are_still_true(self) -> None:
         """A release proves nothing: the survivors may be alive and the result is not sealed."""
         text = JsonReportAmender().amend(
-            kept_report(), branch=None, commits=0, notes=("released by operator",), resolved=False
+            kept_report(),
+            branch=None,
+            commits=0,
+            notes=("released by operator",),
+            resolved=False,
+            reason=TerminalReason.FAILED,
         )
         shown = json.loads(text)
         self.assertEqual(shown["problem"], "CLEANUP_UNCERTAIN", msg="the problem stays")
@@ -66,7 +72,14 @@ class AmenderTests(unittest.TestCase):
     def test_a_report_that_is_not_json_is_an_error(self) -> None:
         """A damaged kept report must not be papered over."""
         with self.assertRaises(ValueError, msg="not JSON"):
-            JsonReportAmender().amend("not json", branch=None, commits=0, notes=(), resolved=True)
+            JsonReportAmender().amend(
+                "not json",
+                branch=None,
+                commits=0,
+                notes=(),
+                resolved=True,
+                reason=TerminalReason.COMPLETED,
+            )
 
     def test_the_state_name_of_a_terminal_report_is_terminal(self) -> None:
         """Guards the constant the amender writes."""
