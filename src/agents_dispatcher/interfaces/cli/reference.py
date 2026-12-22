@@ -19,8 +19,8 @@ OUTPUT_NOTE = (
     "six members: `schema_version`, `operation`, `ok`, `result`, `warnings` and `attention` "
     '(the README explains them under "The reply"). `result` holds either `success`, the '
     "object described for each command below, or `error`, with `code`, `message` and, where "
-    "they apply, `run_id` and `rejection`; with `--format text` it is shown as text. A command line "
-    "that cannot be read (a missing "
+    "they apply, `run_id` and `rejection`; with `--format text` it is shown as text. A command "
+    "line that cannot be read (a missing "
     "argument, a malformed run id or number, an unknown format, `--format text` before the "
     "command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown "
     "in the chosen format, for example leftover unknown words, a rule between flags such as "
