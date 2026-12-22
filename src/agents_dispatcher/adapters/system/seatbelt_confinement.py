@@ -228,29 +228,46 @@ class SeatbeltConfinement:
         tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
         end = _WatchEnd()  # replaced when the watch ends; an error leaves it as it is
         gone: _LauncherGoneError | None = None
+
+        def record_the_end() -> None:
+            self._follow(tail, logs, everything=True)
+            self._worker_ended(launched.worker, end, logs)
+
         try:
+            watched = False
             try:
                 disk.start()
                 on_started(self._shim_identity(shim.pid, logs))
                 end = self._watch(
                     shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
                 )
+                watched = True
             except _LauncherGoneError as error:
                 gone = error  # judged below, by what the sweep finds
+                _note(logs, f"{LAUNCHER_LOST}\n")
             finally:
-                disk.stop()
-                self._stop(launched, logs)
-                self._follow(tail, logs, everything=True)
-                self._worker_ended(launched.worker, end, logs)
+                steps = [disk.stop, lambda: self._stop(launched, logs)]
+                if gone is None:
+                    steps.append(record_the_end)
+                self._run_each(steps, logs, already_failing=not watched)
         except BaseException:
             self._sweep_after_failure(facts, observer, logs)
             raise
-        result = self._sweep(facts, observer, logs)
+        try:
+            result = self._sweep(facts, observer, logs)
+        finally:
+            if gone is not None:  # nothing else ends the worker, so it has ended only now
+                self._run_each([record_the_end], logs, already_failing=True)
         if gone is not None:
             nobody = result.verdict is CleanupVerdict.OBSERVED_EMPTY and not result.killed
             if launched.worker.started_at is None and nobody:
                 raise gone  # no report and the run shown empty: nothing was started
             end = _WatchEnd(observation_lost=LAUNCHER_LOST)
+        return self._outcome(logs, end, result)
+
+    @staticmethod
+    def _outcome(logs: Path, end: _WatchEnd, result: CleanupResult) -> ExecutionOutcome:
+        """Put together what the watch saw and what the sweep found."""
         survivors = tuple(
             f"pid {pid}"
             for pid in sorted(
@@ -268,6 +285,21 @@ class SeatbeltConfinement:
             cleanup_uncertain=result.verdict is CleanupVerdict.CLEANUP_UNCERTAIN,
             unreadable=tuple(f"pid {key.pid}" for key in result.unreadable),
         )
+
+    @staticmethod
+    def _run_each(steps: list[Callable[[], None]], logs: Path, *, already_failing: bool) -> None:
+        """Run every step that ends the watch; a later fault is noted, the first one is kept."""
+        fault: Exception | None = None
+        for step in steps:
+            try:
+                step()
+            except Exception as error:  # noqa: BLE001 - raised below, or noted beside the first
+                if already_failing or fault is not None:
+                    _note(logs, f"a step of ending the run failed: {error!r}\n")
+                else:
+                    fault = error
+        if fault is not None:
+            raise fault
 
     def _sweep(self, facts: RunFacts, observer: RunObserver, logs: Path) -> CleanupResult:
         """End every process of the run that is still there and note what could not be recorded."""

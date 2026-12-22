@@ -45,8 +45,9 @@ class DiskWatch:
     def start(self) -> None:
         """Begin walking; the age of a result is counted from this moment until one arrives."""
         self._begun = self._clock.now()
-        self._thread = threading.Thread(target=self._loop, name="disk-walk", daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._loop, name="disk-walk", daemon=True)
+        thread.start()
+        self._thread = thread  # kept only once it runs: `stop` cannot join any other
 
     def stop(self) -> None:
         """Ask the thread to end and wait a short while for it."""
