@@ -21,8 +21,9 @@ from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.reply import AttentionItem, Notice
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.domain.run import RunId
+from agents_dispatcher.domain.views import StatusView
 from agents_dispatcher.interfaces.cli.app import main
-from tests.support.cli_book import Book, FixedVersion
+from tests.support.cli_book import Book, FakeStatus, FixedVersion
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_run_store_quarantine import QuarantineStoreCase, accepted
 
@@ -67,6 +68,34 @@ class Held:
 def reading(source: HeldRuns, limit: int = 20) -> ReadAttention:
     """Return the reader over a source that is there."""
     return ReadAttention(lambda: (source, limit))
+
+
+class JournalStatus(FakeStatus):
+    """A status read that writes down that it ran."""
+
+    def __init__(self, journal: list[str]) -> None:
+        """Keep the journal."""
+        super().__init__()
+        self._journal = journal
+
+    def status(self, run_id: RunId) -> StatusView:
+        """Write it down, then answer."""
+        self._journal.append("operation")
+        return super().status(run_id)
+
+
+class JournalHeld(Held):
+    """Held runs that write down that they were read."""
+
+    def __init__(self, journal: list[str]) -> None:
+        """Keep the journal."""
+        super().__init__()
+        self._journal = journal
+
+    def held(self, limit: int) -> tuple[tuple[RunId, ...], int]:
+        """Write it down, then answer."""
+        self._journal.append("attention")
+        return super().held(limit)
 
 
 class ReadAttentionTests(unittest.TestCase):
@@ -221,6 +250,21 @@ class FrontEndAttentionTests(unittest.TestCase):
         self.assertTrue(outcome.payload["ok"], msg="unchanged")
         unknown = endpoint.call("nonsense", {}, lambda: False)
         self.assertIsNone(unknown.payload["attention"], msg="not looked at")
+
+    def test_a_tool_call_reads_after_its_operation(self) -> None:
+        """What the call itself settles or holds is told as it is now."""
+        journal: list[str] = []
+        book = Book(status=JournalStatus(journal))
+        endpoint = ServicesToolEndpoint(
+            services=book.services(),
+            wait_max_s=1.0,
+            parse_json=json.loads,
+            log_reading=book.log_reading,
+            warnings=ThreadWarnings(),
+            attention=reading(JournalHeld(journal)),
+        )
+        endpoint.call("status", {"run_id": ID}, lambda: False)
+        self.assertEqual(journal, ["operation", "attention"], msg="in this order")
 
 
 if __name__ == "__main__":

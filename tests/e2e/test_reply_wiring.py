@@ -14,6 +14,7 @@ from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import DecisionLogError
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, ProcessIdentity
+from agents_dispatcher.composition import cli as composition
 from agents_dispatcher.composition.cli import build_services
 from agents_dispatcher.domain.run import Limits, RunId, RunState, TerminalReason
 from agents_dispatcher.interfaces.cli.app import main
@@ -132,3 +133,62 @@ class ServiceWiringTests(BackgroundCase):
         with patch.object(FileQuarantineLog, "record", side_effect=lost):
             codes = self.submit()
         self.assertIn("LOG_LINE_LOST", codes, msg="the re-check's warning")
+
+
+class AccountAttentionWiringTests(BackgroundCase):
+    """The reader the console script builds takes both of its settings from the account."""
+
+    def setUp(self) -> None:
+        """Keep the user settings where the composition root reads them."""
+        super().setUp()
+        self.settings_file = self.home / ".config" / "agents-dispatcher" / "settings.toml"
+        self.settings_file.parent.mkdir(parents=True)
+        self.extra_settings = '[public]\nattention_max_items = 1\nattention_busy_s = "0.1"\n'
+        self.settings()
+        home = patch.object(composition, "account_home_dir", lambda: str(self.home))
+        home.start()
+        self.addCleanup(home.stop)
+
+    def test_the_limit_and_the_short_wait_come_from_their_keys(self) -> None:
+        """One item of two is listed, and a held store is given up on quickly."""
+        held_run(self)
+        held_run(self)
+        items, notices = composition.build_account_attention().read()
+        self.assertEqual(len(items or ()), 1, msg="attention_max_items")
+        self.assertEqual([n.code for n in notices], ["ATTENTION_TRUNCATED"], msg="the total")
+        path = f"{self.root}/state/runs.sqlite3"
+        with closing(sqlite3.connect(path, isolation_level=None)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            began = time.monotonic()
+            items, _ = composition.build_account_attention().read()
+            waited = time.monotonic() - began
+            writer.execute("ROLLBACK")
+        self.assertIsNone(items, msg="not read")
+        self.assertLess(waited, 1.5, msg="attention_busy_s, not the store's own 2 s")
+
+    def test_a_run_that_a_command_takes_out_of_quarantine_is_no_longer_listed(self) -> None:
+        """The list is read after the operation."""
+        run_id = held_run(self)
+        warnings = ThreadWarnings()
+        stdout = io.StringIO()
+        main(
+            ["quarantine", "resolve", run_id.value, "--release", "--confirm", run_id.value],
+            stdout,
+            io.StringIO(),
+            skeleton.FixedVersion(),
+            lambda: build_services(
+                self.settings(),
+                account_home=str(self.home),
+                account_user="example",
+                interpreter=sys.executable,
+                path=f"{self.bin}:/usr/bin:/bin",
+                user_settings=str(self.settings_file),
+                warnings=warnings,
+            ),
+            SignalInterrupts(),
+            warnings=warnings,
+            attention=composition.build_account_attention(),
+        )
+        reply = json.loads(stdout.getvalue())
+        self.assertEqual(reply["result"].get("success", {}).get("outcome"), "RELEASED", msg=reply)
+        self.assertEqual(reply["attention"], [], msg="nothing waits any more")
