@@ -8,7 +8,10 @@ from pathlib import Path
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
-from agents_dispatcher.application.log_read import ReadLog
+from agents_dispatcher.application.attention import Attention, AttentionReader
+from agents_dispatcher.application.call_warnings import CallWarnings
+from agents_dispatcher.application.log_read import LogReading, ReadLog
+from agents_dispatcher.application.reply import AttentionItem
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.domain.run import RunId
@@ -52,6 +55,44 @@ class NoRuns:
         return False
 
 
+class FullWarnings(ThreadWarnings):
+    """Three flooded codes of long messages that double when escaped."""
+
+    def begin(self) -> None:
+        """Start the call already full."""
+        super().begin()
+        for code in ("STORE_LEFTOVER", "SWEEP_PROBLEM", "LOG_LINE_LOST"):
+            for _ in range(30):
+                self.add(code, '"\\' * 1000)
+
+
+class FullAttention:
+    """As many held runs as a reply lists."""
+
+    def read(self) -> Attention:
+        """Return twenty items."""
+        ids = (f"{number:08d}-0000-4000-8000-000000000000" for number in range(20))
+        items = tuple(
+            AttentionItem(f"quarantine:{i}", "RUN_QUARANTINED", f"run {i} is held", f"resolve {i}")
+            for i in ids
+        )
+        return items, ()
+
+
+def endpoint_over(
+    reading: LogReading, warnings: CallWarnings, attention: AttentionReader
+) -> ServicesToolEndpoint:
+    """Return an endpoint whose `log` reads for real."""
+    return ServicesToolEndpoint(
+        services=Book().services(),
+        wait_max_s=20.0,
+        parse_json=json.loads,
+        log_reading=reading,
+        warnings=warnings,
+        attention=attention,
+    )
+
+
 class LogToolOverFilesTests(unittest.TestCase):
     """The shipped bound with a real reader."""
 
@@ -68,15 +109,8 @@ class LogToolOverFilesTests(unittest.TestCase):
             max_items=SETTINGS.public_log_max_items,
             answer_bytes=SETTINGS.mcp.log_answer_bytes,
         )
-        book = Book()
-        self.endpoint = ServicesToolEndpoint(
-            services=book.services(),
-            wait_max_s=20.0,
-            parse_json=json.loads,
-            log_reading=reading,
-            warnings=ThreadWarnings(),
-            attention=NoAttention(),
-        )
+        self.reading = reading
+        self.endpoint = endpoint_over(reading, ThreadWarnings(), NoAttention())
 
     def call(self, arguments: dict[str, object]) -> dict[str, object]:
         """Call the tool; the answer must conform to its schema."""
@@ -100,6 +134,19 @@ class LogToolOverFilesTests(unittest.TestCase):
         frame = encode_frame(
             _result_for(1, self.endpoint.call("log", {"limit": 2000}, lambda: False))
         )
+        self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
+
+    def test_the_largest_answer_still_fits_with_full_warnings_and_attention(self) -> None:
+        """What a reply carries beside the result takes its room in the same frame."""
+        filler = '"\\' * 900
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 400)) + "\n", encoding="utf-8"
+        )
+        self.endpoint = endpoint_over(self.reading, FullWarnings(), FullAttention())
+        outcome = self.endpoint.call("log", {"limit": 2000}, lambda: False)
+        self.assertEqual(len(outcome.payload["attention"]), 20, "a full list")  # type: ignore[arg-type]
+        self.assertGreater(len(outcome.payload["warnings"]), 60, "full warnings")  # type: ignore[arg-type]
+        frame = encode_frame(_result_for(1, outcome))
         self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
 
     def test_going_back_with_until_reaches_every_older_record_once(self) -> None:
