@@ -4,7 +4,6 @@ import json
 import sys
 import tempfile
 import textwrap
-import time
 import uuid
 from datetime import UTC
 from pathlib import Path
@@ -161,27 +160,31 @@ class OutputSinkTests(ConfinementCase):
     """The output of the worker reaches the sink while the worker still runs."""
 
     def test_the_sink_gets_the_output_as_it_grows_and_all_of_it_by_the_end(self) -> None:
-        """The first line is delivered long before the worker ends; nothing is lost or doubled."""
-        arrivals: list[tuple[float, str]] = []
+        """The worker ends only once the sink has its first line; nothing is lost or doubled."""
+        delivered: list[str] = []
+        seen = self.sandbox / "first-line-seen"
 
         def sink(text: str) -> None:
-            arrivals.append((time.monotonic(), text))
+            delivered.append(text)
+            if "first" in "".join(delivered):
+                seen.touch()
 
         outcome = self.execute(
-            """
-            import sys, time
+            f"""
+            import pathlib, sys, time
             print("first", flush=True)
-            time.sleep(1.5)
+            deadline = time.monotonic() + 30
+            while not pathlib.Path({str(seen)!r}).exists():
+                if time.monotonic() > deadline:
+                    sys.exit(3)
+                time.sleep(0.05)
             print("second", flush=True)
             """,
             sink=sink,
         )
-        self.assertEqual(
-            "".join(text for _when, text in arrivals), outcome.stdout, msg="the same text, once"
-        )
-        first = next(when for when, text in arrivals if "first" in text)
-        last = arrivals[-1][0]
-        self.assertGreater(last - first, 1.0, msg="the first line came while the worker slept")
+        self.assertEqual("".join(delivered), outcome.stdout, msg="the same text, once")
+        self.assertEqual(outcome.exit_status, 0, msg="the first line came while the worker ran")
+        self.assertEqual(outcome.stdout, "first\nsecond\n", msg="and both lines are there")
 
     def test_a_sink_that_cannot_write_is_noted_and_the_run_goes_on(self) -> None:
         """A log fault after the start never ends the worker; it is said in the supervisor notes."""

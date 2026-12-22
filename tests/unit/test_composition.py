@@ -5,7 +5,6 @@ import io
 import os
 import sqlite3
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -19,6 +18,7 @@ from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, VendorWrite
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.account_gates import ProviderAccountGate
@@ -288,37 +288,36 @@ class StartWiringTests(CompositionCase):
             services.start.start(TaskSpec(repo=repo, task="fix"))
         elapsed = time.monotonic() - began
         self.assertIsInstance(caught.exception.cause, LaunchLostError, msg="lost")
-        self.assertLess(elapsed, 3.0, msg="bounded by startup_s, not by a default")
+        # Below the default of 30 s, and far above composing, git and the start of a child.
+        self.assertLess(elapsed, 20.0, msg="bounded by startup_s, not by a default")
 
     def test_the_scan_setting_sets_how_often_start_looks_for_a_claim(self) -> None:
-        """A claim recorded 0.3 s in is seen within a scan, long before the 5 s bound."""
+        """The pause between two looks is the setting; a claim is seen at the next look."""
         repo = make_repo(self.root / "repo")
-        settings = self.settings(extra='[watchdog]\nstartup_s = "5"\nscan_s = "0.05"\n')
+        settings = self.settings(extra='[watchdog]\nstartup_s = "60"\nscan_s = "0.05"\n')
         store = self.store(settings)
+        pauses: list[float] = []
 
-        def claim_when_accepted() -> None:
-            deadline = time.monotonic() + 4.0
-            while time.monotonic() < deadline:
-                runs = store.unfinished()
-                if runs:
-                    time.sleep(0.3)
-                    store.claim(runs[0].run_id, GONE_SUPERVISOR)
-                    return
-                time.sleep(0.01)
+        class ClaimingSleeper(SystemSleeper):
+            """Records each pause and claims the accepted run during the first one."""
 
-        thread = threading.Thread(target=claim_when_accepted)
-        thread.start()
-        self.addCleanup(thread.join)
+            def sleep(self, seconds: float) -> None:
+                if not pauses:
+                    store.claim(store.unfinished()[0].run_id, GONE_SUPERVISOR)
+                pauses.append(seconds)
+                super().sleep(seconds)
+
         # A stand-in supervisor that reads its whole brief, as the real one does, and ends: a
         # child that ends before reading would make the hand-over fail, which is another test.
         reader = self.root / "reading-supervisor"
         descriptor = os.open(reader, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write("#!/bin/sh\ncat > /dev/null\n")
-        began = time.monotonic()
-        services = self.compose(settings, interpreter=str(reader))
-        services.start.start(TaskSpec(repo=repo, task="fix"))
-        self.assertLess(time.monotonic() - began, 2.0, msg="seen at the scan, not at the bound")
+            # By its full path: the PATH of the launched child is the test's own folder.
+            handle.write("#!/bin/sh\n/bin/cat > /dev/null\n")
+        with mock.patch("agents_dispatcher.composition.cli.SystemSleeper", ClaimingSleeper):
+            services = self.compose(settings, interpreter=str(reader))
+            services.start.start(TaskSpec(repo=repo, task="fix"))
+        self.assertEqual(pauses, [0.05], msg="one pause of the configured length, then seen")
 
 
 class SweepWarningTests(CompositionCase):
