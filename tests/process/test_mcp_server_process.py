@@ -18,7 +18,10 @@ from tests.support.run_spies import RUN_ID
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN = RUN_ID.value
-WAIT_S = 20.0
+# Only a hang reaches it. A `route` answer contains a login check of up to
+# `inspector.timeout_s` = 20 s for the one provider these tests enable, then git and the wait for
+# the supervisor's claim; so 20 s was no larger than one of its own steps.
+WAIT_S = 60.0
 INIT = {
     "jsonrpc": "2.0",
     "id": "init",
@@ -49,6 +52,7 @@ class Server:
         extra_env: Mapping[str, str] | None = None,
     ) -> None:
         """Start the child `module`; `settings` is user TOML over the shipped defaults."""
+        self.entered_wait = Path(directory) / "wait-entered"
         env = {
             **os.environ,
             "MCP_TEST_LOG_DIR": directory,
@@ -103,6 +107,15 @@ class Server:
         self.send(INIT)
         self.receive()
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def until_a_wait_is_blocked(self) -> None:
+        """Return once a worker of the server is inside a wait of the fake use case."""
+        deadline = time.monotonic() + WAIT_S
+        while not self.entered_wait.exists():
+            if time.monotonic() > deadline:
+                message = "no worker took the wait"
+                raise AssertionError(message)
+            time.sleep(0.02)
 
     def close_input(self) -> None:
         """End the client's side of the session."""
@@ -201,21 +214,21 @@ class McpProcessTests(unittest.TestCase):
 
     def test_end_of_input_cancels_a_blocked_wait_so_the_drain_is_not_used_up(self) -> None:
         """The wait is told to stop, returns, and the exit does not wait out the drain bound."""
-        server = self.start()
+        server = self.start('[mcp]\nshutdown_drain_s = "30"\nshutdown_total_s = "40"\n')
         server.open()
         server.send(call("w", "wait", {"run_id": RUN}))
-        time.sleep(0.3)
+        server.until_a_wait_is_blocked()
         started = time.monotonic()
         server.close_input()
         self.assertEqual(server.finish(), 0, msg="exit code 0")
-        self.assertLess(time.monotonic() - started, 1.5, msg="well inside shutdown_drain_s = 2")
+        self.assertLess(time.monotonic() - started, 20.0, msg="well inside shutdown_drain_s = 30")
 
     def test_a_cancelled_wait_gets_no_answer(self) -> None:
         """`notifications/cancelled` ends the wait quietly."""
         server = self.start()
         server.open()
         server.send(call("w", "wait", {"run_id": RUN}))
-        time.sleep(0.3)
+        server.until_a_wait_is_blocked()
         server.send(
             {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "w"}}
         )
@@ -230,9 +243,10 @@ class McpProcessTests(unittest.TestCase):
         """One worker and one queue place hold two waits; the third call is refused."""
         server = self.start("[mcp.normal]\nworkers = 1\nqueue = 1\n")
         server.open()
-        for name in ("a", "b", "c"):
+        server.send(call("a", "wait", {"run_id": RUN}))
+        server.until_a_wait_is_blocked()  # the worker is taken, so the queue is empty
+        for name in ("b", "c"):
             server.send(call(name, "wait", {"run_id": RUN}))
-            time.sleep(0.3)  # let the worker take the first call before the next arrives
         answer = server.receive()
         self.assertEqual(answer["id"], "c", msg="the third call was refused at once")
         result = answer["result"]
@@ -258,7 +272,7 @@ class McpProcessTests(unittest.TestCase):
         server = self.start()
         server.open()
         server.send(call("w", "wait", {"run_id": RUN}))
-        time.sleep(0.3)
+        server.until_a_wait_is_blocked()
         started = time.monotonic()
         server.process.send_signal(signal.SIGTERM)
         self.assertEqual(server.finish(), 0, msg="exit code 0")

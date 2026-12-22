@@ -17,7 +17,7 @@ from pathlib import Path
 from agents_dispatcher.adapters.system.settings_loader import shipped_defaults_text
 from agents_dispatcher.adapters.system.settings_starter import starter_text
 from tests.e2e import test_walking_skeleton as skeleton
-from tests.e2e.test_background_runs import SLOW, BackgroundCase
+from tests.e2e.test_background_runs import BackgroundCase
 from tests.support import cli_real_child
 from tests.support.cli_failure import failure_of
 from tests.support.reply import reply_success
@@ -54,7 +54,7 @@ class RealCliCase(BackgroundCase):
         self.settings_file = self.home / ".config" / "agents-dispatcher" / "settings.toml"
         self.settings_file.parent.mkdir(parents=True)
         self.settings()
-        self.install(SLOW)
+        self.install_held_worker()
 
     def run_cli(self, *argv: str) -> skeleton.Outcome:
         """Run one command as a child process against the temporary account."""

@@ -17,6 +17,7 @@ import unittest
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 from agents_dispatcher.adapters.system.os_signaller import OsSignaller
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
@@ -42,7 +43,12 @@ from agents_dispatcher.composition.wiring import denied_read_paths
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import LimitKind, Limits, RunId
-from tests.support.confinement_kit import Knobs, real_confinement
+from tests.support.confinement_kit import (
+    Knobs,
+    LateWatch,
+    real_confinement,
+    until_the_worker_has_ended,
+)
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.narrow import present
 
@@ -144,6 +150,46 @@ class ConfinementCase(HardTimeoutCase):
         return self.confinement(denied=denied, provider=provider).run(
             command, workspace, egress, limits, self.started.append, should_stop, mode
         )
+
+
+class LateWatchTests(ConfinementCase):
+    """The reports of the shim that were already waiting when the watch began are all read."""
+
+    def execute_late(
+        self, hard_s: float, should_stop: Callable[[], bool] = lambda: False
+    ) -> ExecutionOutcome:
+        """Run a worker that ends at once, watched only after it has ended."""
+        build = self.confinement
+        last_act = self.sandbox / "ran.txt"
+        held = until_the_worker_has_ended(self.table, last_act)
+
+        def late(
+            *, denied: tuple[str, ...] = (), provider: ProviderProfile = CLAUDE_CODE
+        ) -> LateWatch:
+            return LateWatch(build(denied=denied, provider=provider), held)
+
+        with mock.patch.object(self, "confinement", late):
+            limits = Limits(hard_s=hard_s, memory_bytes=8 * 1024**3)
+            code = f"open({str(last_act)!r}, 'w').close()"
+            return self.execute(code, limits=limits, should_stop=should_stop)
+
+    def test_an_end_that_is_already_reported_is_seen(self) -> None:
+        """Both reports wait in the pipe: the second is not lost behind the first."""
+        outcome = self.execute_late(20.0)
+        self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
+        self.assertIsNone(outcome.limit_hit, msg="and no limit is claimed")
+
+    def test_an_end_reported_before_the_limit_is_judged_wins_over_the_limit(self) -> None:
+        """The limit is passed at the first look; the worker had ended long before."""
+        outcome = self.execute_late(0.000001)
+        self.assertEqual(outcome.exit_status, 0, msg="the status of the worker")
+        self.assertIsNone(outcome.limit_hit, msg="not a time limit")
+
+    def test_an_end_reported_before_a_stop_is_asked_about_wins_over_the_stop(self) -> None:
+        """A worker that has ended is not told as stopped."""
+        outcome = self.execute_late(20.0, should_stop=lambda: True)
+        self.assertEqual(outcome.exit_status, 0, msg="the status of the worker")
+        self.assertFalse(outcome.stopped, msg="not a stopped run")
 
 
 class WriteAndReadTests(ConfinementCase):

@@ -29,7 +29,7 @@ from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
 
 SRC = Path(__file__).resolve().parents[2] / "src"
-SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
+DONE = "printf '%s\\n' x > done.txt\n" + skeleton.success_json("done")
 STARTER = """\
 import io
 import json
@@ -87,6 +87,23 @@ class BackgroundCase(skeleton.SkeletonCase):
     def install(self, body: str) -> None:
         """Install a fake claude with this body."""
         FakeExecutable("claude", skeleton.VERSION_GUARD + body, skeleton.SPEC).write_to(self.bin)
+
+    def install_held_worker(self) -> None:
+        """Install a worker that ends only after `release`, so no load can end it too early."""
+        gate = self.root / "release-the-worker"
+        self.install(
+            "waited=0\n"
+            f"while [ ! -e '{gate}' ]; do\n"
+            "  waited=$((waited+1)); [ $waited -gt 600 ] && exit 9\n"
+            "  /bin/sleep 0.1\n"
+            "done\n"
+            "printf '%s\\n' x > done.txt\n" + skeleton.success_json("held and done")
+        )
+        self.addCleanup(self.release)  # a failed test must not leave the worker polling
+
+    def release(self) -> None:
+        """Let the held worker end."""
+        (self.root / "release-the-worker").touch()
 
     def cli(self, *argv: str) -> skeleton.Outcome:
         """Run one command in this process against the temporary account."""
@@ -151,11 +168,12 @@ class StartWaitReportTests(BackgroundCase):
 
     def test_start_returns_at_once_and_wait_and_report_follow_the_run(self) -> None:
         """`start` does not wait for the worker; `wait` ends with the run; `report` prints it."""
-        self.install(SLOW)
-        began = time.monotonic()
+        self.install_held_worker()
         run_id = self.start()
-        self.assertLess(time.monotonic() - began, 2.5, msg="start came back before the worker")
-        self.assertEqual(self.cli("report", run_id).code, 3, msg="an unfinished run is pending")
+        self.assertEqual(
+            self.cli("report", run_id).code, 3, msg="start did not wait for the worker"
+        )
+        self.release()
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
         self.assertEqual(reply_success(waited.stdout)["completion"], "READY", msg="ready")
@@ -225,17 +243,18 @@ class StartWaitReportTests(BackgroundCase):
 
     def test_status_shows_a_live_owner_and_an_unknown_id_exits_twenty_one(self) -> None:
         """The owner lock is what `owner_alive` reports."""
-        self.install(SLOW)
+        self.install_held_worker()
         run_id = self.start()
         status = reply_success(self.cli("status", run_id).stdout)
         self.assertTrue(status["owner_alive"], msg="the supervisor holds the run")
+        self.release()
         self.cli("wait", run_id)
         unknown = self.cli("status", "3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a")
         self.assertEqual(unknown.code, 21, msg="unknown run")
 
     def test_status_shows_the_login_and_quota_evidence_the_route_was_admitted_with(self) -> None:
         """The selected link carries what the account gate read, and a warning for no quota."""
-        self.install(SLOW)
+        self.install(DONE)
         run_id = self.start()
         status = reply_success(self.cli("status", run_id).stdout)
         (selected,) = [item for item in status["route"] if item["disposition"] == "SELECTED"]
@@ -270,7 +289,7 @@ class SurvivalTests(BackgroundCase):
 
     def test_a_run_goes_on_after_the_process_that_started_it_has_exited(self) -> None:
         """`start` runs in a child that exits; the run still completes."""
-        self.install(SLOW)
+        self.install_held_worker()
         self.settings()
         script = self.root / "starter.py"
         script.write_text(
@@ -293,6 +312,7 @@ class SurvivalTests(BackgroundCase):
         )
         self.assertEqual(completed.returncode, 0, msg=completed.stderr)
         run_id = str(reply_success(completed.stdout)["run_id"])
+        self.release()
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
 
@@ -330,10 +350,11 @@ class ConcurrencyAndConfinementTests(BackgroundCase):
 
     def test_two_runs_at_once_both_complete_on_their_own_branches(self) -> None:
         """Separate supervisors, separate worktrees."""
-        self.install(SLOW)
+        self.install_held_worker()
         other = Path(make_repo(self.root / "other"))
         first, second = self.start(), self.start(other)
         self.assertNotEqual(first, second, msg="two ids")
+        self.release()
         for run_id in (first, second):
             self.assertEqual(self.cli("wait", run_id).code, 0, msg=f"{run_id} completed")
         self.assertIn(f"agentsd-run-{first}", git(self.repo, "branch", "--list"), msg="branch 1")

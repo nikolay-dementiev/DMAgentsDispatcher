@@ -10,7 +10,6 @@ cleanup rounds find what is left by group, ancestry, marker and folder, stop it 
 import contextlib
 import json
 import os
-import select
 import sys
 import time
 from collections.abc import Callable
@@ -40,6 +39,7 @@ from agents_dispatcher.application.ports import (
     DiskWalk,
     EgressEndpoint,
     ExecutionOutcome,
+    LineStream,
     OutputDigest,
     PipedProcess,
     PreparedWorkspace,
@@ -441,26 +441,36 @@ class SeatbeltConfinement:
         started = self._clock.now()
         stream = shim.stdout
         while True:
-            readable, _, _ = select.select([stream], [], [], self._config.scan_s)
-            if readable:
-                line = stream.readline().strip()
-                if line.startswith(FAILED_PREFIX):
-                    raise LaunchError(line.removeprefix(FAILED_PREFIX))
-                if line.startswith(STARTED_PREFIX):
-                    self._worker_started(
-                        worker, int(line.removeprefix(STARTED_PREFIX)), meters.logs
-                    )
-                if line.startswith(EXIT_PREFIX):
-                    return _WatchEnd(exit_status=int(line.removeprefix(EXIT_PREFIX)))
-                if not line:
-                    message = "the launcher shim ended without reporting"
-                    raise LaunchError(message)
+            reported = self._read_reports(stream, worker, meters.logs)
+            if reported is not None:
+                return reported
             self._follow(meters.tail, meters.logs, everything=False)
             breach = self._breach(started, limits, meters)
             if breach is not None:
                 return breach
             if should_stop():
                 return _WatchEnd(stopped=True)
+
+    def _read_reports(self, stream: LineStream, worker: _Worker, logs: Path) -> "_WatchEnd | None":
+        """Read what the shim reports for one scan; return the end of the worker when it is there.
+
+        Every report that is already waiting is read before the caller judges a limit or a stop:
+        a worker that has ended is not stopped, and not told as timed out.
+        """
+        line = stream.read_line(self._config.scan_s)
+        while line is not None:
+            text = line.strip()
+            if not text:
+                message = "the launcher shim ended without reporting"
+                raise LaunchError(message)
+            if text.startswith(FAILED_PREFIX):
+                raise LaunchError(text.removeprefix(FAILED_PREFIX))
+            if text.startswith(STARTED_PREFIX):
+                self._worker_started(worker, int(text.removeprefix(STARTED_PREFIX)), logs)
+            if text.startswith(EXIT_PREFIX):
+                return _WatchEnd(exit_status=int(text.removeprefix(EXIT_PREFIX)))
+            line = stream.read_line(0.0)
+        return None
 
     def _breach(self, started: float, limits: Limits, meters: "_Meters") -> "_WatchEnd | None":
         """Return how the run must end now because of a limit or a lost view, or None."""
@@ -555,11 +565,8 @@ class SeatbeltConfinement:
             left = deadline - time.monotonic()
             if left <= 0:
                 return lines
-            readable, _, _ = select.select([stream], [], [], min(left, 0.5))
-            if not readable:
-                continue
-            line = stream.readline()
-            if not line:
+            line = stream.read_line(left)
+            if not line:  # the end of the output, or no more of it in time
                 return lines
             lines.append(line.strip())
 

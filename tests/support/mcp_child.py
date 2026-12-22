@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from agents_dispatcher.adapters.system.decision_log import FileMcpLog
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
@@ -47,11 +48,16 @@ class NoisyStatus:
 class BlockingWait:
     """Waits until the caller no longer wants the answer."""
 
+    def __init__(self, entered: Path) -> None:
+        """Keep the file that tells the test a worker is inside a wait."""
+        self._entered = entered
+
     def wait(
         self, run_id: RunId, timeout_s: float | None, should_stop: Callable[[], bool] | None = None
     ) -> WaitResult:
         """Poll the cancellation probe like the real wait does."""
         del run_id, timeout_s
+        self._entered.touch()
         while should_stop is not None and not should_stop():
             time.sleep(0.02)
         return WaitResult(ready=False, status=make_status())
@@ -94,7 +100,7 @@ def main() -> int:
         start=MeetingStart(),
         status=NoisyStatus(),
         stop=QuickStop(),
-        wait=BlockingWait(),
+        wait=BlockingWait(Path(log_directory) / "wait-entered"),
         report=FakeReport(),
         quarantine=FakeQuarantine(),
     )

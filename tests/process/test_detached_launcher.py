@@ -148,8 +148,9 @@ class DetachedLauncherTests(HardTimeoutCase):
     def test_the_supervisor_leads_its_own_session_and_the_call_does_not_wait(self) -> None:
         """A new session survives the caller's terminal; launch returns while it still runs."""
         started = time.monotonic()
-        self.launcher(linger=3.0).launch(self.run_id, "brief")
-        self.assertLess(time.monotonic() - started, 2.5, msg="launch returned before the end")
+        self.launcher(linger=60.0).launch(self.run_id, "brief")
+        self.assertLess(time.monotonic() - started, 30.0, msg="launch returned before the end")
+        self.addCleanup(os.kill, int(str(self.record()["pid"])), signal.SIGKILL)
         record = self.record()
         self.assertNotEqual(record["sid"], os.getsid(0), msg="a new session")
         self.assertEqual(record["sid"], record["pid"], msg="the supervisor leads it")
