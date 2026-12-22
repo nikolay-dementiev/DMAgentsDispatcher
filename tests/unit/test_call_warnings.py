@@ -7,8 +7,9 @@ import unittest
 from collections.abc import Callable
 
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
-from agents_dispatcher.application.call_warnings import STORE_LEFTOVER
-
+from agents_dispatcher.application.call_warnings import STORE_LEFTOVER, told_and_kept
+from agents_dispatcher.application.public_views import quarantine_answer
+from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
 from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.interfaces.cli.app import main
@@ -105,6 +106,58 @@ class ToolWarningTests(unittest.TestCase):
             thread.join(BOUND_S)
         expected = {name: [{"code": "MINE", "message": name}] for name in ("first", "second")}
         self.assertEqual(answers, expected, msg="each call its own")
+
+
+class BoundedWarningTests(unittest.TestCase):
+    """A reply stays small whatever went wrong beside the call."""
+
+    def taken(self, warnings: ThreadWarnings) -> list[tuple[str, str]]:
+        """Return codes and messages."""
+        return [(notice.code, notice.message) for notice in warnings.taken()]
+
+    def test_a_flood_of_one_code_is_cut_and_counted_and_others_stay(self) -> None:
+        """Twenty of a code are told; the rest are counted."""
+        warnings = ThreadWarnings()
+        warnings.begin()
+        for number in range(500):
+            warnings.add("SWEEP_PROBLEM", f"run {number}")
+        warnings.add("QUOTA", "of the selected link")
+        told = self.taken(warnings)
+        self.assertEqual(len(told), 22, msg="twenty, the other code, the count")
+        self.assertEqual(told[0], ("SWEEP_PROBLEM", "run 0"), msg="in order")
+        self.assertIn(("QUOTA", "of the selected link"), told, msg="not crowded out")
+        left = "480 more SWEEP_PROBLEM warnings are left out; standard error has them all"
+        self.assertEqual(told[-1], ("WARNINGS_TRUNCATED", left), msg="counted")
+
+    def test_a_long_message_is_cut(self) -> None:
+        """One message cannot fill a reply."""
+        warnings = ThreadWarnings()
+        warnings.begin()
+        warnings.add("LONG", "x" * 5_000)
+        self.assertLessEqual(len(warnings.taken()[0].message.encode()), 1024, msg="bounded")
+
+    def test_the_notes_of_a_resolution_are_bounded_too(self) -> None:
+        """A resolution can carry one note for each process it could not read."""
+        notes = tuple("y" * 3_000 for _ in range(50))
+        resolution = Resolution(RUN_ID, ResolutionOutcome.SETTLED, warnings=notes)
+        told = quarantine_answer(resolution).warnings
+        self.assertEqual(len(told), 21, msg="twenty and the count")
+        self.assertEqual(
+            told[-1].message, "30 more QUARANTINE_FOLLOW_UP warnings are left out", msg="count"
+        )
+        self.assertLessEqual(len(told[0].message.encode()), 1024, msg="each bounded")
+
+    def test_a_warning_is_kept_even_when_standard_error_is_gone(self) -> None:
+        """The reply is the other place a warning is told."""
+        warnings = ThreadWarnings()
+        warnings.begin()
+
+        def gone(message: str) -> None:
+            raise OSError(message)
+
+        with self.assertRaises(OSError, msg="the writer's failure still shows"):
+            told_and_kept(warnings, STORE_LEFTOVER, gone)("left")
+        self.assertEqual(warnings.taken(), (Notice(STORE_LEFTOVER, "left"),), msg="kept")
 
 
 if __name__ == "__main__":
