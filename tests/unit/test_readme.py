@@ -58,6 +58,8 @@ class ReadmeTests(unittest.TestCase):
             '"completion"',
             "`report` of a run that did not complete",
             "`schema_version` rises",
+            "`result` has exactly these two cases",
+            "a third case raises `schema_version`",
             "A client ignores",
             "RUN_WITHOUT_REASON",
             "QUARANTINE_FOLLOW_UP",
