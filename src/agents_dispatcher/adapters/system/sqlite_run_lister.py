@@ -36,7 +36,7 @@ class SqliteRunLister:
             with closing(open_read_only(self._path, self._busy_s)) as connection:
                 names = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
                 known = "caller_ref" in names
-                if query.caller_ref is not None and not known:
+                if query.caller_ref is not None and names and not known:
                     return ()
                 filters, values = _where(query)
                 select = RUN_SELECT if known else RUN_SELECT_WITHOUT_CALLER_REF

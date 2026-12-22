@@ -178,7 +178,7 @@ _COLUMNS = (
 )
 RUN_SELECT = f"SELECT {_COLUMNS} FROM runs"  # noqa: S608 - constant column list
 # For a reader that does not migrate: a store older than version 7 has no caller reference.
-RUN_SELECT_WITHOUT_CALLER_REF = RUN_SELECT.replace(" caller_ref FROM", " NULL FROM")
+RUN_SELECT_WITHOUT_CALLER_REF = RUN_SELECT.replace(" caller_ref", " NULL")
 
 
 def stored_run(row: tuple[Any, ...]) -> StoredRun:
