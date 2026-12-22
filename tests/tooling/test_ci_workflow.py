@@ -62,7 +62,10 @@ class CiWorkflowTests(unittest.TestCase):
 
     def test_it_runs_for_pull_requests_main_and_by_hand_without_the_target_event(self) -> None:
         """`pull_request_target` would give a fork's code the rights of the repository."""
-        triggers = "\non:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n\npermissions:\n"
+        triggers = (
+            "\non:\n  pull_request:\n  push:\n    branches: [main]\n"
+            "  workflow_dispatch:\n\npermissions:\n"
+        )
         self.assertIn(triggers, self.text, msg="the three triggers and no other")
         self.assertNotIn("pull_request_target", self.text, msg="never the target event")
 
