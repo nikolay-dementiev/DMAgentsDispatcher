@@ -35,6 +35,7 @@ from agents_dispatcher.adapters.system.settings_loader import (
     user_settings_path,
 )
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
+from agents_dispatcher.adapters.system.sqlite_held_runs import SqliteHeldRuns
 from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore, write_warning
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
@@ -44,6 +45,7 @@ from agents_dispatcher.adapters.system.timestamps import iso_utc
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog
+from agents_dispatcher.application.attention import AttentionReader, HeldRuns, ReadAttention
 from agents_dispatcher.application.call_warnings import (
     LOG_LINE_LOST,
     STORE_LEFTOVER,
@@ -84,6 +86,7 @@ def main() -> int:
     """Entry point of the console script."""
     warnings = ThreadWarnings()
     services = partial(build_account_services, warnings)
+    attention = build_account_attention()
     return run_cli(
         sys.argv[1:],
         sys.stdout,
@@ -91,12 +94,13 @@ def main() -> int:
         PackageMetadataVersionSource(),
         services,
         SignalInterrupts(),
-        serve_mcp=lambda: serve_account(services, warnings=warnings),
+        serve_mcp=lambda: serve_account(services, warnings=warnings, attention=attention),
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
         log_reading=build_account_log_reading,
         actions=AccountActionLog(),
         warnings=warnings,
+        attention=attention,
     )
 
 
@@ -129,6 +133,19 @@ def build_account_services(warnings: WarningSink) -> Services:
         user_settings=user_settings_path(account_home),
         warnings=warnings,
     )
+
+
+def build_account_attention() -> AttentionReader:
+    """Build the reader of what waits for a person; it loads the settings at each reading."""
+
+    def source() -> tuple[HeldRuns, int]:
+        settings = load_account_settings(account_home_dir())
+        runs = SqliteHeldRuns(
+            f"{settings.store_path}/{STORE_FILE}", busy_s=settings.public_attention_busy_s
+        )
+        return runs, settings.public_attention_max_items
+
+    return ReadAttention(source)
 
 
 def build_account_log_reading() -> LogReading:

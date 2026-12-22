@@ -3,6 +3,7 @@
 import json
 from typing import TextIO, assert_never
 
+from agents_dispatcher.application.attention import AttentionReader
 from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.reply import (
     Answer,
@@ -31,12 +32,14 @@ class Output:
         text: bool = False,
         operation: str | None = None,
         warnings: CallWarnings | None = None,
+        attention: AttentionReader | None = None,
     ) -> None:
         """Keep the stream, the format and the operation the replies are about."""
         self._stream = stream
         self._text = text
         self._operation = operation
         self._warnings = warnings
+        self._attention = attention
         self._answered = False
 
     @property
@@ -47,7 +50,8 @@ class Output:
     def emit(self, result: Result[Answer]) -> None:
         """Print one reply: the envelope as JSON, or what it says as text."""
         told = self._warnings.taken() if self._warnings is not None else ()
-        reply = reply_to(self._operation, result, told)
+        items, noticed = self._attention.read() if self._attention is not None else (None, ())
+        reply = reply_to(self._operation, result, (*told, *noticed), items)
         if self._text:
             self._write(_as_text(reply))
         else:
@@ -77,5 +81,9 @@ def _as_text(reply: Reply) -> str:
     lines = [
         escape_controls(f"warning {notice.code}: {notice.message}") + "\n"
         for notice in reply.warnings
+    ]
+    lines += [
+        escape_controls(f"attention {item.code}: {item.message} ({item.remedy})") + "\n"
+        for item in reply.attention or ()
     ]
     return shown + "".join(lines)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from agents_dispatcher.application.reply import (
     Answer,
+    AttentionItem,
     CommonError,
     Failure,
     Notice,
@@ -20,11 +21,13 @@ class ToolOutcome:
     result: Result[Answer]
     operation: str | None = None
     warnings: tuple[Notice, ...] = ()
+    attention: tuple[AttentionItem, ...] | None = None
 
     @property
     def payload(self) -> dict[str, object]:
         """Return the reply the caller is given, the same one the command line prints."""
-        return reply_to(self.operation, self.result, self.warnings).as_dict()
+        reply = reply_to(self.operation, self.result, self.warnings, self.attention)
+        return reply.as_dict()
 
     @property
     def is_error(self) -> bool:

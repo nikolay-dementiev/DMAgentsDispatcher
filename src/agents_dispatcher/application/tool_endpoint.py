@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from agents_dispatcher.application.attention import AttentionReader
 from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
@@ -36,7 +37,7 @@ Handler = Callable[[Arguments, Callable[[], bool]], ToolOutcome]
 class ServicesToolEndpoint:
     """Runs the seven tools over the use cases."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the collaborators every tool call needs
         self,
         *,
         services: Services,
@@ -44,10 +45,12 @@ class ServicesToolEndpoint:
         parse_json: Callable[[str], object],
         log_reading: LogReading,
         warnings: CallWarnings | None = None,
+        attention: AttentionReader | None = None,
     ) -> None:
         """Keep the use cases, the wait bound, the parser of stored reports and the log reader."""
         self._services = services
         self._warnings = warnings
+        self._attention = attention
         self._log_reading = log_reading
         self._wait_max_s = wait_max_s
         self._parse_json = parse_json
@@ -76,7 +79,8 @@ class ServicesToolEndpoint:
             self._warnings.begin()
         outcome = self._answer(name, handler, arguments, cancelled)
         told = self._warnings.taken() if self._warnings is not None else ()
-        return replace(outcome, operation=name, warnings=told)
+        items, noticed = self._attention.read() if self._attention is not None else (None, ())
+        return replace(outcome, operation=name, warnings=(*told, *noticed), attention=items)
 
     def _answer(
         self, name: str, handler: Handler, arguments: object, cancelled: Callable[[], bool]

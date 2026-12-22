@@ -18,6 +18,7 @@ from agents_dispatcher.adapters.system.package_version import PackageMetadataVer
 from agents_dispatcher.adapters.system.settings_loader import account_home_dir
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals, claim_stdio
 from agents_dispatcher.adapters.system.work_log import work_log_for
+from agents_dispatcher.application.attention import AttentionReader
 from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
 from agents_dispatcher.application.log_read import LogReading
@@ -68,6 +69,7 @@ def serve_account(
     stderr: TextIO = sys.stderr,
     *,
     warnings: CallWarnings | None = None,
+    attention: AttentionReader | None = None,
 ) -> int:
     """Serve the real account over standard input and output; return the exit code.
 
@@ -110,6 +112,7 @@ def serve_account(
             shutdown=shutdown,
             retain=lambda: _retain(settings, mcp_log, stderr),
             warnings=warnings,
+            attention=attention,
         )
         if fail_closed and mcp_log.failed:
             stderr.write(
@@ -153,6 +156,7 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
     shutdown: threading.Event,
     retain: Callable[[], None],
     warnings: CallWarnings | None = None,
+    attention: AttentionReader | None = None,
 ) -> int:
     """Serve over two descriptors until the input ends or `shutdown` is set."""
     mcp = settings.mcp
@@ -181,6 +185,7 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
         parse_json=json.loads,
         log_reading=log_reading,
         warnings=warnings,
+        attention=attention,
     )
     return transport.serve(RetainingEndpoint(endpoint, retain), shutdown)
 

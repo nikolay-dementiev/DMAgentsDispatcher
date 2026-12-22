@@ -26,7 +26,7 @@ class SqliteRunLister:
     def recent(self, query: RunListQuery) -> tuple[ListedRun, ...]:
         """Return the matching runs, newest accepted first; no store file means no runs."""
         try:
-            if not _store_exists(self._path):
+            if not store_exists(self._path):
                 return ()
             filters, values = _where(query)
             statement = f"{RUN_SELECT}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
@@ -52,7 +52,7 @@ class SqliteRunDirectory:
     def knows(self, run_id: RunId) -> bool:
         """Say whether the store holds the run; no store file means it does not."""
         try:
-            if not _store_exists(self._path):
+            if not store_exists(self._path):
                 return False
             with closing(open_read_only(self._path, self._busy_s)) as connection:
                 row = connection.execute(
@@ -64,7 +64,7 @@ class SqliteRunDirectory:
         return row is not None
 
 
-def _store_exists(path: str) -> bool:
+def store_exists(path: str) -> bool:
     """Say whether the store file is there; a folder that cannot be searched is an error."""
     try:
         os.stat(path)  # noqa: PTH116 - `Path.exists` hides permission errors on newer Pythons

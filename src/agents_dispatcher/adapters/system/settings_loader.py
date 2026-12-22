@@ -156,6 +156,8 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         public_log_default_items=int(str(checked["public.log_default_items"])),
         public_log_max_items=int(str(checked["public.log_max_items"])),
         public_log_answer_bytes=int(str(checked["public.log_answer_bytes"])),
+        public_attention_max_items=int(str(checked["public.attention_max_items"])),
+        public_attention_busy_s=float(str(checked["public.attention_busy_s"])),
         logging_directory=_resolve(
             account_home, store, "logging.directory", str(checked["logging.directory"])
         ),
@@ -773,6 +775,8 @@ _VALIDATORS: Mapping[str, Validator] = {
     "public.log_default_items": _positive_int,
     "public.log_max_items": _positive_int,
     "public.log_answer_bytes": _positive_int,
+    "public.attention_max_items": _positive_int,
+    "public.attention_busy_s": _seconds,
     "security.input_bytes": _positive_int,
     "logging.directory": _path,
     "logging.level": _log_level,
