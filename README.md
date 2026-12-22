@@ -64,7 +64,8 @@ Every command, and every MCP tool, answers with one object. All six members are 
   that took a run, and those of `attention` below. A code is listed at most 20 times and a message
   is at most 1024 bytes; `WARNINGS_TRUNCATED` counts the rest. `STORE_LEFTOVER` is found when the
   store is opened, which `mcp serve` does before any call, so
-  `mcp serve` prints that one on standard error only.
+  `mcp serve` prints that one on standard error only, as it does a failed log retention pass
+  before a submission.
 - `attention` lists what waits for a person: today the runs in quarantine (`RUN_QUARANTINED`),
   oldest first, each with `id`, `code`, `message` and the command that settles it, `remedy`. `[]`
   means nothing waits; `null` means it was not looked at, and when a reading failed

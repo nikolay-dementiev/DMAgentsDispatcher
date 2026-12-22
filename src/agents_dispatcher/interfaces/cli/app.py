@@ -343,7 +343,7 @@ def _parse(
         output = Output(
             stdout,
             text=getattr(arguments, "format", JSON) == TEXT,
-            operation=_recognised(parser, argv),
+            operation=_operation(arguments) or _recognised(parser, argv),
             warnings=None,
             attention=None,
         )
