@@ -211,6 +211,9 @@ class FrontEndAttentionTests(unittest.TestCase):
 
     def test_a_started_run_keeps_its_id_when_the_reading_is_interrupted_or_fails(self) -> None:
         """A signal arrives while the store is read, or the reading breaks."""
+        # A suite started as a background job may ignore SIGINT; the case needs Python's handler.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         sources = {
             "signal": Held(signal_number=signal.SIGINT),
             "locked": Held(failure=RunStoreError("database is locked")),
