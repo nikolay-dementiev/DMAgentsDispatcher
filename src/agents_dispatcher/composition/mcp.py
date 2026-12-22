@@ -69,12 +69,13 @@ def serve_account(
     stderr: TextIO = sys.stderr,
     *,
     warnings: CallWarnings,
-    attention: AttentionReader,
+    attention: Callable[[Settings], AttentionReader],
 ) -> int:
     """Serve the real account over standard input and output; return the exit code.
 
     `build_services` wires the use cases; it runs after the standard streams are claimed, so
-    nothing it prints can reach the client.
+    nothing it prints can reach the client. `attention` builds its reader over the settings the
+    server starts with, so it reads the store the use cases write to.
     """
     settings = load_account_settings(account_home_dir())
     if settings.mcp.transport != "own":
@@ -112,7 +113,7 @@ def serve_account(
             shutdown=shutdown,
             retain=lambda: _retain(settings, mcp_log, stderr),
             warnings=warnings,
-            attention=attention,
+            attention=attention(settings),
         )
         if fail_closed and mcp_log.failed:
             stderr.write(
