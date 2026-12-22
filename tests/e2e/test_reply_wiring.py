@@ -16,6 +16,7 @@ from agents_dispatcher.application.errors import DecisionLogError
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, ProcessIdentity
 from agents_dispatcher.composition import cli as composition
 from agents_dispatcher.composition.cli import build_services
+from agents_dispatcher.composition.wiring import load_account_settings
 from agents_dispatcher.domain.run import Limits, RunId, RunState, TerminalReason
 from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
@@ -165,6 +166,14 @@ class AccountAttentionWiringTests(BackgroundCase):
             writer.execute("ROLLBACK")
         self.assertIsNone(items, msg="not read")
         self.assertLess(waited, 1.5, msg="attention_busy_s, not the store's own 2 s")
+
+    def test_a_reader_over_loaded_settings_keeps_their_store(self) -> None:
+        """A settings file edited later does not move what a running server is asked about."""
+        held_run(self)
+        reader = composition.attention_over(load_account_settings(str(self.home)))
+        self.settings_file.write_text('[store]\npath = "/nowhere/else"\n', encoding="utf-8")
+        items, _ = reader.read()
+        self.assertEqual(len(items or ()), 1, msg="the held run of the server's store")
 
     def test_a_run_that_a_command_takes_out_of_quarantine_is_no_longer_listed(self) -> None:
         """The list is read after the operation."""
