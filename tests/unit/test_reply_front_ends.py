@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import RunStoreError
+from agents_dispatcher.application.public_views import QUARANTINE_FOLLOW_UP
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
+from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.domain.run import TerminalReason
 from agents_dispatcher.interfaces.cli.app import main
@@ -55,7 +57,8 @@ COMMANDS: tuple[tuple[tuple[str, ...], list[str], str], ...] = (
 
 def resolved(*warnings: str) -> Book:
     """Build a book in which every command succeeds; a resolution settles with `warnings`."""
-    result = Resolution(RUN_ID, ResolutionOutcome.SETTLED, warnings=warnings)
+    notices = tuple(Notice(QUARANTINE_FOLLOW_UP, text) for text in warnings)
+    result = Resolution(RUN_ID, ResolutionOutcome.SETTLED, warnings=notices)
     return Book(
         quarantine=FakeQuarantine(result=result),
         wait=FakeWait([ended(TerminalReason.COMPLETED)]),
@@ -175,7 +178,9 @@ class OkTests(unittest.TestCase):
         """PENDING is not a problem, whatever was noted on the way."""
         for outcome in (ResolutionOutcome.STILL_QUARANTINED, ResolutionOutcome.STILL_UNVERIFIED):
             with self.subTest(outcome=outcome.name):
-                result = Resolution(RUN_ID, outcome, warnings=("still there",))
+                result = Resolution(
+                    RUN_ID, outcome, warnings=(Notice(QUARANTINE_FOLLOW_UP, "still there"),)
+                )
                 book = Book(quarantine=FakeQuarantine(result=result))
                 document = self.check_ok(["quarantine", "resolve", ID], book, 3, ok=True)
                 self.assertEqual(len(document["warnings"]), 1, msg="the note is told")

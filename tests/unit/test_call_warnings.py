@@ -141,7 +141,7 @@ class BoundedWarningTests(unittest.TestCase):
 
     def test_the_notes_of_a_resolution_are_bounded_too(self) -> None:
         """A resolution can carry one note for each process it could not read."""
-        notes = tuple("y" * 3_000 for _ in range(50))
+        notes = tuple(Notice("QUARANTINE_FOLLOW_UP", "y" * 3_000) for _ in range(50))
         resolution = Resolution(RUN_ID, ResolutionOutcome.SETTLED, warnings=notes)
         told = quarantine_answer(resolution).warnings
         self.assertEqual(len(told), 21, msg="twenty and the count")
