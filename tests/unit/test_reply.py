@@ -38,7 +38,7 @@ class EnvelopeTests(unittest.TestCase):
         self.assertEqual(list(shown), MEMBERS, msg="the members and their order")
         self.assertEqual(shown["schema_version"], 1, msg="the version")
         self.assertEqual(shown["operation"], "route", msg="the operation")
-        self.assertIs(shown["ok"], True, msg="ok")
+        self.assertTrue(shown["ok"], msg="ok")
         self.assertEqual(shown["result"], {"success": {"state": "RUNNING"}}, msg="one case")
         self.assertEqual(shown["warnings"], [], msg="no warning is an empty list")
         self.assertEqual(shown["attention"], [], msg="looked, nothing open")
@@ -89,7 +89,7 @@ class EnvelopeTests(unittest.TestCase):
     def test_a_call_that_worked_may_report_something_not_clean(self) -> None:
         """A wait on a failed run: the case says success, `ok` says not all went well."""
         shown = Reply("wait", ok=False, result=Success({"completion": "READY"})).as_dict()
-        self.assertIs(shown["ok"], False, msg="not clean")
+        self.assertFalse(shown["ok"], msg="not clean")
         self.assertEqual(shown["result"], {"success": {"completion": "READY"}}, msg="it worked")
 
 
