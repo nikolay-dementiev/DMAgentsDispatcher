@@ -39,7 +39,13 @@ sys.path.insert(0, {src!r})
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.composition.cli import build_services
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.interfaces.cli.app import main
+
+
+class NoAttention:
+    def read(self):
+        return None, ()
 
 
 class Version:
@@ -60,6 +66,7 @@ def services():
         interpreter=sys.executable,
         path={path!r},
         user_settings={settings_file!r},
+        warnings=ThreadWarnings(),
     )
 
 
@@ -67,6 +74,7 @@ out = io.StringIO()
 code = main(
     ["start", "--repo", {repo!r}, "--task", {task!r}, "--task-type", "implement"],
     out, sys.stderr, Version(), services, SignalInterrupts(),
+    warnings=ThreadWarnings(), attention=NoAttention(),
 )
 print(out.getvalue())
 sys.exit(code)
