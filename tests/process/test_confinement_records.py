@@ -38,6 +38,7 @@ class ConfinementRecordsTests(ConfinementCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.logs = Path(scratch.name) / "logs"
+        self.term_grace_s = 0.5
         self.use_log(self.logs)
 
     def use_log(self, folder: Path) -> None:
@@ -61,7 +62,7 @@ class ConfinementRecordsTests(ConfinementCase):
         return real_confinement(
             interpreter=sys.executable,
             provider=provider,
-            term_grace_s=0.5,
+            term_grace_s=self.term_grace_s,
             kill_wait_s=1.0,
             denied=denied,
             table=self.table,
@@ -116,6 +117,24 @@ class ConfinementRecordsTests(ConfinementCase):
         self.assertEqual(actions[:2], ["process.start", "process.started"], msg="the shim starts")
         self.assertIn("process.shim_ps", actions, msg="the stop looked at the table")
         self.assertEqual(actions[-1], "process.end", msg="the shim end closes its records")
+
+    def test_every_look_of_a_longer_stop_is_recorded_before_the_end_of_the_shim(self) -> None:
+        """A process that ignores TERM makes the shim look again and again; no look is lost."""
+        self.term_grace_s = 3.0
+        self.execute(
+            """
+            import subprocess, sys
+            stubborn = (
+                "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "print('up', flush=True); time.sleep(60)"
+            )
+            child = subprocess.Popen([sys.executable, "-c", stubborn], stdout=subprocess.PIPE)
+            child.stdout.readline()
+            """
+        )
+        shim = [r["action"] for r in self.records() if r["author"]["component"] == "confinement"]
+        self.assertGreater(shim.count("process.shim_ps"), 1, msg="more than one look")
+        self.assertEqual(shim[-1], "process.end", msg="and all of them before the end")
 
     def test_a_worker_start_record_that_cannot_be_written_starts_nothing(self) -> None:
         """The brief is never run when the log refuses its first record."""
