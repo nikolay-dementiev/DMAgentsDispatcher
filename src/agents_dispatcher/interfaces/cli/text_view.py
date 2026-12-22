@@ -91,8 +91,11 @@ def _summary(record: dict[str, object]) -> str:
     """Return a short account of what ran and how it ended."""
     result = record.get("result")
     if isinstance(result, dict):
-        code = result.get("exit_code")
-        how = f"exit {code}" if code is not None else f"signal {result.get('signal')}"
+        code, signal = result.get("exit_code"), result.get("signal")
+        if code is not None:
+            how = f"exit {code}"
+        else:
+            how = f"signal {signal}" if signal is not None else "end unknown"
         text = f"{how} {result.get('excerpt') or ''}".strip()
     else:
         data = record.get("data")

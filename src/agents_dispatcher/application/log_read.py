@@ -83,8 +83,8 @@ class LogSource(Protocol):
     def read(self, query: LogQuery, cancelled: Callable[[], bool]) -> LogAnswer:
         """Return the answer to `query`; a file that cannot be read is `LogUnreadableError`.
 
-        `cancelled` is looked at between files; when it is true the read ends with
-        `LogReadCancelledError`.
+        `cancelled` is looked at between files and inside a long one; when it is true the read
+        ends with `LogReadCancelledError`.
         """
         ...
 

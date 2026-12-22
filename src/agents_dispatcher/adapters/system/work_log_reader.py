@@ -122,6 +122,9 @@ class FileLogReader:
                     )
                 else:
                     state.setdefault(item.identity, _Progress()).skipped_mtime = item.mtime
+        for progress in state.values():  # only now: a later listing may have found the rest
+            if progress.cut_off is not None:
+                notes.add(f"{progress.cut_off} ends with a record that was cut off: not shown")
         if not settled:
             notes.add(
                 "the log changed while it was read: some records may be missing", critical=True
@@ -208,14 +211,16 @@ class _Progress:
     """What was read of one file: where the next unread line starts and what size was seen.
 
     A file that grows is read again from `offset`; a last line without its line feed is not
-    counted, so it is read again from its start once it is finished. `skipped_mtime` is the
-    change time at which the stop rule passed the file over.
+    counted, so it is read again from its start once it is finished; `cut_off` names the file
+    while it has such a line. `skipped_mtime` is the change time at which the stop rule passed
+    the file over.
     """
 
     offset: int = 0
     lines: int = 0
     seen: int = 0
     skipped_mtime: float | None = None
+    cut_off: str | None = None
 
 
 def _is_fresh(item: LogFile, progress: _Progress | None) -> bool:
@@ -253,6 +258,7 @@ def _read_file(  # noqa: PLR0913, PLR0917 - one file, its records, its notes and
         os.close(descriptor)
         return
     name = item.path.name
+    progress.cut_off = None
     try:
         with os.fdopen(descriptor, "rb") as handle:
             handle.seek(progress.offset)
@@ -263,7 +269,7 @@ def _read_file(  # noqa: PLR0913, PLR0917 - one file, its records, its notes and
                     message = "the log read was cancelled"
                     raise LogReadCancelledError(message)
                 if not finished:
-                    notes.add(f"{name} ends with a record that was cut off: not shown")
+                    progress.cut_off = name
                     break
                 progress.offset += used
                 progress.lines = number
