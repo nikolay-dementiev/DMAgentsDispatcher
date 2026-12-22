@@ -164,6 +164,18 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="the user file sets all three",
         )
 
+    def test_the_attention_bounds_are_settings_with_their_defaults(self) -> None:
+        """A reply lists 20 items and waits a quarter of a second for the store."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.public_attention_max_items, 20, msg="attention_max_items")
+        self.assertEqual(shipped.public_attention_busy_s, 0.25, msg="attention_busy_s")
+        changed = load_shipped('[public]\nattention_max_items = 3\nattention_busy_s = "1.5"\n')
+        self.assertEqual(
+            (changed.public_attention_max_items, changed.public_attention_busy_s),
+            (3, 1.5),
+            msg="the user file sets both",
+        )
+
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
