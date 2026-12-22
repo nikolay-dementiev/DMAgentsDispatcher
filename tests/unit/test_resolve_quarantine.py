@@ -281,6 +281,16 @@ class RecheckAllTests(unittest.TestCase):
         self.assertEqual(rig.use_case.recheck_all(), [], msg="no result")
         self.assertIn("table layout changed", " ".join(rig.events.lines), msg="and it is logged")
 
+    def test_what_went_wrong_after_a_look_settled_a_run_is_told(self) -> None:
+        """Nobody reads the results of the start hook, so their warnings go to the channel."""
+        rig = make_rig()
+        rig.ledger.waiting = [RUN_ID]
+        rig.events.failure = DecisionLogError("disk full")
+        results = rig.use_case.recheck_all()
+        self.assertEqual([item.outcome for item in results], [ResolutionOutcome.SETTLED], msg="r")
+        self.assertEqual(rig.warnings, list(results[0].warnings), msg="each told once")
+        self.assertIn("disk full", " ".join(rig.warnings), msg="the lost line")
+
     def test_a_settled_run_is_reported(self) -> None:
         """The hook can tell which runs it ended."""
         rig = make_rig()
