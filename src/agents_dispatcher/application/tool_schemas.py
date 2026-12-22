@@ -16,6 +16,11 @@ NAME_PATTERN = f"^{routing.NAME_PATTERN}$"
 # The failure codes a caller may see; the table of the command line adds its own.
 INVALID_ARGUMENT = "INVALID_ARGUMENT"
 
+_HOW_TO_READ = (
+    " The reply's result.success means the call worked, not that the run did: a failed run is "
+    "a success with ok false."
+)
+
 
 def _object(properties: dict[str, Schema], required: list[str], *, closed: bool = True) -> Schema:
     """Return an object schema; closed objects refuse unknown members."""
@@ -324,7 +329,7 @@ def tool_definitions(wait_max_s: float) -> list[dict[str, object]]:
             "name": "wait",
             "description": (
                 f"Wait for a run to end, at most timeout_s seconds (default and maximum "
-                f"{wait_max_s:g}). A result of PENDING means call again."
+                f"{wait_max_s:g}). A completion of PENDING means call again.{_HOW_TO_READ}"
             ),
             "inputSchema": wait_input,
             "outputSchema": _output(_WAIT),
@@ -337,7 +342,10 @@ def tool_definitions(wait_max_s: float) -> list[dict[str, object]]:
         },
         {
             "name": "report",
-            "description": "Return the stored report of a finished run, or PENDING and its status.",
+            "description": (
+                "Return the stored report of a finished run, or PENDING and its status."
+                + _HOW_TO_READ
+            ),
             "inputSchema": run_input,
             "outputSchema": _output(_REPORT_PENDING, _REPORT_DONE),
         },

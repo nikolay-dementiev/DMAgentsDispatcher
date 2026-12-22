@@ -11,7 +11,7 @@ Status: pre-release. A task runs on one worker, Codex or Claude Code, chosen by 
 an MCP client reaches the same operations through `agentsd mcp serve`.
 
 <!-- cli-section:start -->
-`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. A failure is printed as a JSON object with an `error` member that holds its `code` and `message`; with `--format text` it is shown as text. A command line that cannot be read (a missing argument, a malformed run id or number, an unknown format, `--format text` before the command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown in the chosen format, for example leftover unknown words, a rule between flags such as `--release` without `--confirm`, or a value the command refuses such as a blank `--task`. When `start` or `run` fails after the run was recorded, the object has a `run_id` member beside `error`, and `agentsd status <run id>` shows that run. A failure that recorded no run, such as a refused argument or a rejection, has no such member. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
+`agentsd` prints its answer as one JSON object on standard output (`mcp serve` speaks MCP instead). `--format text` shows the same answer for a person; `--json` and `--format json` are the default, and when several are given the last one wins. Every answer has the same six members: `schema_version`, `operation`, `ok`, `result`, `warnings` and `attention` (the README explains them under "The reply"). `result` holds either `success`, the object described for each command below, or `error`, with `code`, `message` and, where they apply, `run_id` and `rejection`; with `--format text` it is shown as text. A command line that cannot be read (a missing argument, a malformed run id or number, an unknown format, `--format text` before the command) fails in JSON whatever the flags say. Once it has been read, a refusal is shown in the chosen format, for example leftover unknown words, a rule between flags such as `--release` without `--confirm`, or a value the command refuses such as a blank `--task`. When `start` or `run` fails after the run was recorded, the error has a `run_id` member, and `agentsd status <run id>` shows that run. A failure that recorded no run, such as a refused argument or a rejection, has no such member. Messages for a person also go to standard error, and the exit code says how the command ended. The text form is for a person and is not a parsing contract; `agentsd help <command>` shows what `--help` of that command shows.
 
 | Command | What it does | Example |
 |---|---|---|
@@ -34,6 +34,47 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 
 Every command answers `--help`. The full reference, with the JSON each command prints and its exit codes, is [docs/cli.md](docs/cli.md).
 <!-- cli-section:end -->
+
+### The reply
+
+Every command, and every MCP tool, answers with one object. All six members are always there:
+
+```json
+{
+  "schema_version": 1,
+  "operation": "wait",
+  "ok": false,
+  "result": {"success": {"completion": "READY", "status": {"run": {"reason": "FAILED"}}}},
+  "warnings": [],
+  "attention": []
+}
+```
+
+- `operation` is what was done: the command or tool name, `quarantine.resolve`, `config.show`,
+  `config.init`. A submission with a provider is `start`, without one `route`. It is `null` when
+  nothing was recognised.
+- `result` says whether the call worked: it has exactly one member, `success` (the object of the
+  command) or `error` (`code`, `message` and, where they apply, `run_id` and `rejection`).
+- `ok` says whether all is well. The two differ: the example above is a call that worked, about a
+  run that failed. `ok` is false whenever the exit code is neither 0 (completed) nor 3 (pending).
+  The one exception is `report` of a run that did not complete: it exits 0 and says `"ok": false`.
+- `warnings` lists what went wrong beside the call and did not stop it, as `code` and `message`:
+  `RUN_WITHOUT_REASON`, `QUARANTINE_FOLLOW_UP`, `LOG_INCOMPLETE` (the log reader left records
+  out), `STORE_LEFTOVER`, `SWEEP_PROBLEM`, `LOG_LINE_LOST`, the login and quota codes of the link
+  that took a run, and those of `attention` below. A code is listed at most 20 times and a message
+  is at most 1024 bytes; `WARNINGS_TRUNCATED` counts the rest. `STORE_LEFTOVER` is found when the
+  store is opened, which `mcp serve` does before any call, so
+  `mcp serve` prints that one on standard error only.
+- `attention` lists what waits for a person: today the runs in quarantine (`RUN_QUARANTINED`),
+  oldest first, each with `id`, `code`, `message` and the command that settles it, `remedy`. `[]`
+  means nothing waits; `null` means it was not looked at, and when a reading failed
+  `ATTENTION_UNAVAILABLE` says why. At most `public.attention_max_items` (default 20) are listed
+  and `ATTENTION_TRUNCATED` gives the total; the reading waits `public.attention_busy_s`
+  (default 0.25) for the store. It never changes `ok` or the exit code.
+
+`schema_version` rises when a member is removed, renamed, retyped or changes meaning, `ok`
+included. A new member, operation, code, kind of attention item or enum value keeps it.
+A client ignores members and codes it does not know.
 
 ## Usage
 
@@ -58,8 +99,8 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
 - `start` launches a detached supervisor and returns at once with
   `{"run_id": ..., "state": ...}`. The run does not depend on the process that started it.
 - `status` prints the stored view of the run, including whether its supervisor is alive.
-- `wait` blocks until the run ends and prints `{"result": "READY", "status": ...}`, or
-  `{"result": "PENDING", ...}` with exit code 3 when `--timeout-s` runs out.
+- `wait` blocks until the run ends and answers `{"completion": "READY", "status": ...}`, or
+  `{"completion": "PENDING", ...}` with exit code 3 when `--timeout-s` runs out.
 - `stop` asks the supervisor to end the run and prints a receipt. The run then ends as STOPPED.
 - `report` prints the stored JSON report of a finished run; an unfinished run exits with 3.
 - `list` prints the runs of the account, the newest first, so a run id that was lost can be found
@@ -173,8 +214,8 @@ handoff; a provider that is not in the chain is invalid input (exit 2). Three ou
    evaluated links) and `boundary` (`"OUTSIDE_SDK_GUARANTEES"`: the SDK does not run, confine
    or watch whatever acts on the advice).
 3. **Rejected**: every provider refused and there is no handoff. Nothing is created and the
-   exit code is 20. The command prints the same failure object as the MCP tools:
-   `error` (`code` `NO_PROVIDER_ELIGIBLE` and a message) and, beside it, `rejection`, with the
+   exit code is 20. The command answers as the MCP tools do, with an error
+   (`code` `NO_PROVIDER_ELIGIBLE` and a message) that holds `rejection`, with the
    members `decision` (`"REJECTED"`), `task_type`, `problems` (one `NO_PROVIDER_ELIGIBLE`) and
    `context` (the evaluated links).
 
@@ -381,27 +422,24 @@ codex mcp add agents-dispatcher -- agentsd mcp serve
 or `codex mcp remove agents-dispatcher`. A client may enforce its own request timeout: keep the `timeout_s` of `wait`
 below it (`mcp.wait_max_s`, default 20, is the largest value the server accepts).
 
-Every tool answers with the object the command of the same name prints, as `structuredContent`
-and as one text block. A run that failed, was stopped or is still pending is data, not an error.
-A call that did not do what was asked is a tool result with `isError: true` and
-`{"error": {"code": ..., "message": ...}}`: `INVALID_ARGUMENT`, `UNKNOWN_RUN`,
-`REPORT_UNAVAILABLE`, `AUTHORITY_VIOLATION`, `NO_PROVIDER_ELIGIBLE` (with the evaluated links in
-`rejection`), `BUSY`, `SHUTTING_DOWN` (a call that was still queued when the server ended),
-`RESULT_TOO_LARGE`, `INTERNAL` and the other codes of the command line.
-A `route` or `start` call that fails after its run was recorded carries `run_id` beside `error`;
-the `status` tool shows that run. A `timeout_s` above `mcp.wait_max_s` is refused, never
-clamped. An unknown tool or a malformed message is a protocol error.
+Every tool answers with the reply described under "The reply", as `structuredContent` and as one
+text block. `isError` is true exactly when `result` holds `error`; a run that failed, was stopped
+or is still pending is a `success` with `ok` saying how it went. The error codes are
+`INVALID_ARGUMENT`, `UNKNOWN_RUN`, `REPORT_UNAVAILABLE`, `AUTHORITY_VIOLATION`,
+`NO_PROVIDER_ELIGIBLE` (with the evaluated links in `rejection`), `BUSY`, `SHUTTING_DOWN` (a call
+that was still queued when the server ended), `RESULT_TOO_LARGE`, `INTERNAL` and the other codes
+of the command line. A `route` or `start`
+call that fails after its run was recorded has `run_id` in the error; the `status` tool shows that run. A `timeout_s` above `mcp.wait_max_s` is
+refused, never clamped. An unknown tool or a malformed message is a protocol error.
 
-When a command fails, the command line prints the same failure object on standard output
-that the tool returns (`{"error": {"code": ..., "message": ...}}`, in the chosen format) and keeps
-its message on standard error and its exit code. When `start` or `run` fails after the run was
-recorded, the object also carries `run_id`, and the line on standard error names the commands for
-that run. A failure that recorded no run, such as a refused argument or a rejection, has no such
-member. A command that already prints an object, such as a report of a run that did not complete,
-does not print a second one. Four codes belong to the command line alone: `VERSION_UNKNOWN` (the package metadata is not installed),
-`MCP_UNAVAILABLE`, `INTERRUPTED` and `NO_STORED_REPORT` (a run ended without a stored report).
-A refused argument is `INVALID_ARGUMENT`, as in a tool call. `agentsd mcp serve` keeps standard
-output for the protocol, so its failures go to standard error only.
+The command line answers with the same object, in the chosen format, and also keeps its message on
+standard error and its exit code. When `start` or `run` fails after the run was recorded,
+the line on standard error names the commands for that run. One command prints one object: a report of a
+run that did not complete is not followed by a second one. Four codes belong to the command line
+alone: `VERSION_UNKNOWN` (the package metadata is not installed), `MCP_UNAVAILABLE`,
+`INTERRUPTED` and `NO_STORED_REPORT` (a run ended without a stored report). A refused argument is
+`INVALID_ARGUMENT`, as in a tool call. `agentsd mcp serve` keeps standard output for the
+protocol, so its failures go to standard error only.
 
 `status` and `stop` run on their own lane, so they answer while `wait` calls hold every worker of
 the other lane. When a lane or the table of requests in flight is full, the call is answered at
