@@ -50,6 +50,7 @@ class Rig:
     kept: SpyKept
     events: SpyEvents
     warnings: list[str]
+    follow_ups: list[str]
 
 
 def make_rig(run: HeldRun | None = None, amender: ReportAmender | None = None) -> Rig:
@@ -62,6 +63,7 @@ def make_rig(run: HeldRun | None = None, amender: ReportAmender | None = None) -
     kept = SpyKept(journal)
     events = SpyEvents()
     warnings: list[str] = []
+    follow_ups: list[str] = []
     use_case = ResolveQuarantine(
         ledger=ledger,
         look=look,
@@ -71,8 +73,9 @@ def make_rig(run: HeldRun | None = None, amender: ReportAmender | None = None) -
         epoch_s=lambda: VERIFIED_AT,
         stamp=lambda _epoch: STAMP,
         warn=warnings.append,
+        follow_up=follow_ups.append,
     )
-    return Rig(use_case, journal, ledger, look, kept, events, warnings)
+    return Rig(use_case, journal, ledger, look, kept, events, warnings, follow_ups)
 
 
 class SettleTests(unittest.TestCase):
@@ -258,6 +261,21 @@ class VerifyTests(unittest.TestCase):
 
 class RecheckAllTests(unittest.TestCase):
     """The start hook looks at every run that waits for a look; one failure stops no other."""
+
+    def test_a_note_of_a_re_check_is_a_follow_up_that_names_its_run_not_a_lost_line(
+        self,
+    ) -> None:
+        """Only a line the log did not take is a lost line."""
+        rig = make_rig()
+        rig.ledger.waiting = [RUN_ID]
+        rig.look.answers = [replace(GONE, notes=("the work log could not be read whole",))]
+        rig.use_case.recheck_all()
+        self.assertEqual(rig.warnings, [], msg="no line was lost")
+        self.assertEqual(
+            rig.follow_ups,
+            [f"run {RUN_ID.value}: the work log could not be read whole"],
+            msg="a follow-up of that run",
+        )
 
     def test_every_waiting_run_is_looked_at_and_a_failing_look_is_logged_not_raised(self) -> None:
         """A broken re-check never blocks a new start."""

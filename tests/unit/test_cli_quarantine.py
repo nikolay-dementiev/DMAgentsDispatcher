@@ -43,6 +43,16 @@ class ResolveTests(unittest.TestCase):
         )
         self.assertEqual(book.quarantine.resolved, [RUN_ID], msg="and the run was resolved")
 
+    def test_every_follow_up_problem_is_on_standard_error_even_beyond_the_reply(self) -> None:
+        """The reply is bounded; what it leaves out can still be read."""
+        book = Book()
+        book.quarantine.result = resolved(
+            ResolutionOutcome.SETTLED, *(f"round {number} failed" for number in range(30))
+        )
+        outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
+        self.assertIn("round 29 failed", outcome.stderr, msg="all of them")
+        self.assertIn("standard error has them all", outcome.stdout, msg="and the reply says so")
+
     def test_a_run_that_is_still_held_exits_three_and_names_its_survivors(self) -> None:
         """Pending, not failed: the caller must act, not retry blindly."""
         book = Book()
