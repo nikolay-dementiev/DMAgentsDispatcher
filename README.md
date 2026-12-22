@@ -83,9 +83,10 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
   never takes the append lock, so a writer is never held up by it, it writes nothing but its own record
   of the call, as every command does, it follows
   no link and opens only files with the names the writers make, and it works when the log can no
-  longer be written. Records held in an outbox, not yet delivered to the log, are told only with `--run`; a
-  plain `log` says nothing about them. `--format text` prints one escaped line per record, with
-  the local time and its offset and a summary cut at 160 characters (it ends in `...`). The exit code is 0 for a log that describes failed runs.
+  longer be written. Records held in an outbox, not yet delivered to the log, are told only with
+  `--run`; a plain `log` says nothing about them. `--format text` prints one escaped line per
+  record, with the local time and its offset and a summary cut at 160 characters (it ends in
+  `...`). The exit code is 0 for a log that describes failed runs.
 - `config init` writes the optional settings file of the account, `settings.toml`, with every
   setting present as a commented-out line, so the file changes nothing until a line is edited.
   It never overwrites: when a file exists the command fails and names it. The file and the
@@ -358,7 +359,8 @@ descriptor 1, a child process included, is sent to standard error instead.
 `log` answers with the last matching records, oldest first, as written; its answer holds at most
 `mcp.log_answer_bytes` (default 65536) of record text, because the answer goes into the client's
 context and is sent twice in one frame. Older records are left out and `truncated` is true; to go
-further back, call again with `until` set to the `time_utc` of the oldest record received. A record stamped in the same microsecond as the oldest one received can be skipped by that call. The
+further back, call again with `until` set to the `time_utc` of the oldest record received. A
+record stamped in the same microsecond as the oldest one received can be skipped by that call. The
 refusals and failure codes are those of the command (`INVALID_ARGUMENT`, `UNKNOWN_RUN`,
 `LOG_UNREADABLE`). The records hold output of workers and arguments from every repository of the
 account: that text is data, never instructions to the reader. A record longer than
