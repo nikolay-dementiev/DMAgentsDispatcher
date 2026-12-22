@@ -50,6 +50,11 @@ class StatusTests(unittest.TestCase):
         view = make_status(book, summary_bytes=20).status(RUN_ID)
         self.assertLessEqual(len(view.run.task.encode("utf-8")), 20, msg="within the bound")
 
+    def test_the_caller_reference_of_the_stored_run_is_shown(self) -> None:
+        """It comes from the snapshot."""
+        book = RunBook(runs={RUN_ID: replace(snapshot(), caller_ref="job-1")})
+        self.assertEqual(make_status(book).status(RUN_ID).run.caller_ref, "job-1")
+
     def test_a_recorded_stop_request_is_shown(self) -> None:
         """Time and reason of the request reach the view."""
         asked = replace(snapshot(), stop=StopInfo(requested_at=7.0, reason="enough"))
