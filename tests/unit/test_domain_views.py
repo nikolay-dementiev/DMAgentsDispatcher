@@ -125,6 +125,7 @@ class ViewShapeTests(unittest.TestCase):
                 "state": "RUNNING",
                 "reason": None,
                 "branch": None,
+                "caller_ref": None,
             },
             msg="summary",
         )
