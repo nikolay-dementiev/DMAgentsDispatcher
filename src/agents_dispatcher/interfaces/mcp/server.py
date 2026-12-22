@@ -238,8 +238,8 @@ class McpServer:
         A submission that failed after storing its run names it too, so it is told as well.
         """
         match outcome.result:
-            case Success(payload):
-                run_id = payload.get("run_id")
+            case Success(answer):
+                run_id = answer.payload.get("run_id")
             case Failure(error):
                 run_id = error_values(error).get("run_id")
             case _ as never:

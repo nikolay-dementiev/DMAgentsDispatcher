@@ -4,15 +4,14 @@ import json
 from typing import TextIO, assert_never
 
 from agents_dispatcher.application.reply import (
+    Answer,
     Failure,
-    Notice,
-    Payload,
     Reply,
     Result,
     Success,
     error_values,
+    reply_to,
 )
-from agents_dispatcher.application.reply_rules import reply_to
 from agents_dispatcher.domain.views import escape_controls
 from agents_dispatcher.interfaces.cli.text_view import render_text
 
@@ -36,9 +35,9 @@ class Output:
         """Return whether a reply went out, whole or possibly in part."""
         return self._answered
 
-    def emit(self, result: Result[Payload], warnings: tuple[Notice, ...] = ()) -> None:
+    def emit(self, result: Result[Answer]) -> None:
         """Print one reply: the envelope as JSON, or what it says as text."""
-        reply = reply_to(self._operation, result, warnings)
+        reply = reply_to(self._operation, result)
         if self._text:
             self._write(_as_text(reply))
         else:

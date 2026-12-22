@@ -4,7 +4,7 @@ import threading
 import unittest
 from collections.abc import Callable, Sequence
 
-from agents_dispatcher.application.reply import Success
+from agents_dispatcher.application.reply import Answer, Success
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.composition.mcp import RetainingEndpoint
 
@@ -28,7 +28,7 @@ class SpyEndpoint:
     ) -> ToolOutcome:
         """Record the call."""
         self.events.append(f"call:{name}")
-        return ToolOutcome(Success({}))
+        return ToolOutcome(Success(Answer({}, went_well=True)))
 
 
 class RetainingEndpointTests(unittest.TestCase):

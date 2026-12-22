@@ -114,6 +114,19 @@ def error_values(error: ReplyError) -> dict[str, object]:
 
 
 @dataclass(frozen=True)
+class Answer:
+    """What a call that worked answers: the object, whether all went well, its warnings.
+
+    `went_well` has no default: whoever makes an answer decides it from the typed result it was
+    made of, and an operation that does not say it does not type check.
+    """
+
+    payload: Payload
+    went_well: bool
+    warnings: tuple[Notice, ...] = ()
+
+
+@dataclass(frozen=True)
 class Reply:
     """The six members of every reply. `attention` is None when nothing was looked at."""
 
@@ -157,3 +170,22 @@ class Reply:
             "warnings": [{"code": n.code, "message": n.message} for n in self.warnings],
             "attention": attention,
         }
+
+
+def reply_to(
+    operation: str | None,
+    result: Result[Answer],
+    warnings: tuple[Notice, ...] = (),
+    attention: tuple[AttentionItem, ...] | None = None,
+) -> Reply:
+    """Return the reply of an operation; `warnings` are those of the call beside the answer's."""
+    match result:
+        case Success(answer):
+            told = (*answer.warnings, *warnings)
+            return Reply(operation, answer.went_well, Success(answer.payload), told, attention)
+        case Failure(error):
+            return Reply(
+                operation, ok=False, result=Failure(error), warnings=warnings, attention=attention
+            )
+        case _ as never:
+            assert_never(never)

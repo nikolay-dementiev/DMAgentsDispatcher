@@ -3,13 +3,13 @@
 from collections.abc import Callable
 
 from agents_dispatcher.application.log_read import LogResult
-from agents_dispatcher.application.quarantine_resolution import Resolution
-from agents_dispatcher.application.reply import Notice
-from agents_dispatcher.application.reply_rules import QUARANTINE_FOLLOW_UP
+from agents_dispatcher.application.quarantine_resolution import STILL_HELD, Resolution
+from agents_dispatcher.application.reply import Answer, Notice
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.settings_admin import SettingsView
 from agents_dispatcher.domain.routing import Recommendation, Rejected
+from agents_dispatcher.domain.run import TerminalReason
 from agents_dispatcher.domain.views import RunSummary, StatusView, StopReceipt
 
 READY = "READY"
@@ -39,11 +39,6 @@ def status_payload(view: StatusView) -> dict[str, object]:
 def stop_payload(receipt: StopReceipt) -> dict[str, object]:
     """Return what `stop` shows."""
     return receipt.as_dict()
-
-
-def quarantine_notices(resolution: Resolution) -> tuple[Notice, ...]:
-    """Return the warnings of a resolution: what went wrong after it took effect."""
-    return tuple(Notice(QUARANTINE_FOLLOW_UP, warning) for warning in resolution.warnings)
 
 
 def quarantine_payload(resolution: Resolution) -> dict[str, object]:
@@ -153,3 +148,90 @@ def _listed_run(run: ListedRun, format_time: Callable[[float], str]) -> dict[str
         "accepted_at": format_time(run.accepted_at),
         "finished_at": None if run.finished_at is None else format_time(run.finished_at),
     }
+
+
+# What each operation answers. `went_well` is read from the typed result, never from the object
+# made of it, so it cannot contradict the exit code the command line takes from the same result.
+
+RUN_WITHOUT_REASON = "RUN_WITHOUT_REASON"
+QUARANTINE_FOLLOW_UP = "QUARANTINE_FOLLOW_UP"
+LOG_INCOMPLETE = "LOG_INCOMPLETE"
+
+
+def started_answer(summary: RunSummary) -> Answer:
+    """Answer a submission that started a run."""
+    return Answer(started_payload(summary), went_well=True)
+
+
+def recommendation_answer(recommendation: Recommendation) -> Answer:
+    """Answer a submission that advises the caller to run the task."""
+    return Answer(recommendation_payload(recommendation), went_well=True)
+
+
+def status_answer(view: StatusView) -> Answer:
+    """Answer an inspection: showing a failed run is not a failure to show it."""
+    return Answer(status_payload(view), went_well=True)
+
+
+def stop_answer(receipt: StopReceipt) -> Answer:
+    """Answer a stop request."""
+    return Answer(stop_payload(receipt), went_well=True)
+
+
+def quarantine_answer(resolution: Resolution) -> Answer:
+    """Answer a resolution: a run that stays held is pending; else a follow-up problem counts."""
+    warnings = tuple(Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings)
+    went_well = resolution.outcome in STILL_HELD or not warnings
+    return Answer(quarantine_payload(resolution), went_well, warnings)
+
+
+def wait_answer(result: WaitResult) -> Answer:
+    """Answer a wait: pending is fine; a finished run is fine only when it completed."""
+    payload = wait_payload(result)
+    if not result.ready:
+        return Answer(payload, went_well=True)
+    run = result.status.run
+    if run.reason is None:
+        notice = Notice(RUN_WITHOUT_REASON, f"run {run.run_id.value} has no reason")
+        return Answer(payload, went_well=False, warnings=(notice,))
+    return Answer(payload, went_well=run.reason is TerminalReason.COMPLETED)
+
+
+def report_answer(result: ReportResult, parse_json: Callable[[str], object]) -> Answer:
+    """Answer a report: a stored one is fine only when it says the run completed."""
+    payload = report_payload(result, parse_json)
+    if result.report_json is None:
+        return Answer(payload, went_well=True)
+    completed = payload.get("terminal_reason") == TerminalReason.COMPLETED.name
+    return Answer(payload, went_well=completed)
+
+
+def followed_answer(report: dict[str, object], reason: TerminalReason) -> Answer:
+    """Answer `run`: the reason that gives the exit code also gives `went_well`."""
+    return Answer(report, went_well=reason is TerminalReason.COMPLETED)
+
+
+def config_show_answer(view: SettingsView, *, explain: bool) -> Answer:
+    """Answer `config show`."""
+    return Answer(config_show_payload(view, explain=explain), went_well=True)
+
+
+def config_init_answer(path: str) -> Answer:
+    """Answer `config init`."""
+    return Answer(config_init_payload(path), went_well=True)
+
+
+def list_answer(listing: RunListing, format_time: Callable[[float], str]) -> Answer:
+    """Answer `list`."""
+    return Answer(list_payload(listing, format_time), went_well=True)
+
+
+def log_answer(result: LogResult, run_id: str | None) -> Answer:
+    """Answer `log`; what the reader had to leave out is one warning."""
+    found = result.answer
+    payload = log_payload(result, run_id)
+    damaged, unknown, notes = found.damaged.count, found.unknown_version.count, len(found.notes)
+    if not (damaged or unknown or notes):
+        return Answer(payload, went_well=True)
+    message = f"left out: {damaged} damaged, {unknown} of an unknown version; {notes} notes"
+    return Answer(payload, went_well=True, warnings=(Notice(LOG_INCOMPLETE, message),))

@@ -3,21 +3,21 @@
 from dataclasses import dataclass
 
 from agents_dispatcher.application.reply import (
+    Answer,
     CommonError,
     Failure,
     Notice,
-    Payload,
     ReplyError,
     Result,
+    reply_to,
 )
-from agents_dispatcher.application.reply_rules import is_failure, reply_to
 
 
 @dataclass(frozen=True)
 class ToolOutcome:
     """The result of one tool call, with the operation it was and its warnings."""
 
-    result: Result[Payload]
+    result: Result[Answer]
     operation: str | None = None
     warnings: tuple[Notice, ...] = ()
 
@@ -29,7 +29,7 @@ class ToolOutcome:
     @property
     def is_error(self) -> bool:
         """Say whether the call did not do what was asked."""
-        return is_failure(self.result)
+        return isinstance(self.result, Failure)
 
 
 def failed(error: ReplyError, operation: str | None = None) -> ToolOutcome:

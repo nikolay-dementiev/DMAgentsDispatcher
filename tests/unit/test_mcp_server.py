@@ -7,7 +7,7 @@ import unittest
 from collections.abc import Callable, Sequence
 
 from agents_dispatcher.application.lanes import Lane
-from agents_dispatcher.application.reply import RunError, Success
+from agents_dispatcher.application.reply import Answer, RunError, Success
 from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome, failed
 from agents_dispatcher.interfaces.mcp.framing import FrameError, FrameLimits
 from agents_dispatcher.interfaces.mcp.outbox import Outbox
@@ -52,7 +52,7 @@ class FakeEndpoint:
 
     def __init__(self) -> None:
         """Start with a plain success."""
-        self.outcome = ToolOutcome(Success({"ok": True}))
+        self.outcome = ToolOutcome(Success(Answer({"ok": True}, went_well=True)))
         self.raises: Exception | None = None
         self.calls: list[tuple[str, object]] = []
         self.cancelled_seen: list[bool] = []
@@ -175,7 +175,9 @@ class DispatchTests(unittest.TestCase):
     def test_a_result_carries_the_payload_as_data_and_as_text(self) -> None:
         """One block of text and the same object as structured content."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome(Success({"run_id": "r1", "state": "RUNNING"}))
+        rig.endpoint.outcome = ToolOutcome(
+            Success(Answer({"run_id": "r1", "state": "RUNNING"}, went_well=True))
+        )
         rig.call(7, "status", {"run_id": "r1"})
         rig.lanes.run_all()
         (message,) = rig.take()
@@ -229,7 +231,7 @@ class DispatchTests(unittest.TestCase):
     def test_a_result_over_the_output_bound_becomes_a_small_error(self) -> None:
         """Never truncated silently."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome(Success({"text": "x" * 5_000}))
+        rig.endpoint.outcome = ToolOutcome(Success(Answer({"text": "x" * 5_000}, went_well=True)))
         rig.call(1, "status", {})
         rig.lanes.run_all()
         (message,) = rig.take()
@@ -325,7 +327,9 @@ class CancellationTests(unittest.TestCase):
     def test_a_cancelled_start_that_committed_a_run_is_logged_with_the_run_id(self) -> None:
         """The run is kept; the log says where it is."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome(Success({"run_id": "run-9", "state": "RUNNING"}))
+        rig.endpoint.outcome = ToolOutcome(
+            Success(Answer({"run_id": "run-9", "state": "RUNNING"}, went_well=True))
+        )
         rig.call(1, "start", {})
         rig.endpoint.before_return = lambda: rig.send(
             {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}
@@ -357,7 +361,7 @@ class CancellationTests(unittest.TestCase):
     def test_a_cancelled_status_is_not_reported_as_a_committed_run(self) -> None:
         """Only route and start create runs; status merely names one."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome(Success({"run_id": "run-9"}))
+        rig.endpoint.outcome = ToolOutcome(Success(Answer({"run_id": "run-9"}, went_well=True)))
         rig.call(1, "status", {})
         rig.endpoint.before_return = lambda: rig.send(
             {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}
@@ -513,7 +517,7 @@ class ReviewFindingsTests(unittest.TestCase):
         payloads: list[dict[str, object]] = [{"x": float("nan")}, {"x": {1, 2}}]
         for payload in payloads:
             rig = Rig()
-            rig.endpoint.outcome = ToolOutcome(Success(payload))
+            rig.endpoint.outcome = ToolOutcome(Success(Answer(payload, went_well=True)))
             rig.call(1, "status", {})
             rig.lanes.run_all()
             answer = rig.take()

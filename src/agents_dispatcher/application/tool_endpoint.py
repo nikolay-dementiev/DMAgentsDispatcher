@@ -11,14 +11,14 @@ from agents_dispatcher.application.errors import (
 from agents_dispatcher.application.failures import describe
 from agents_dispatcher.application.log_read import LogReading, parse_instant
 from agents_dispatcher.application.public_views import (
-    log_payload,
-    recommendation_payload,
+    log_answer,
+    recommendation_answer,
     rejection_payload,
-    report_payload,
-    started_payload,
-    status_payload,
-    stop_payload,
-    wait_payload,
+    report_answer,
+    started_answer,
+    status_answer,
+    stop_answer,
+    wait_answer,
 )
 from agents_dispatcher.application.reply import RejectedError, RunError, Success
 from agents_dispatcher.application.schema_check import check
@@ -116,8 +116,8 @@ class ServicesToolEndpoint:
         """Start a run, or return the recommendation; a cancellation before the commit stops it."""
         result = self._services.start.start(spec, cancelled)
         if isinstance(result, Recommendation):
-            return ToolOutcome(Success(recommendation_payload(result)))
-        return ToolOutcome(Success(started_payload(result)))
+            return ToolOutcome(Success(recommendation_answer(result)))
+        return ToolOutcome(Success(started_answer(result)))
 
     def _route(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Submit a task to the task type's chain."""
@@ -131,7 +131,7 @@ class ServicesToolEndpoint:
     def _status(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Show a run."""
         view = self._services.status.status(RunId(str(arguments["run_id"])))
-        return ToolOutcome(Success(status_payload(view)))
+        return ToolOutcome(Success(status_answer(view)))
 
     def _wait(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Wait for a run; the caller's cancellation ends the wait early."""
@@ -141,24 +141,24 @@ class ServicesToolEndpoint:
             self._wait_max_s if timeout is None else timeout,
             cancelled,
         )
-        return ToolOutcome(Success(wait_payload(result)))
+        return ToolOutcome(Success(wait_answer(result)))
 
     def _stop(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Ask a run to stop."""
         receipt = self._services.stop.stop(
             RunId(str(arguments["run_id"])), str(arguments["reason"])
         )
-        return ToolOutcome(Success(stop_payload(receipt)))
+        return ToolOutcome(Success(stop_answer(receipt)))
 
     def _report(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Return the stored report."""
         result = self._services.report.report(RunId(str(arguments["run_id"])))
         try:
-            payload = report_payload(result, self._parse_json)
+            answer = report_answer(result, self._parse_json)
         except (ValueError, TypeError) as error:
             message = f"the stored report cannot be read: {error}"
             raise ReportUnavailableError(message) from error
-        return ToolOutcome(Success(payload))
+        return ToolOutcome(Success(answer))
 
     def _log(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Read the work log: the object `agentsd log` prints, for the same question."""
@@ -173,7 +173,7 @@ class ServicesToolEndpoint:
             limit=_int(arguments.get("limit")),
             cancelled=cancelled,
         )
-        return ToolOutcome(Success(log_payload(result, text)))
+        return ToolOutcome(Success(log_answer(result, text)))
 
 
 def _failure_outcome(error: Exception, run_id: RunId | None = None) -> ToolOutcome:
