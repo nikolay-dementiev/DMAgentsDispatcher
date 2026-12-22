@@ -74,7 +74,8 @@ Every command, and every MCP tool, answers with one object. All six members are 
   (default 0.25) for the store. It never changes `ok` or the exit code.
 
 `schema_version` rises when a member is removed, renamed, retyped or changes meaning, `ok`
-included. A new member, operation, code, kind of attention item or enum value keeps it.
+included. `result` has exactly these two cases, `success` and `error`:
+a third case raises `schema_version` too. A new member, operation, code, kind of attention item or enum value keeps it.
 A client ignores members and codes it does not know.
 
 ## Usage
@@ -419,28 +420,29 @@ codex mcp add agents-dispatcher -- agentsd mcp serve
 ```
 
 `claude mcp add` takes `--scope local|user|project` (default `local`). Check the registration with
-`claude mcp list` or `codex mcp list`, and remove it with `claude mcp remove agents-dispatcher`
-or `codex mcp remove agents-dispatcher`. A client may enforce its own request timeout: keep the `timeout_s` of `wait`
-below it (`mcp.wait_max_s`, default 20, is the largest value the server accepts).
+`claude mcp list` or `codex mcp list`, and remove it with `claude mcp remove agents-dispatcher` or
+`codex mcp remove agents-dispatcher`. A client may enforce its own request timeout: keep the
+`timeout_s` of `wait` below it (`mcp.wait_max_s`, default 20, is the largest value the server
+accepts).
 
 Every tool answers with the reply described under "The reply", as `structuredContent` and as one
-text block. `isError` is true exactly when `result` holds `error`; a run that failed, was stopped
-or is still pending is a `success` with `ok` saying how it went. The error codes are
+text block. `isError` is true exactly when `result` holds `error`; a run that failed, was stopped or
+is still pending is a `success` with `ok` saying how it went. The error codes are
 `INVALID_ARGUMENT`, `UNKNOWN_RUN`, `REPORT_UNAVAILABLE`, `AUTHORITY_VIOLATION`,
 `NO_PROVIDER_ELIGIBLE` (with the evaluated links in `rejection`), `BUSY`, `SHUTTING_DOWN` (a call
-that was still queued when the server ended), `RESULT_TOO_LARGE`, `INTERNAL` and the other codes
-of the command line. A `route` or `start`
-call that fails after its run was recorded has `run_id` in the error; the `status` tool shows that run. A `timeout_s` above `mcp.wait_max_s` is
-refused, never clamped. An unknown tool or a malformed message is a protocol error.
+that was still queued when the server ended), `RESULT_TOO_LARGE`, `INTERNAL` and the other codes of
+the command line. A `route` or `start`
+call that fails after its run was recorded has `run_id` in the error; the `status` tool shows that run. A `timeout_s` above `mcp.wait_max_s` is refused, never
+clamped. An unknown tool or a malformed message is a protocol error.
 
 The command line answers with the same object, in the chosen format, and also keeps its message on
 standard error and its exit code. When `start` or `run` fails after the run was recorded,
-the line on standard error names the commands for that run. One command prints one object: a report of a
-run that did not complete is not followed by a second one. Four codes belong to the command line
-alone: `VERSION_UNKNOWN` (the package metadata is not installed), `MCP_UNAVAILABLE`,
+the line on standard error names the commands for that run. One command prints one object: a report
+of a run that did not complete is not followed by a second one. Four codes belong to the command
+line alone: `VERSION_UNKNOWN` (the package metadata is not installed), `MCP_UNAVAILABLE`,
 `INTERRUPTED` and `NO_STORED_REPORT` (a run ended without a stored report). A refused argument is
-`INVALID_ARGUMENT`, as in a tool call. `agentsd mcp serve` keeps standard output for the
-protocol, so its failures go to standard error only.
+`INVALID_ARGUMENT`, as in a tool call. `agentsd mcp serve` keeps standard output for the protocol,
+so its failures go to standard error only.
 
 `status` and `stop` run on their own lane, so they answer while `wait` calls hold every worker of
 the other lane. When a lane or the table of requests in flight is full, the call is answered at
