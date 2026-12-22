@@ -9,10 +9,12 @@ from collections.abc import Callable, Sequence
 
 from agents_dispatcher.adapters.system.mcp_lanes import ThreadLanes
 from agents_dispatcher.application.lanes import Lane
+from agents_dispatcher.application.reply import Answer, Success
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.interfaces.mcp.framing import FrameLimits
 from agents_dispatcher.interfaces.mcp.server import ServerLimits
 from agents_dispatcher.interfaces.mcp.stream_transport import StreamTransport, Timings
+from tests.support.reply import error_of
 
 WAIT_S = 10.0
 NORMAL_WORKERS = 2
@@ -121,7 +123,7 @@ class ScriptedEndpoint:
                 self.stuck_forever.wait(WAIT_S)
             while not self.release.is_set() and not cancelled():
                 time.sleep(0.005)
-        return ToolOutcome({"tool": name}, is_error=False)
+        return ToolOutcome(Success(Answer({"tool": name}, went_well=True)))
 
 
 class SpyLog:
@@ -453,9 +455,7 @@ class ShutdownAccountingTests(unittest.TestCase):
         assert isinstance(result, dict)  # noqa: S101 - narrows the type
         structured = result["structuredContent"]
         assert isinstance(structured, dict)  # noqa: S101 - narrows the type
-        error = structured["error"]
-        assert isinstance(error, dict)  # noqa: S101 - narrows the type
-        self.assertEqual(error["code"], "SHUTTING_DOWN", msg="and told why")
+        self.assertEqual(error_of(structured)["code"], "SHUTTING_DOWN", msg="and told why")
 
 
 class ReviewFindingsTests(unittest.TestCase):

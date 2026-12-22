@@ -156,6 +156,8 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         public_log_default_items=int(str(checked["public.log_default_items"])),
         public_log_max_items=int(str(checked["public.log_max_items"])),
         public_log_answer_bytes=int(str(checked["public.log_answer_bytes"])),
+        public_attention_max_items=int(str(checked["public.attention_max_items"])),
+        public_attention_busy_s=float(str(checked["public.attention_busy_s"])),
         logging_directory=_resolve(
             account_home, store, "logging.directory", str(checked["logging.directory"])
         ),
@@ -246,6 +248,9 @@ def _observation(checked: Mapping[str, object]) -> ObservationSettings:
 # copy); twelve times the raw bound plus room for the notes and the counters is a safe ceiling.
 _LOG_FRAME_FACTOR = 12
 _LOG_FRAME_ROOM = 262144
+# The fixed room already holds this many attention items; each further one needs its own.
+_ATTENTION_IN_ROOM = 20
+_ATTENTION_ITEM_ROOM = 1024
 
 
 def _mcp(checked: Mapping[str, object]) -> McpSettings:
@@ -263,6 +268,12 @@ def _mcp(checked: Mapping[str, object]) -> McpSettings:
             f"{log_bytes} bytes could not fit in {frame_out}"
         )
         key = "mcp.log_answer_bytes"
+        raise _error(key, problem)
+    spare = frame_out - log_bytes * _LOG_FRAME_FACTOR - _LOG_FRAME_ROOM
+    most = _ATTENTION_IN_ROOM + spare // _ATTENTION_ITEM_ROOM
+    if int(str(checked["public.attention_max_items"])) > most:
+        problem = f"is too large for mcp.frame.out_bytes: at most {most} items fit in a reply"
+        key = "public.attention_max_items"
         raise _error(key, problem)
     return McpSettings(
         transport=str(checked["mcp.transport"]),
@@ -773,6 +784,8 @@ _VALIDATORS: Mapping[str, Validator] = {
     "public.log_default_items": _positive_int,
     "public.log_max_items": _positive_int,
     "public.log_answer_bytes": _positive_int,
+    "public.attention_max_items": _positive_int,
+    "public.attention_busy_s": _seconds,
     "security.input_bytes": _positive_int,
     "logging.directory": _path,
     "logging.level": _log_level,

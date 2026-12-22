@@ -3,7 +3,7 @@
 import json
 from collections.abc import Sequence
 
-from agents_dispatcher.domain.run import RunReport, RunState
+from agents_dispatcher.domain.run import RunReport, RunState, TerminalReason
 
 
 class JsonReportRenderer:
@@ -26,7 +26,7 @@ OPEN_NOTES = ("CLEANUP_UNCERTAIN", "result not sealed")
 class JsonReportAmender:
     """A `ReportAmender` over the JSON text the store keeps."""
 
-    def amend(
+    def amend(  # noqa: PLR0913 - the facts a report gains later
         self,
         report_json: str,
         *,
@@ -34,6 +34,7 @@ class JsonReportAmender:
         commits: int,
         notes: Sequence[str],
         resolved: bool,
+        reason: TerminalReason,
     ) -> str:
         """Return the report as it reads once a quarantine ended; raise `ValueError` if damaged.
 
@@ -49,6 +50,7 @@ class JsonReportAmender:
             kept = [item for item in kept if not item.startswith(OPEN_NOTES)]
             shown["problem"] = None
         shown["state"] = STATE_TERMINAL
+        shown["terminal_reason"] = reason.name
         shown["branch"] = branch
         shown["commits_on_branch"] = commits
         shown["notes"] = [*kept, *notes]

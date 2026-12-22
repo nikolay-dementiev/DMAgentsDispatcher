@@ -6,7 +6,6 @@ result line only.
 """
 
 import io
-import json
 import sys
 import tempfile
 import unittest
@@ -18,6 +17,7 @@ from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.seatbelt_confinement import MARKER_ENV
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.composition.cli import build_services
 from agents_dispatcher.interfaces.cli.app import main
@@ -25,6 +25,8 @@ from tests.support.cli_failure import failure_of
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import checkout_bytes, git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
+from tests.support.quiet import NoAttention
+from tests.support.reply import reply_success
 from tests.support.supervisors import wait_for_supervisors
 
 SPEC = SourceRef(
@@ -68,11 +70,7 @@ class Outcome:
     @property
     def report(self) -> dict[str, object]:
         """The JSON report printed on stdout."""
-        loaded = json.loads(self.stdout)
-        if not isinstance(loaded, dict):
-            message = f"the report is not an object: {self.stdout!r}"
-            raise TypeError(message)
-        return loaded
+        return reply_success(self.stdout)
 
     @property
     def limit_hit(self) -> object:
@@ -152,8 +150,11 @@ class SkeletonCase(HardTimeoutCase):
                 interpreter=sys.executable,
                 path=f"{self.bin}:/usr/bin:/bin",
                 user_settings=str(self.settings_file),
+                warnings=ThreadWarnings(),
             ),
             SignalInterrupts(),
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         return Outcome(code, stdout.getvalue(), stderr.getvalue())
 

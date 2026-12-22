@@ -4,13 +4,14 @@ The start here is the real use case over fakes, so a failure travels from the pl
 it to the printed object.
 """
 
-import json
 import shlex
 import unittest
 from dataclasses import dataclass
 
 from agents_dispatcher.domain.routing import Rejected
 from tests.support.cli_book import Book, invoke
+from tests.support.cli_failure import failure_reply
+from tests.support.reply import reply_error
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_start_failure_after_accept import SITES
@@ -87,7 +88,7 @@ class NamesTheRunTests(unittest.TestCase):
                     self.assertEqual(outcome.code, expected.exit_code, msg="the exit code")
                     self.assertEqual(
                         outcome.stdout,
-                        json.dumps({"error": error, "run_id": ID}, indent=2) + "\n",
+                        failure_reply(argv[0], {**error, "run_id": ID}),
                         msg="one object that names the run",
                     )
                     self.assertEqual(
@@ -114,14 +115,14 @@ class NothingStoredTests(unittest.TestCase):
             rejected = make_rig()
             rejected.router.decision = Rejected((REFUSED,), task_type=None)
             cases = (
-                (make_rig(input_bytes=1), 2, ["error"]),
-                (rejected, 20, ["error", "rejection"]),
+                (make_rig(input_bytes=1), 2, ["code", "message"]),
+                (rejected, 20, ["code", "message", "rejection"]),
             )
             for rig, exit_code, members in cases:
                 with self.subTest(command=argv[0], exit_code=exit_code):
                     outcome = invoke(argv, book_over(rig))
                     self.assertEqual(outcome.code, exit_code, msg="the exit code")
-                    self.assertEqual(list(json.loads(outcome.stdout)), members, msg="no run_id")
+                    self.assertEqual(list(reply_error(outcome.stdout)), members, msg="no run_id")
                     self.assertNotIn("agentsd status", outcome.stderr, msg="nothing to follow")
 
 

@@ -3,9 +3,11 @@
 import io
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Book, FixedVersion
 from tests.support.cli_exit_check import assert_listed
+from tests.support.quiet import NoAttention
 
 
 class Served:
@@ -26,7 +28,17 @@ def run(argv: list[str], served: Served | None) -> tuple[int, str, str, Book]:
     """Run the command line with the entry and return code, stdout, stderr and the book."""
     book = Book()
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope, serve_mcp=served)
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FixedVersion(),
+        book.services,
+        book.scope,
+        serve_mcp=served,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     assert_listed(argv, code)
     return code, stdout.getvalue(), stderr.getvalue(), book
 
@@ -85,6 +97,8 @@ class McpServeCommandTests(unittest.TestCase):
             book.services,
             book.scope,
             serve_mcp=broken,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         assert_listed(["mcp", "serve"], code)
         self.assertEqual(code, 1, msg="failure")

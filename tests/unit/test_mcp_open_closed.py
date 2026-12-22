@@ -6,9 +6,11 @@ import threading
 import unittest
 from pathlib import Path
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.interfaces.mcp.ports import ToolEndpoint
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
 from tests.support.run_spies import RUN_ID
 
 ROOT = Path(__file__).resolve().parents[2] / "src" / "agents_dispatcher"
@@ -46,6 +48,8 @@ class OpenClosedTests(unittest.TestCase):
             wait_max_s=20.0,
             parse_json=json.loads,
             log_reading=book.log_reading,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         code = transport.serve(endpoint, threading.Event())
         self.assertEqual(code, 0, msg="served")

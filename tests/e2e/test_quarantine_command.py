@@ -1,6 +1,5 @@
 """End-to-end test of `agentsd quarantine resolve` against a real store, repository and sandbox."""
 
-import json
 import subprocess
 import sys
 import time
@@ -18,6 +17,7 @@ from tests.support.cli_book import make_report, report_text
 from tests.support.git_repo import git
 from tests.support.narrow import present
 from tests.support.process_kit import plain_starter
+from tests.support.reply import reply_success
 from tests.support.routing import ROUTING
 from tests.support.start_times import start_time_of
 
@@ -68,7 +68,7 @@ class QuarantineCommandTests(BackgroundCase):
 
     def test_status_shows_the_held_run_and_the_action_to_take(self) -> None:
         """Before the command: QUARANTINED, the survivor and the command that resolves it."""
-        status = json.loads(self.cli("status", self.run_id.value).stdout)
+        status = reply_success(self.cli("status", self.run_id.value).stdout)
         self.assertEqual(status["run"]["state"], "QUARANTINED", msg="held")
         self.assertEqual(
             status["quarantine"]["action"],
@@ -80,7 +80,7 @@ class QuarantineCommandTests(BackgroundCase):
         """The whole path in one command, then the views agree the run is over."""
         outcome = self.cli("quarantine", "resolve", self.run_id.value)
         self.assertEqual(outcome.code, 0, msg=outcome.stderr)
-        self.assertEqual(json.loads(outcome.stdout)["outcome"], "SETTLED", msg="settled")
+        self.assertEqual(reply_success(outcome.stdout)["outcome"], "SETTLED", msg="settled")
         self.assertIsNotNone(self.leftover.wait(timeout=WAIT_S), msg="the leftover was ended")
         self.assertFalse(self.sandbox.exists(), msg="the sandbox is gone")
         self.assertEqual(
@@ -88,10 +88,10 @@ class QuarantineCommandTests(BackgroundCase):
             "done\n",
             msg="the worker's file is on the result branch",
         )
-        status = json.loads(self.cli("status", self.run_id.value).stdout)
+        status = reply_success(self.cli("status", self.run_id.value).stdout)
         self.assertEqual(status["run"]["state"], "TERMINAL", msg="the run is over")
         self.assertNotIn("quarantine", status, msg="and no longer held")
-        report = json.loads(self.cli("report", self.run_id.value).stdout)
+        report = reply_success(self.cli("report", self.run_id.value).stdout)
         self.assertEqual(report["terminal_reason"], "COMPLETED", msg="its own outcome stands")
         self.assertEqual(report["branch"], self.run_id.branch_name, msg="and names the branch")
 
@@ -108,7 +108,7 @@ class QuarantineCommandTests(BackgroundCase):
             self.run_id.value,
         )
         self.assertEqual(released.code, 0, msg=released.stderr)
-        status = json.loads(self.cli("status", self.run_id.value).stdout)
+        status = reply_success(self.cli("status", self.run_id.value).stdout)
         self.assertEqual(status["run"]["state"], "TERMINAL", msg="released runs end")
         self.assertTrue(self.sandbox.exists(), msg="the sandbox stays: nothing proved it empty")
         logs = sorted(Path(self.settings().logging_directory).glob("agentsd-*.log"))
@@ -119,7 +119,7 @@ class QuarantineCommandTests(BackgroundCase):
         )
         later = self.cli("quarantine", "resolve", self.run_id.value)
         self.assertEqual(later.code, 0, msg=later.stderr)
-        self.assertEqual(json.loads(later.stdout)["outcome"], "VERIFIED", msg="absence verified")
+        self.assertEqual(reply_success(later.stdout)["outcome"], "VERIFIED", msg="absence verified")
         self.assertFalse(self.sandbox.exists(), msg="and now the sandbox is removed")
 
 

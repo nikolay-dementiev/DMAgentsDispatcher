@@ -48,6 +48,40 @@ class ReadmeTests(unittest.TestCase):
         for phrase in ("temporary area", "write_roots"):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_the_reply_envelope_is_documented(self) -> None:
+        """Its members, both axes with the example, the version rule, warnings and attention."""
+        for phrase in (
+            "### The reply",
+            '"schema_version": 1',
+            '"ok": false',
+            '"success"',
+            '"completion"',
+            "`report` of a run that did not complete",
+            "`schema_version` rises",
+            "`result` has exactly these two cases",
+            "a third case raises `schema_version`",
+            "A client ignores",
+            "RUN_WITHOUT_REASON",
+            "QUARANTINE_FOLLOW_UP",
+            "LOG_INCOMPLETE",
+            "STORE_LEFTOVER",
+            "SWEEP_PROBLEM",
+            "LOG_LINE_LOST",
+            "WARNINGS_TRUNCATED",
+            "ATTENTION_TRUNCATED",
+            "ATTENTION_UNAVAILABLE",
+            "RUN_QUARANTINED",
+            "public.attention_max_items",
+            "public.attention_busy_s",
+            "`mcp serve` prints that one on standard error only",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+
+    def test_nothing_describes_the_shape_before_the_envelope(self) -> None:
+        """No reply has a top-level `error` member or a `result` that is a word."""
+        for stale in ('"result": "PENDING"', '"result": "READY"', '{"error": {'):
+            self.assertNotIn(stale, self.text, msg=stale)
+
     def test_reading_the_work_log_is_documented(self) -> None:
         """The command, its bounds, what it tells instead of hiding, and the level in lower case."""
         for phrase in (
@@ -190,7 +224,7 @@ class ReadmeTests(unittest.TestCase):
             "the last one wins",
             "not a parsing contract",
             "`agentsd help`",
-            "an `error` member",
+            "`result` holds either `success`",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
@@ -209,12 +243,11 @@ class ReadmeTests(unittest.TestCase):
         """The extra member, its commands and which failures have none, for both front ends."""
         for phrase in (
             "When `start` or `run` fails after the run was recorded",
-            "a `run_id` member beside `error`",
+            "the error has a `run_id` member",
             "`agentsd status <run id>` shows that run",
-            "also carries `run_id`",
             "A failure that recorded no run",
             "the line on standard error names the commands",
-            "A `route` or `start` call that fails after its run was recorded carries `run_id`",
+            "call that fails after its run was recorded has `run_id` in the error",
             "whether that call succeeded or failed",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
@@ -227,7 +260,7 @@ class ReadmeTests(unittest.TestCase):
             "`MCP_UNAVAILABLE`",
             "`INTERRUPTED`",
             "`NO_STORED_REPORT`",
-            "prints the same failure object",
+            "The command line answers with the same object",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 

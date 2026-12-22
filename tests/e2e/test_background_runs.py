@@ -13,28 +13,39 @@ import sys
 import time
 import unittest
 from collections.abc import Callable
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.composition.cli import build_services
 from agents_dispatcher.domain.run import RunId, RunState
 from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.support.fake_executable import FakeExecutable
 from tests.support.git_repo import git, make_repo
+from tests.support.quiet import NoAttention
+from tests.support.reply import reply_success
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 STARTER = """\
 import io
+import json
 import sys
 
 sys.path.insert(0, {src!r})
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.composition.cli import build_services
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.interfaces.cli.app import main
+
+
+class NoAttention:
+    def read(self):
+        return None, ()
 
 
 class Version:
@@ -55,6 +66,7 @@ def services():
         interpreter=sys.executable,
         path={path!r},
         user_settings={settings_file!r},
+        warnings=ThreadWarnings(),
     )
 
 
@@ -62,6 +74,7 @@ out = io.StringIO()
 code = main(
     ["start", "--repo", {repo!r}, "--task", {task!r}, "--task-type", "implement"],
     out, sys.stderr, Version(), services, SignalInterrupts(),
+    warnings=ThreadWarnings(), attention=NoAttention(),
 )
 print(out.getvalue())
 sys.exit(code)
@@ -90,8 +103,11 @@ class BackgroundCase(skeleton.SkeletonCase):
                 interpreter=sys.executable,
                 path=f"{self.bin}:/usr/bin:/bin",
                 user_settings=str(self.settings_file),
+                warnings=ThreadWarnings(),
             ),
             SignalInterrupts(),
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         return skeleton.Outcome(code, stdout.getvalue(), stderr.getvalue())
 
@@ -107,7 +123,7 @@ class BackgroundCase(skeleton.SkeletonCase):
             "implement",
         )
         self.assertEqual(outcome.code, 0, msg=outcome.stderr)
-        return str(json.loads(outcome.stdout)["run_id"])
+        return str(reply_success(outcome.stdout)["run_id"])
 
     def store(self) -> SqliteRunStore:
         """Open the store the commands use."""
@@ -142,23 +158,25 @@ class StartWaitReportTests(BackgroundCase):
         self.assertEqual(self.cli("report", run_id).code, 3, msg="an unfinished run is pending")
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
-        self.assertEqual(json.loads(waited.stdout)["result"], "READY", msg="ready")
+        self.assertEqual(reply_success(waited.stdout)["completion"], "READY", msg="ready")
         report = self.cli("report", run_id)
         self.assertEqual(report.code, 0, msg=report.stderr)
-        self.assertEqual(json.loads(report.stdout)["terminal_reason"], "COMPLETED", msg="reason")
+        self.assertEqual(reply_success(report.stdout)["terminal_reason"], "COMPLETED", msg="reason")
         self.assertEqual(
             git(self.repo, "show", f"agentsd-run-{run_id}:done.txt"), "x\n", msg="the work landed"
         )
 
     def test_run_prints_exactly_the_text_report_prints_for_the_same_run(self) -> None:
-        """Equal by construction (one stored text) and shown to be equal."""
+        """Equal by construction (one stored report) and shown to be equal."""
         self.install(skeleton.success_json("done"))
         ran = self.cli(
             "run", "--repo", str(self.repo), "--task", skeleton.TASK, "--task-type", "implement"
         )
         self.assertEqual(ran.code, 0, msg=ran.stderr)
-        run_id = str(json.loads(ran.stdout)["run_id"])
-        self.assertEqual(self.cli("report", run_id).stdout, ran.stdout, msg="same text")
+        run_id = str(reply_success(ran.stdout)["run_id"])
+        reported = self.cli("report", run_id).stdout
+        expected = ran.stdout.replace('"operation": "run"', '"operation": "report"', 1)
+        self.assertEqual(reported, expected, msg="the same text but for the operation")
 
     def test_the_report_names_the_model_the_cli_result_reports(self) -> None:
         """`modelUsage` of a real-shaped result fills `worker.model`."""
@@ -173,14 +191,43 @@ class StartWaitReportTests(BackgroundCase):
         )
         self.assertEqual(ran.code, 0, msg=ran.stderr)
         self.assertEqual(
-            json.loads(ran.stdout)["worker"]["model"], "claude-sonnet-5-5", msg="model in report"
+            reply_success(ran.stdout)["worker"]["model"], "claude-sonnet-5-5", msg="model in report"
         )
+
+    def test_a_leftover_beside_the_store_is_told_in_the_reply_and_on_stderr(self) -> None:
+        """The wiring carries what the store warns about to the answer of the command."""
+        folder = Path(self.settings().store_path)
+        (folder / "supervisor.lock").mkdir(parents=True)
+        warnings = ThreadWarnings()
+        stdout, printed = io.StringIO(), io.StringIO()
+        with redirect_stderr(printed):  # the warning writer takes the process's own stream
+            main(
+                ["status", "00000000-0000-4000-8000-000000000000"],
+                stdout,
+                io.StringIO(),
+                skeleton.FixedVersion(),
+                lambda: build_services(
+                    self.settings(),
+                    account_home=str(self.home),
+                    account_user="example",
+                    interpreter=sys.executable,
+                    path=f"{self.bin}:/usr/bin:/bin",
+                    user_settings=str(self.settings_file),
+                    warnings=warnings,
+                ),
+                SignalInterrupts(),
+                warnings=warnings,
+                attention=NoAttention(),
+            )
+        codes = [warning["code"] for warning in json.loads(stdout.getvalue())["warnings"]]
+        self.assertEqual(codes, ["STORE_LEFTOVER"], msg="in the reply")
+        self.assertIn("agentsd: warning: run store:", printed.getvalue(), msg="and on stderr")
 
     def test_status_shows_a_live_owner_and_an_unknown_id_exits_twenty_one(self) -> None:
         """The owner lock is what `owner_alive` reports."""
         self.install(SLOW)
         run_id = self.start()
-        status = json.loads(self.cli("status", run_id).stdout)
+        status = reply_success(self.cli("status", run_id).stdout)
         self.assertTrue(status["owner_alive"], msg="the supervisor holds the run")
         self.cli("wait", run_id)
         unknown = self.cli("status", "3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a")
@@ -190,7 +237,7 @@ class StartWaitReportTests(BackgroundCase):
         """The selected link carries what the account gate read, and a warning for no quota."""
         self.install(SLOW)
         run_id = self.start()
-        status = json.loads(self.cli("status", run_id).stdout)
+        status = reply_success(self.cli("status", run_id).stdout)
         (selected,) = [item for item in status["route"] if item["disposition"] == "SELECTED"]
         self.assertEqual(selected["evidence"]["login"], {"state": "LOGGED_IN"}, msg="login")
         self.assertEqual(
@@ -245,7 +292,7 @@ class SurvivalTests(BackgroundCase):
             check=False,
         )
         self.assertEqual(completed.returncode, 0, msg=completed.stderr)
-        run_id = str(json.loads(completed.stdout)["run_id"])
+        run_id = str(reply_success(completed.stdout)["run_id"])
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
 
@@ -272,7 +319,7 @@ class StopTests(BackgroundCase):
         self.running(run_id)
         stopped = self.cli("stop", run_id, "--reason", "enough")
         self.assertEqual(stopped.code, 0, msg=stopped.stderr)
-        self.assertEqual(json.loads(stopped.stdout)["disposition"], "EFFECTIVE", msg="effective")
+        self.assertEqual(reply_success(stopped.stdout)["disposition"], "EFFECTIVE", msg="effective")
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 13, msg=waited.stderr)
         self.assertEqual(self.marked_processes(run_id), [], msg="nothing is left running")
@@ -306,7 +353,7 @@ class ConcurrencyAndConfinementTests(BackgroundCase):
         )
         self.assertEqual(outcome.code, 0, msg=outcome.stderr)
         self.assertEqual(
-            json.loads(outcome.stdout)["result_text"],
+            reply_success(outcome.stdout)["result_text"],
             "store:DENIED logs:DENIED",
             msg="the worker's own view agrees",
         )

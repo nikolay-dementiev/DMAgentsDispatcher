@@ -1,7 +1,10 @@
 """The tool endpoint: arguments in, the same public objects the command line prints out."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
+from agents_dispatcher.application.attention import AttentionReader
+from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -10,18 +13,19 @@ from agents_dispatcher.application.errors import (
 from agents_dispatcher.application.failures import describe
 from agents_dispatcher.application.log_read import LogReading, parse_instant
 from agents_dispatcher.application.public_views import (
-    log_payload,
-    recommendation_payload,
+    log_answer,
+    recommendation_answer,
     rejection_payload,
-    report_payload,
-    started_payload,
-    status_payload,
-    stop_payload,
-    wait_payload,
+    report_answer,
+    started_answer,
+    status_answer,
+    stop_answer,
+    wait_answer,
 )
+from agents_dispatcher.application.reply import RejectedError, RunError, Success
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.services import Services
-from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
+from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome, failed
 from agents_dispatcher.application.tool_schemas import INVALID_ARGUMENT, tool_definitions
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import RunId, TaskSpec
@@ -33,16 +37,20 @@ Handler = Callable[[Arguments, Callable[[], bool]], ToolOutcome]
 class ServicesToolEndpoint:
     """Runs the seven tools over the use cases."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the collaborators every tool call needs
         self,
         *,
         services: Services,
         wait_max_s: float,
         parse_json: Callable[[str], object],
         log_reading: LogReading,
+        warnings: CallWarnings,
+        attention: AttentionReader,
     ) -> None:
         """Keep the use cases, the wait bound, the parser of stored reports and the log reader."""
         self._services = services
+        self._warnings = warnings
+        self._attention = attention
         self._log_reading = log_reading
         self._wait_max_s = wait_max_s
         self._parse_json = parse_json
@@ -65,8 +73,18 @@ class ServicesToolEndpoint:
     def call(self, name: str, arguments: object, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Run one tool; every failure comes back as an error outcome."""
         handler = self._handlers.get(name)
-        if handler is None:
+        if handler is None:  # the name is foreign text, so no operation is told
             return error_outcome(INVALID_ARGUMENT, f"unknown tool {name!r}")
+        self._warnings.begin()
+        outcome = self._answer(name, handler, arguments, cancelled)
+        told = self._warnings.taken()
+        items, noticed = self._attention.read()
+        return replace(outcome, operation=name, warnings=(*told, *noticed), attention=items)
+
+    def _answer(
+        self, name: str, handler: Handler, arguments: object, cancelled: Callable[[], bool]
+    ) -> ToolOutcome:
+        """Check the arguments and run the tool."""
         invalid = self._invalid(name, arguments)
         if invalid is not None:
             return invalid
@@ -74,10 +92,10 @@ class ServicesToolEndpoint:
             return handler(arguments, cancelled)  # type: ignore[arg-type]
         except NoProviderEligibleError as error:
             failure = describe(error)
-            rejection: dict[str, object] = {"rejection": rejection_payload(error.rejected)}
-            return error_outcome(failure.code, failure.text, rejection)
+            rejection = rejection_payload(error.rejected)
+            return failed(RejectedError(failure.code, failure.text, rejection))
         except StartFailedAfterAcceptError as error:
-            return _failure_outcome(error.cause, {"run_id": error.run_id.value})
+            return _failure_outcome(error.cause, error.run_id)
         except Exception as error:  # noqa: BLE001 - every failure becomes an error outcome
             return _failure_outcome(error)
 
@@ -108,8 +126,8 @@ class ServicesToolEndpoint:
         """Start a run, or return the recommendation; a cancellation before the commit stops it."""
         result = self._services.start.start(spec, cancelled)
         if isinstance(result, Recommendation):
-            return ToolOutcome(recommendation_payload(result), is_error=False)
-        return ToolOutcome(started_payload(result), is_error=False)
+            return ToolOutcome(Success(recommendation_answer(result)))
+        return ToolOutcome(Success(started_answer(result)))
 
     def _route(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Submit a task to the task type's chain."""
@@ -123,7 +141,7 @@ class ServicesToolEndpoint:
     def _status(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Show a run."""
         view = self._services.status.status(RunId(str(arguments["run_id"])))
-        return ToolOutcome(status_payload(view), is_error=False)
+        return ToolOutcome(Success(status_answer(view)))
 
     def _wait(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Wait for a run; the caller's cancellation ends the wait early."""
@@ -133,24 +151,24 @@ class ServicesToolEndpoint:
             self._wait_max_s if timeout is None else timeout,
             cancelled,
         )
-        return ToolOutcome(wait_payload(result), is_error=False)
+        return ToolOutcome(Success(wait_answer(result)))
 
     def _stop(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Ask a run to stop."""
         receipt = self._services.stop.stop(
             RunId(str(arguments["run_id"])), str(arguments["reason"])
         )
-        return ToolOutcome(stop_payload(receipt), is_error=False)
+        return ToolOutcome(Success(stop_answer(receipt)))
 
     def _report(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Return the stored report."""
         result = self._services.report.report(RunId(str(arguments["run_id"])))
         try:
-            payload = report_payload(result, self._parse_json)
+            answer = report_answer(result, self._parse_json)
         except (ValueError, TypeError) as error:
             message = f"the stored report cannot be read: {error}"
             raise ReportUnavailableError(message) from error
-        return ToolOutcome(payload, is_error=False)
+        return ToolOutcome(Success(answer))
 
     def _log(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Read the work log: the object `agentsd log` prints, for the same question."""
@@ -165,15 +183,19 @@ class ServicesToolEndpoint:
             limit=_int(arguments.get("limit")),
             cancelled=cancelled,
         )
-        return ToolOutcome(log_payload(result, text), is_error=False)
+        return ToolOutcome(Success(log_answer(result, text)))
 
 
-def _failure_outcome(error: Exception, beside: dict[str, object] | None = None) -> ToolOutcome:
-    """Return the error outcome of a failure; `beside` names the run the failure left behind."""
+def _failure_outcome(error: Exception, run_id: RunId | None = None) -> ToolOutcome:
+    """Return the outcome of a failure; `run_id` names the run the failure left behind."""
     if isinstance(error, ValueError):  # an argument a use case refused
-        return error_outcome(INVALID_ARGUMENT, str(error), beside)
-    failure = describe(error)
-    return error_outcome(failure.code, failure.text, beside)
+        code, message = INVALID_ARGUMENT, str(error)
+    else:
+        failure = describe(error)
+        code, message = failure.code, failure.text
+    if run_id is None:
+        return error_outcome(code, message)
+    return failed(RunError(code, message, run_id.value))
 
 
 def _float(value: object) -> float | None:

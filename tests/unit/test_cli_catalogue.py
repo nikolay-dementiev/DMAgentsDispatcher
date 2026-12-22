@@ -1,7 +1,6 @@
 """The command catalogue: what each command says about itself, and that it stays true."""
 
 import argparse
-import json
 import unittest
 
 from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
@@ -9,6 +8,7 @@ from agents_dispatcher.interfaces.cli.app import build_parser, command_parsers
 from agents_dispatcher.interfaces.cli.catalogue import CATALOGUE, CommandEntry
 from agents_dispatcher.interfaces.cli.exit_codes import EXIT_CODES
 from tests.support.cli_book import Book, invoke
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_help import COMMANDS, label
 
@@ -90,7 +90,7 @@ class MembersTests(unittest.TestCase):
     def printed(self, argv: list[str], book: Book | None = None) -> dict[str, object]:
         """Run a command against fakes and parse the one JSON object it prints."""
         outcome = invoke(argv, book or Book())
-        loaded = json.loads(outcome.stdout)
+        loaded = reply_success(outcome.stdout)
         assert isinstance(loaded, dict)  # noqa: S101 - a test of the printed shape
         return loaded
 

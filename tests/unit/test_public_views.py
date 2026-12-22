@@ -38,12 +38,12 @@ class PayloadTests(unittest.TestCase):
         done = ended(TerminalReason.COMPLETED)
         self.assertEqual(
             wait_payload(done),
-            {"result": "READY", "status": done.status.as_dict()},
+            {"completion": "READY", "status": done.status.as_dict()},
             msg="a finished run is READY",
         )
         self.assertEqual(
             wait_payload(PENDING),
-            {"result": "PENDING", "status": PENDING.status.as_dict()},
+            {"completion": "PENDING", "status": PENDING.status.as_dict()},
             msg="a run still going is PENDING",
         )
 
@@ -63,7 +63,7 @@ class PayloadTests(unittest.TestCase):
         pending = make_status(RunState.RUNNING)
         self.assertEqual(
             report_payload(ReportResult(None, pending), json.loads),
-            {"result": "PENDING", "status": pending.as_dict()},
+            {"completion": "PENDING", "status": pending.as_dict()},
             msg="unfinished run",
         )
 

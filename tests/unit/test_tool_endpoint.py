@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -16,6 +17,7 @@ from agents_dispatcher.application.run_queries import ReportResult
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.application.tool_schemas import tool_definitions
 from agents_dispatcher.domain.routing import Recommendation, Rejected, TaskMode
 from agents_dispatcher.domain.run import RunState, TerminalReason
 from tests.support.cli_book import (
@@ -27,6 +29,8 @@ from tests.support.cli_book import (
     make_status,
     report_text,
 )
+from tests.support.quiet import NoAttention
+from tests.support.reply import error_of, success_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
@@ -50,6 +54,8 @@ def make_endpoint(book: Book) -> ServicesToolEndpoint:
         wait_max_s=WAIT_MAX_S,
         parse_json=json.loads,
         log_reading=book.log_reading,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
     )
 
 
@@ -82,8 +88,7 @@ class Rig:
 
 def error_code(outcome: ToolOutcome) -> object:
     """Return the code of a failure payload."""
-    error = outcome.payload["error"]
-    assert isinstance(error, dict)  # noqa: S101 - narrows the type
+    error = error_of(outcome.payload)
     return error["code"]
 
 
@@ -140,7 +145,9 @@ class SubmitTests(unittest.TestCase):
             },
         )
         self.assertFalse(outcome.is_error, msg="not an error")
-        self.assertEqual(outcome.payload, {"run_id": RUN, "state": "STARTING"}, msg="payload")
+        self.assertEqual(
+            success_of(outcome.payload), {"run_id": RUN, "state": "STARTING"}, msg="payload"
+        )
         spec = rig.book.start.specs[0]
         self.assertEqual(
             (spec.repo, spec.task, spec.provider, spec.task_type, spec.hard_s, spec.memory_bytes),
@@ -160,7 +167,7 @@ class SubmitTests(unittest.TestCase):
         rig.book.start.result = RECOMMENDATION
         outcome = rig.call("route", {"repo": "/r", "task": "t"})
         self.assertFalse(outcome.is_error, msg="data")
-        self.assertEqual(outcome.payload["decision"], "RECOMMENDATION", msg="decision")
+        self.assertEqual(success_of(outcome.payload)["decision"], "RECOMMENDATION", msg="decision")
 
     def test_a_rejection_is_an_error_that_carries_the_evaluated_links(self) -> None:
         """Exit code 20 on the command line."""
@@ -169,7 +176,9 @@ class SubmitTests(unittest.TestCase):
         outcome = rig.call("route", {"repo": "/r", "task": "t"})
         self.assertTrue(outcome.is_error, msg="error")
         self.assertEqual(error_code(outcome), "NO_PROVIDER_ELIGIBLE", msg="code")
-        self.assertEqual(outcome.payload["rejection"], rejection_payload(REJECTED), msg="links")
+        self.assertEqual(
+            error_of(outcome.payload)["rejection"], rejection_payload(REJECTED), msg="links"
+        )
 
     def test_a_forbidden_write_task_is_an_authority_error(self) -> None:
         """Exit code 24 on the command line."""
@@ -244,8 +253,7 @@ class ArgumentTests(unittest.TestCase):
         for name, arguments, member in cases:
             outcome = rig.call(name, arguments)
             self.assertEqual(error_code(outcome), "INVALID_ARGUMENT", msg=f"{name} {arguments}")
-            error = outcome.payload["error"]
-            assert isinstance(error, dict)  # noqa: S101 - narrows the type
+            error = error_of(outcome.payload)
             self.assertIn(member, str(error["message"]), msg=f"{name} names {member}")
         self.assertEqual(rig.book.status.asked, [], msg="no use case ran")
         self.assertEqual(rig.book.start.specs, [], msg="no submission happened")
@@ -264,7 +272,7 @@ class QueryTests(unittest.TestCase):
         rig = Rig()
         outcome = rig.call("status", {"run_id": RUN})
         self.assertFalse(outcome.is_error, msg="data")
-        self.assertEqual(outcome.payload, make_status().as_dict(), msg="payload")
+        self.assertEqual(success_of(outcome.payload), make_status().as_dict(), msg="payload")
         self.assertEqual(rig.book.status.asked, [RUN_ID], msg="asked for the run")
 
     def test_an_unknown_run_is_an_error(self) -> None:
@@ -302,8 +310,7 @@ class QueryTests(unittest.TestCase):
         rig = Rig()
         outcome = rig.call("wait", {"run_id": RUN, "timeout_s": WAIT_MAX_S + 1})
         self.assertEqual(error_code(outcome), "INVALID_ARGUMENT", msg="invalid")
-        error = outcome.payload["error"]
-        assert isinstance(error, dict)  # noqa: S101 - narrows the type
+        error = error_of(outcome.payload)
         self.assertIn("mcp.wait_max_s", str(error["message"]), msg="names the key")
         self.assertEqual(rig.book.wait.calls, [], msg="nothing waited")
 
@@ -315,14 +322,16 @@ class QueryTests(unittest.TestCase):
             outcome = rig.call("wait", {"run_id": RUN})
             self.assertFalse(outcome.is_error, msg=f"{result.ready} is data")
             self.assertEqual(
-                outcome.payload["result"], "READY" if result.ready else "PENDING", msg="result"
+                success_of(outcome.payload)["completion"],
+                "READY" if result.ready else "PENDING",
+                msg="result",
             )
 
     def test_stop_passes_the_reason_and_refuses_an_empty_one(self) -> None:
         """The reason is required."""
         rig = Rig()
         outcome = rig.call("stop", {"run_id": RUN, "reason": "because"})
-        self.assertEqual(outcome.payload["disposition"], "EFFECTIVE", msg="receipt")
+        self.assertEqual(success_of(outcome.payload)["disposition"], "EFFECTIVE", msg="receipt")
         self.assertEqual(rig.book.stop.calls, [(RUN_ID, "because")], msg="reason passed")
         self.assertEqual(
             error_code(rig.call("stop", {"run_id": RUN, "reason": ""})),
@@ -346,7 +355,7 @@ class QueryTests(unittest.TestCase):
         stored = report_text(make_report(TerminalReason.COMPLETED))
         rig.book.report.result = ReportResult(report_json=stored, pending=None)
         self.assertEqual(
-            rig.call("report", {"run_id": RUN}).payload, json.loads(stored), msg="same"
+            success_of(rig.call("report", {"run_id": RUN}).payload), json.loads(stored), msg="same"
         )
 
     def test_an_unfinished_report_is_pending_data(self) -> None:
@@ -357,7 +366,7 @@ class QueryTests(unittest.TestCase):
         )
         outcome = rig.call("report", {"run_id": RUN})
         self.assertFalse(outcome.is_error, msg="data")
-        self.assertEqual(outcome.payload["result"], "PENDING", msg="pending")
+        self.assertEqual(success_of(outcome.payload)["completion"], "PENDING", msg="pending")
 
     def test_a_missing_report_is_an_error(self) -> None:
         """Exit code 25."""
@@ -444,6 +453,17 @@ class ReviewFindingsTests(unittest.TestCase):
             outcome = rig.call("route", {"repo": "/r", "task": "t", "hard_s": value})
             self.assertEqual(error_code(outcome), "INVALID_ARGUMENT", msg=f"{value!r:.20}")
         self.assertEqual(rig.book.start.specs, [], msg="nothing started")
+
+
+class ReplyDescriptionTests(unittest.TestCase):
+    """The tools whose reply can work and still not be ok say how to read that."""
+
+    def test_wait_and_report_explain_the_result_case_and_ok(self) -> None:
+        """A caller that reads only `isError` must not miss a failed run."""
+        by_name = {str(tool["name"]): str(tool["description"]) for tool in tool_definitions(20.0)}
+        for name in ("wait", "report"):
+            for phrase in ("result.success", "ok false", "failed run"):
+                self.assertIn(phrase, by_name[name], msg=f"{name}: {phrase}")
 
 
 if __name__ == "__main__":

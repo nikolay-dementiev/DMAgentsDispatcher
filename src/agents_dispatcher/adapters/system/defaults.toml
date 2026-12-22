@@ -85,6 +85,12 @@ log_max_items = 2000
 # The most bytes of log lines `agentsd log` holds while it reads, and so the most it can answer
 # with; older records are left out and the answer says so. A line longer than this is not held.
 log_answer_bytes = 16777216
+# The most items a reply lists under `attention`, such as runs held in quarantine. Above 20
+# each item needs 1024 bytes of mcp.frame.out_bytes beyond what the log answer takes.
+attention_max_items = 20
+# How long a reply waits for the run store while it reads them, in seconds. It is shorter than the
+# store's own wait: the answer is ready, and a list that could not be read says so.
+attention_busy_s = "0.25"
 
 # The longest task text `start` and `run` accept, in UTF-8 bytes (ARCH L3573).
 [security]

@@ -2,15 +2,12 @@
 
 from typing import TextIO
 
+from agents_dispatcher.application import reply
 from agents_dispatcher.application.failures import Failure
+from agents_dispatcher.application.reply import CommonError, ReplyError, RunError
 from agents_dispatcher.domain.run import RunId
 from agents_dispatcher.interfaces.cli.exit_codes import EXIT_BY_KIND
 from agents_dispatcher.interfaces.cli.output import Output
-
-
-def failure_object(failure: Failure) -> dict[str, object]:
-    """Return the object MCP also returns for the failure: its code and its message."""
-    return {"error": {"code": failure.code, "message": failure.text}}
 
 
 def write_failure(
@@ -31,10 +28,12 @@ def write_failure(
     it goes beside the error, so the caller can follow the run without reading it out of the
     message.
     """
-    beside = {} if run_id is None else {"run_id": run_id.value}
+    error: ReplyError = CommonError(failure.code, failure.text)
+    if run_id is not None:
+        error = RunError(failure.code, failure.text, run_id.value)
     try:
         if not stdout.answered:
-            stdout.emit(failure_object(failure) | beside)
+            stdout.emit(reply.Failure(error))
     finally:
         stderr.write(stderr_text)
     return EXIT_BY_KIND[failure.kind]

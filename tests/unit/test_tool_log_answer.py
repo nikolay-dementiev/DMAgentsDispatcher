@@ -6,14 +6,20 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
-from agents_dispatcher.application.log_read import ReadLog
+from agents_dispatcher.application.attention import Attention, AttentionReader
+from agents_dispatcher.application.call_warnings import CallWarnings
+from agents_dispatcher.application.log_read import LogReading, ReadLog
+from agents_dispatcher.application.reply import AttentionItem
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.domain.run import RunId
 from agents_dispatcher.interfaces.mcp.framing import encode_frame
 from agents_dispatcher.interfaces.mcp.server import _result_for
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
+from tests.support.reply import success_of
 
 SETTINGS = load_settings(
     defaults_text=shipped_defaults_text(), user_text=None, account_home="/home/example"
@@ -49,6 +55,48 @@ class NoRuns:
         return False
 
 
+class FullWarnings(ThreadWarnings):
+    """Three flooded codes of long messages that double when escaped."""
+
+    def begin(self) -> None:
+        """Start the call already full."""
+        super().begin()
+        for code in ("STORE_LEFTOVER", "SWEEP_PROBLEM", "LOG_LINE_LOST"):
+            for _ in range(30):
+                self.add(code, '"\\' * 5000)
+
+
+class FullAttention:
+    """As many held runs as a reply lists."""
+
+    def __init__(self, count: int = 20) -> None:
+        """Keep how many items a reply lists."""
+        self.count = count
+
+    def read(self) -> Attention:
+        """Return the items."""
+        ids = (f"{number:08d}-0000-4000-8000-000000000000" for number in range(self.count))
+        items = tuple(
+            AttentionItem(f"quarantine:{i}", "RUN_QUARANTINED", f"run {i} is held", f"resolve {i}")
+            for i in ids
+        )
+        return items, ()
+
+
+def endpoint_over(
+    reading: LogReading, warnings: CallWarnings, attention: AttentionReader
+) -> ServicesToolEndpoint:
+    """Return an endpoint whose `log` reads for real."""
+    return ServicesToolEndpoint(
+        services=Book().services(),
+        wait_max_s=20.0,
+        parse_json=json.loads,
+        log_reading=reading,
+        warnings=warnings,
+        attention=attention,
+    )
+
+
 class LogToolOverFilesTests(unittest.TestCase):
     """The shipped bound with a real reader."""
 
@@ -65,17 +113,15 @@ class LogToolOverFilesTests(unittest.TestCase):
             max_items=SETTINGS.public_log_max_items,
             answer_bytes=SETTINGS.mcp.log_answer_bytes,
         )
-        book = Book()
-        self.endpoint = ServicesToolEndpoint(
-            services=book.services(), wait_max_s=20.0, parse_json=json.loads, log_reading=reading
-        )
+        self.reading = reading
+        self.endpoint = endpoint_over(reading, ThreadWarnings(), NoAttention())
 
     def call(self, arguments: dict[str, object]) -> dict[str, object]:
         """Call the tool; the answer must conform to its schema."""
         outcome = self.endpoint.call("log", arguments, lambda: False)
         schema = {tool["name"]: tool for tool in self.endpoint.tools()}["log"]["outputSchema"]
         self.assertIsNone(check(schema, outcome.payload), "conforms")  # type: ignore[arg-type]
-        return outcome.payload
+        return success_of(outcome.payload)
 
     def test_the_largest_answer_fits_the_frame_even_with_quotes_and_backslashes(self) -> None:
         """Escaping widens the text copy and the data copy; the bound leaves room for both."""
@@ -89,6 +135,36 @@ class LogToolOverFilesTests(unittest.TestCase):
         self.assertLess(len(records), 399, "the byte bound left older records out")
         self.assertTrue(payload["truncated"], "and says so")
         self.assertTrue(payload["bytes_bound_hit"], "and names the bound")
+        frame = encode_frame(
+            _result_for(1, self.endpoint.call("log", {"limit": 2000}, lambda: False))
+        )
+        self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
+
+    def test_the_largest_answer_still_fits_with_full_warnings_and_attention(self) -> None:
+        """What a reply carries beside the result takes its room in the same frame."""
+        filler = '"\\' * 900
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 400)) + "\n", encoding="utf-8"
+        )
+        self.endpoint = endpoint_over(self.reading, FullWarnings(), FullAttention())
+        outcome = self.endpoint.call("log", {"limit": 2000}, lambda: False)
+        self.assertEqual(len(outcome.payload["attention"]), 20, "a full list")  # type: ignore[arg-type]
+        self.assertGreater(len(outcome.payload["warnings"]), 60, "full warnings")  # type: ignore[arg-type]
+        frame = encode_frame(_result_for(1, outcome))
+        floor = 12 * SETTINGS.mcp.log_answer_bytes + 256 * 1024  # the smallest frame allowed
+        self.assertLessEqual(len(frame), floor, "it fits the smallest frame")
+
+    def test_the_largest_accepted_list_of_attention_fits_the_shipped_frame(self) -> None:
+        """The most items the settings accept, beside full warnings and a full log answer."""
+        filler = '"\\' * 900
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 400)) + "\n", encoding="utf-8"
+        )
+        most = (
+            20
+            + (SETTINGS.mcp.frame_out_bytes - 12 * SETTINGS.mcp.log_answer_bytes - 262144) // 1024
+        )
+        self.endpoint = endpoint_over(self.reading, FullWarnings(), FullAttention(most))
         frame = encode_frame(
             _result_for(1, self.endpoint.call("log", {"limit": 2000}, lambda: False))
         )

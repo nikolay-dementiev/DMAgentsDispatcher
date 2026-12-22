@@ -6,10 +6,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Scope
 from tests.support.cli_exit_check import assert_listed
 from tests.support.cli_failure import failure_of
+from tests.support.quiet import NoAttention
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,16 @@ def unused_service() -> NoReturn:
 def run(argv: Sequence[str], version: str | None = "9.9.9-test") -> Outcome:
     """Run the command with in-memory streams and a fake version source."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FakeVersionSource(version), unused_service, Scope())
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FakeVersionSource(version),
+        unused_service,
+        Scope(),
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     assert_listed(argv, code)
     return Outcome(code, stdout.getvalue(), stderr.getvalue())
 

@@ -7,12 +7,14 @@ import unittest
 from collections.abc import Callable, Sequence
 
 from agents_dispatcher.application.lanes import Lane
-from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
+from agents_dispatcher.application.reply import Answer, RunError, Success
+from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome, failed
 from agents_dispatcher.interfaces.mcp.framing import FrameError, FrameLimits
 from agents_dispatcher.interfaces.mcp.outbox import Outbox
 from agents_dispatcher.interfaces.mcp.ports import ToolEndpoint
 from agents_dispatcher.interfaces.mcp.protocol import INVALID_REQUEST
 from agents_dispatcher.interfaces.mcp.server import McpServer, ServerLimits
+from tests.support.reply import error_of
 
 TOOLS: list[dict[str, object]] = [{"name": name} for name in ("status", "wait", "start", "route")]
 FRAME = FrameLimits(in_bytes=4096, depth=8, nodes=1000, numeric_token_bytes=32)
@@ -50,7 +52,7 @@ class FakeEndpoint:
 
     def __init__(self) -> None:
         """Start with a plain success."""
-        self.outcome = ToolOutcome({"ok": True}, is_error=False)
+        self.outcome = ToolOutcome(Success(Answer({"ok": True}, went_well=True)))
         self.raises: Exception | None = None
         self.calls: list[tuple[str, object]] = []
         self.cancelled_seen: list[bool] = []
@@ -152,9 +154,7 @@ def error_code_of(message: dict[str, object]) -> str:
     """Return the `error.code` of a tool error payload."""
     payload = result_of(message)["structuredContent"]
     assert isinstance(payload, dict)  # noqa: S101 - narrows the type
-    error = payload["error"]
-    assert isinstance(error, dict)  # noqa: S101 - narrows the type
-    return str(error["code"])
+    return str(error_of(payload)["code"])
 
 
 class DispatchTests(unittest.TestCase):
@@ -175,14 +175,24 @@ class DispatchTests(unittest.TestCase):
     def test_a_result_carries_the_payload_as_data_and_as_text(self) -> None:
         """One block of text and the same object as structured content."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome({"run_id": "r1", "state": "RUNNING"}, is_error=False)
+        rig.endpoint.outcome = ToolOutcome(
+            Success(Answer({"run_id": "r1", "state": "RUNNING"}, went_well=True))
+        )
         rig.call(7, "status", {"run_id": "r1"})
         rig.lanes.run_all()
         (message,) = rig.take()
         result = result_of(message)
         self.assertEqual(message["id"], 7, msg="answers its request")
         self.assertEqual(result["isError"], False, msg="not an error")
-        self.assertEqual(result["structuredContent"], {"run_id": "r1", "state": "RUNNING"})
+        expected: dict[str, object] = {
+            "schema_version": 1,
+            "operation": None,
+            "ok": True,
+            "result": {"success": {"run_id": "r1", "state": "RUNNING"}},
+            "warnings": [],
+            "attention": None,
+        }
+        self.assertEqual(result["structuredContent"], expected, msg="the envelope")
         content = result["content"]
         assert isinstance(content, list)  # noqa: S101 - narrows the type
         self.assertEqual(len(content), 1, msg="one block")
@@ -193,7 +203,7 @@ class DispatchTests(unittest.TestCase):
     def test_an_error_outcome_is_a_result_with_is_error(self) -> None:
         """Tool failures are results, not protocol errors."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome({"error": {"code": "X", "message": "m"}}, is_error=True)
+        rig.endpoint.outcome = error_outcome("X", "m")
         rig.call(1, "status", {})
         rig.lanes.run_all()
         (message,) = rig.take()
@@ -221,7 +231,7 @@ class DispatchTests(unittest.TestCase):
     def test_a_result_over_the_output_bound_becomes_a_small_error(self) -> None:
         """Never truncated silently."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome({"text": "x" * 5_000}, is_error=False)
+        rig.endpoint.outcome = ToolOutcome(Success(Answer({"text": "x" * 5_000}, went_well=True)))
         rig.call(1, "status", {})
         rig.lanes.run_all()
         (message,) = rig.take()
@@ -317,7 +327,9 @@ class CancellationTests(unittest.TestCase):
     def test_a_cancelled_start_that_committed_a_run_is_logged_with_the_run_id(self) -> None:
         """The run is kept; the log says where it is."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome({"run_id": "run-9", "state": "RUNNING"}, is_error=False)
+        rig.endpoint.outcome = ToolOutcome(
+            Success(Answer({"run_id": "run-9", "state": "RUNNING"}, went_well=True))
+        )
         rig.call(1, "start", {})
         rig.endpoint.before_return = lambda: rig.send(
             {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}
@@ -335,7 +347,7 @@ class CancellationTests(unittest.TestCase):
         }
         for tool in ("route", "start"):
             rig = Rig()
-            rig.endpoint.outcome = error_outcome("RUN_STORE_ERROR", "gone", {"run_id": "run-9"})
+            rig.endpoint.outcome = failed(RunError("RUN_STORE_ERROR", "gone", "run-9"))
             rig.call(1, tool, {})
             rig.endpoint.before_return = functools.partial(rig.send, cancel)
             rig.lanes.run_all()
@@ -349,7 +361,7 @@ class CancellationTests(unittest.TestCase):
     def test_a_cancelled_status_is_not_reported_as_a_committed_run(self) -> None:
         """Only route and start create runs; status merely names one."""
         rig = Rig()
-        rig.endpoint.outcome = ToolOutcome({"run_id": "run-9"}, is_error=False)
+        rig.endpoint.outcome = ToolOutcome(Success(Answer({"run_id": "run-9"}, went_well=True)))
         rig.call(1, "status", {})
         rig.endpoint.before_return = lambda: rig.send(
             {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}
@@ -505,7 +517,7 @@ class ReviewFindingsTests(unittest.TestCase):
         payloads: list[dict[str, object]] = [{"x": float("nan")}, {"x": {1, 2}}]
         for payload in payloads:
             rig = Rig()
-            rig.endpoint.outcome = ToolOutcome(payload, is_error=False)
+            rig.endpoint.outcome = ToolOutcome(Success(Answer(payload, went_well=True)))
             rig.call(1, "status", {})
             rig.lanes.run_all()
             answer = rig.take()

@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.work_log_files import append_line
+from tests.support.reply import reply_success
 
 # The account home is the one the password database names, and the environment is ignored, so
 # the real script cannot be pointed at a scratch home: the same entry point runs with that one
@@ -24,6 +25,7 @@ BOOT = (
     "with mock.patch.object(cli, 'account_home_dir', lambda: home):\n"
     "    raise SystemExit(cli.main())\n"
 )
+
 RUN = "5c7d8e9f-0a1b-4c2d-8e3f-4a5b6c7d8e9f"
 DAY = "agentsd-2026-12-02.log"
 
@@ -84,7 +86,7 @@ class LogCommandTests(unittest.TestCase):
             "\n".join(record(number) for number in range(1, 6)) + "\n", encoding="utf-8"
         )
         result = self.run_log("--limit", "3")
-        shown = json.loads(result.stdout)
+        shown = reply_success(result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             [item["action"] for item in shown["records"]], ["a3", "a4", "a5"], "the last three"
@@ -98,7 +100,7 @@ class LogCommandTests(unittest.TestCase):
         (folder / "run.log").write_text(record(1) + "\n", encoding="utf-8")
         result = self.run_log("--run", RUN)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["source"], "run", "the run source")
+        self.assertEqual(reply_success(result.stdout)["source"], "run", "the run source")
 
     def test_a_run_nobody_knows_is_exit_21(self) -> None:
         """No log file and no store."""
@@ -127,7 +129,7 @@ class LogCommandTests(unittest.TestCase):
         (self.logs / "agentsd-2026-12-04.log").symlink_to(secret)
         result = self.run_log("--limit", "10")
         self.assertEqual(result.returncode, 0, result.stderr)
-        shown = [item["action"] for item in json.loads(result.stdout)["records"]]
+        shown = [item["action"] for item in reply_success(result.stdout)["records"]]
         self.assertIn("a1", shown, "the real file is read")
         self.assertNotIn("a77", shown, "the link is not followed")
 
@@ -141,7 +143,7 @@ class LogCommandTests(unittest.TestCase):
         (folder / "run.log").write_text(record(1) + "\n", encoding="utf-8")
         result = self.run_log("--run", RUN)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["count"], 1, "the one record of the run")
+        self.assertEqual(reply_success(result.stdout)["count"], 1, "the one record of the run")
 
     def test_a_writer_is_not_held_up_by_a_reader_whose_output_pipe_is_full(self) -> None:
         """Nobody reads the pipe, so the reader blocks while printing; the writer must still run."""

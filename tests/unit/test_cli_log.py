@@ -1,6 +1,5 @@
 """Tests of `agentsd log`: the object, the flags, the failures and the text view."""
 
-import json
 import unittest
 
 from agents_dispatcher.application.errors import UnknownRunError
@@ -13,6 +12,7 @@ from agents_dispatcher.application.log_read import (
 )
 from tests.support.cli_book import Book, invoke
 from tests.support.cli_failure import failure_of
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
@@ -62,7 +62,7 @@ class LogPayloadTests(unittest.TestCase):
 
     def test_it_prints_the_records_as_written_and_the_closed_set_of_members(self) -> None:
         """Records are not reshaped; the other members are the ones the schema names."""
-        shown = json.loads(invoke(["log"], book_with(written())).stdout)
+        shown = reply_success(invoke(["log"], book_with(written())).stdout)
         self.assertEqual(
             sorted(shown),
             sorted(
@@ -90,7 +90,7 @@ class LogPayloadTests(unittest.TestCase):
 
     def test_a_run_is_named_and_its_source_is_the_run(self) -> None:
         """`--run` changes the source and echoes the id."""
-        shown = json.loads(invoke(["log", "--run", RUN_ID.value], book_with(written())).stdout)
+        shown = reply_success(invoke(["log", "--run", RUN_ID.value], book_with(written())).stdout)
         self.assertEqual((shown["source"], shown["run_id"]), ("run", RUN_ID.value), "the run")
 
     def test_problems_are_counted_with_their_places(self) -> None:
@@ -99,7 +99,7 @@ class LogPayloadTests(unittest.TestCase):
         damaged.add("agentsd-2026-12-02.log line 7")
         unknown.add("agentsd-2026-12-02.log line 9")
         book = book_with(written(), damaged=damaged, unknown_version=unknown, notes=("n",))
-        shown = json.loads(invoke(["log"], book).stdout)
+        shown = reply_success(invoke(["log"], book).stdout)
         self.assertEqual(
             shown["damaged"], {"count": 1, "where": ["agentsd-2026-12-02.log line 7"]}, "damaged"
         )

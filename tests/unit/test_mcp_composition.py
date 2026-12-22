@@ -7,9 +7,11 @@ from unittest import mock
 from agents_dispatcher.adapters.system.package_version import PackageMetadataVersionSource
 from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
 from agents_dispatcher.adapters.system.stdio_claim import ClaimedStdio
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.composition import mcp as composition
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
 
 
 def settings_with(user_text: str | None) -> object:
@@ -40,7 +42,9 @@ class RefusalTests(unittest.TestCase):
         spy, stderr = Spy(), io.StringIO()
         sdk = settings_with('[mcp]\ntransport = "sdk"\n')
         with mock.patch.object(composition, "load_account_settings", return_value=sdk):
-            code = composition.serve_account(spy, stderr)
+            code = composition.serve_account(
+                spy, stderr, warnings=ThreadWarnings(), attention=NoAttention()
+            )
         self.assertEqual(code, 2, msg="invalid configuration")
         self.assertIn("mcp.transport", stderr.getvalue(), msg="names the setting")
         self.assertIn("mcp-sdk", stderr.getvalue(), msg="names the extra")
@@ -55,7 +59,9 @@ class RefusalTests(unittest.TestCase):
             mock.patch.object(PackageMetadataVersionSource, "installed_version", return_value=None),
             mock.patch.object(composition, "claim_stdio") as claim,
         ):
-            code = composition.serve_account(spy, stderr)
+            code = composition.serve_account(
+                spy, stderr, warnings=ThreadWarnings(), attention=NoAttention()
+            )
         self.assertEqual(code, 1, msg="failure")
         self.assertIn("reinstall the package", stderr.getvalue(), msg="says what to do")
         self.assertEqual(spy.built, 0, msg="nothing was built")
@@ -77,7 +83,9 @@ class AbnormalEndTests(unittest.TestCase):
             mock.patch.object(composition, "serve", return_value=1),
             mock.patch.object(composition, "_retain"),
         ):
-            code = composition.serve_account(Spy(), stderr)
+            code = composition.serve_account(
+                Spy(), stderr, warnings=ThreadWarnings(), attention=NoAttention()
+            )
         self.assertEqual(code, 1, msg="the server's code is passed on")
         self.assertIn("work log in", stderr.getvalue(), msg="points at the log")
 
@@ -93,7 +101,9 @@ class AbnormalEndTests(unittest.TestCase):
             mock.patch.object(composition, "serve", return_value=0),
             mock.patch.object(composition, "_retain"),
         ):
-            code = composition.serve_account(Spy(), stderr)
+            code = composition.serve_account(
+                Spy(), stderr, warnings=ThreadWarnings(), attention=NoAttention()
+            )
         self.assertEqual((code, stderr.getvalue()), (0, ""), msg="quiet")
 
     def test_the_log_folder_is_pruned_once_when_the_server_starts(self) -> None:
@@ -107,7 +117,9 @@ class AbnormalEndTests(unittest.TestCase):
             mock.patch.object(composition, "serve", return_value=0),
             mock.patch.object(composition, "_retain") as retain,
         ):
-            composition.serve_account(Spy(), io.StringIO())
+            composition.serve_account(
+                Spy(), io.StringIO(), warnings=ThreadWarnings(), attention=NoAttention()
+            )
         self.assertEqual(retain.call_count, 1, msg="one pass at server start")
 
 

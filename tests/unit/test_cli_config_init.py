@@ -1,10 +1,10 @@
 """Tests of `agentsd config init`: it creates the account's settings file and nothing else."""
 
-import json
 import unittest
 
 from agents_dispatcher.application.settings import SettingsFileExistsError, SettingsFileWriteError
 from tests.support.cli_book import Book, invoke
+from tests.support.reply import reply_error, reply_success
 
 PATH = "/home/example/.config/agents-dispatcher/settings.toml"
 
@@ -17,7 +17,9 @@ class InitTests(unittest.TestCase):
         book = Book()
         outcome = invoke(["config", "init"], book)
         self.assertEqual(outcome.code, 0, msg="created")
-        self.assertEqual(json.loads(outcome.stdout), {"path": PATH, "created": True}, msg="object")
+        self.assertEqual(
+            reply_success(outcome.stdout), {"path": PATH, "created": True}, msg="object"
+        )
         self.assertEqual(book.settings_admin.init_calls, 1, msg="asked once")
 
     def test_text_format_keeps_the_exit_code(self) -> None:
@@ -43,7 +45,7 @@ class FailureTests(unittest.TestCase):
         book = Book()
         book.settings_admin.init_error = error
         outcome = invoke(["config", "init"], book)
-        return outcome.code, str(json.loads(outcome.stdout)["error"]["code"]), outcome.stderr
+        return outcome.code, str(reply_error(outcome.stdout)["code"]), outcome.stderr
 
     def test_an_existing_file_is_exit_1_with_its_code_and_its_path(self) -> None:
         """The caller is told which file is in the way."""

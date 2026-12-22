@@ -1,17 +1,27 @@
 """Tests of `agentsd quarantine resolve`: the re-check, the release and their exit codes."""
 
+import io
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import (
     QuarantineStateError,
     ReleaseNotConfirmedError,
     UnknownRunError,
 )
 from agents_dispatcher.application.public_views import quarantine_payload
-from agents_dispatcher.application.quarantine_resolution import Resolution, ResolutionOutcome
+from agents_dispatcher.application.quarantine_resolution import (
+    QUARANTINE_FOLLOW_UP,
+    Resolution,
+    ResolutionOutcome,
+)
+from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.domain.run import Survivor
-from tests.support.cli_book import Book, invoke
+from agents_dispatcher.interfaces.cli.app import main
+from tests.support.cli_book import Book, FixedVersion, invoke
+from tests.support.quiet import NoAttention
+from tests.support.reply import reply_success
 from tests.support.run_spies import RUN_ID
 
 HELD = Resolution(
@@ -23,7 +33,16 @@ HELD = Resolution(
 
 def resolved(outcome: ResolutionOutcome, *warnings: str) -> Resolution:
     """Build a resolution with no survivors."""
-    return Resolution(RUN_ID, outcome, warnings=warnings)
+    notices = tuple(Notice(QUARANTINE_FOLLOW_UP, text) for text in warnings)
+    return Resolution(RUN_ID, outcome, warnings=notices)
+
+
+class GoneStream(io.StringIO):
+    """A standard error whose reader has gone."""
+
+    def write(self, _text: str) -> int:
+        """Fail like a closed pipe."""
+        raise BrokenPipeError
 
 
 class ResolveTests(unittest.TestCase):
@@ -36,11 +55,47 @@ class ResolveTests(unittest.TestCase):
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 0, msg="settled is success")
         self.assertEqual(
-            json.loads(outcome.stdout),
+            reply_success(outcome.stdout),
             quarantine_payload(book.quarantine.result),
             msg="the printed payload is the shared one",
         )
         self.assertEqual(book.quarantine.resolved, [RUN_ID], msg="and the run was resolved")
+
+    def test_every_follow_up_problem_is_on_standard_error_even_beyond_the_reply(self) -> None:
+        """The reply is bounded; what it leaves out can still be read."""
+        book = Book()
+        book.quarantine.result = resolved(
+            ResolutionOutcome.SETTLED, *(f"round {number} failed" for number in range(30))
+        )
+        outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
+        self.assertIn("round 29 failed", outcome.stderr, msg="all of them")
+        self.assertIn("standard error has them all", outcome.stdout, msg="and the reply says so")
+
+    def test_a_standard_error_that_is_gone_does_not_change_the_answer(self) -> None:
+        """The run is settled; the reply and the exit code say so."""
+        book = Book()
+        book.quarantine.result = resolved(ResolutionOutcome.SETTLED, "kept")
+        stdout = io.StringIO()
+        code = main(
+            ["quarantine", "resolve", RUN_ID.value],
+            stdout,
+            GoneStream(),
+            FixedVersion(),
+            book.services,
+            book.scope,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
+        )
+        self.assertEqual(code, 1, msg="the exit code of a settled run with a problem")
+        self.assertEqual(reply_success(stdout.getvalue())["outcome"], "SETTLED", msg="answered")
+
+    def test_a_follow_up_problem_reaches_the_terminal_escaped(self) -> None:
+        """The text holds paths and messages of other programs."""
+        book = Book()
+        book.quarantine.result = resolved(ResolutionOutcome.SETTLED, "a\x1b[2Jb")
+        outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
+        self.assertNotIn("\x1b", outcome.stderr, msg="no raw control character")
+        self.assertIn("x1b", outcome.stderr, msg="shown as text")
 
     def test_a_run_that_is_still_held_exits_three_and_names_its_survivors(self) -> None:
         """Pending, not failed: the caller must act, not retry blindly."""
@@ -48,7 +103,7 @@ class ResolveTests(unittest.TestCase):
         book.quarantine.result = HELD
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 3, msg="still quarantined is exit 3")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(shown["outcome"], "STILL_QUARANTINED", msg="the outcome is named")
         self.assertEqual(
             shown["survivors"],
@@ -76,7 +131,8 @@ class ResolveTests(unittest.TestCase):
         book.quarantine.result = resolved(ResolutionOutcome.SETTLED, "sandbox kept")
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 1, msg="a warning is not success")
-        self.assertEqual(json.loads(outcome.stdout)["warnings"], ["sandbox kept"], msg="shown")
+        warnings = json.loads(outcome.stdout)["warnings"]
+        self.assertEqual([one["message"] for one in warnings], ["sandbox kept"], msg="shown")
 
     def test_an_unknown_run_exits_twenty_one(self) -> None:
         """The standard code of an id the store does not know."""

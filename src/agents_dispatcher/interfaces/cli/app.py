@@ -4,10 +4,14 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
+from agents_dispatcher.application import reply
+from agents_dispatcher.application.attention import AttentionReader
+from agents_dispatcher.application.call_warnings import CallWarnings
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -23,20 +27,22 @@ from agents_dispatcher.application.log_read import (
     parse_instant,
 )
 from agents_dispatcher.application.public_views import (
-    config_init_payload,
-    config_show_payload,
-    list_payload,
-    log_payload,
-    quarantine_payload,
-    recommendation_payload,
+    config_init_answer,
+    config_show_answer,
+    followed_answer,
+    list_answer,
+    log_answer,
+    quarantine_answer,
+    recommendation_answer,
     rejection_payload,
-    report_payload,
-    started_payload,
-    status_payload,
-    stop_payload,
-    wait_payload,
+    report_answer,
+    started_answer,
+    status_answer,
+    stop_answer,
+    wait_answer,
 )
-from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
+from agents_dispatcher.application.quarantine_resolution import STILL_HELD
+from agents_dispatcher.application.reply import Answer, RejectedError, Success
 from agents_dispatcher.application.run_listing import ListLimitError, RunListingFactory
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
@@ -69,7 +75,7 @@ from agents_dispatcher.interfaces.cli.failure_codes import (
     no_stored_report,
     refusal,
 )
-from agents_dispatcher.interfaces.cli.failure_output import failure_object, write_failure
+from agents_dispatcher.interfaces.cli.failure_output import write_failure
 from agents_dispatcher.interfaces.cli.output import FORMATS, JSON, TEXT, Output
 from agents_dispatcher.interfaces.cli.services import (
     ActionLog,
@@ -331,10 +337,17 @@ def _parse(
         stdout.write(request.parser.format_help())
         return EXIT_OK
     except _InvalidInputError as error:
-        return _refuse(Output(stdout), stderr, refusal(str(error)), usage=error.usage)
+        output = Output(stdout, operation=_recognised(parser, argv), warnings=None, attention=None)
+        return _refuse(output, stderr, refusal(str(error)), usage=error.usage)
     if extras:
         message = f"unrecognized arguments: {' '.join(extras)}"
-        output = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
+        output = Output(
+            stdout,
+            text=getattr(arguments, "format", JSON) == TEXT,
+            operation=_operation(arguments) or _recognised(parser, argv),
+            warnings=None,
+            attention=None,
+        )
         return _refuse(output, stderr, refusal(message), usage=_usage_of(parser, arguments))
     return arguments
 
@@ -354,7 +367,10 @@ def _help(
     if path not in parsers:
         message = f"unknown command to show help for: {' '.join(path)}"
         return _refuse(
-            Output(stdout), stderr, refusal(message), usage=parsers[("help",)].format_usage()
+            Output(stdout, operation="help", warnings=None, attention=None),
+            stderr,
+            refusal(message),
+            usage=parsers[("help",)].format_usage(),
         )
     stdout.write(parsers[path].format_help())
     return EXIT_OK
@@ -385,6 +401,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     run_listing: RunListingFactory | None = None,
     log_reading: LogReadingFactory | None = None,
     actions: ActionLog | None = None,
+    warnings: CallWarnings,
+    attention: AttentionReader,
 ) -> int:
     """Run the command and return the process exit code.
 
@@ -396,13 +414,20 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     if isinstance(parsed, int):
         return parsed
     arguments = parsed
+    warnings.begin()
     early = _answer_without_a_command(arguments, parser, version_source, stdout, stderr)
     if early is not None:
         return early
     code = _run_command(
         arguments,
         parser,
-        Output(stdout, text=getattr(arguments, "format", JSON) == TEXT),
+        Output(
+            stdout,
+            text=getattr(arguments, "format", JSON) == TEXT,
+            operation=_operation(arguments),
+            warnings=warnings,
+            attention=attention,
+        ),
         stdout,
         stderr,
         services,
@@ -414,6 +439,28 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     )
     _record_action(actions, arguments, code, stderr)
     return code
+
+
+def _operation(arguments: argparse.Namespace) -> str | None:
+    """Return the operation the arguments ask for: what a reply names it, on every front end."""
+    command: str | None = arguments.command
+    if command == "start":
+        return "start" if arguments.provider else "route"
+    if command in {"config", "quarantine", "mcp"}:
+        sub = getattr(arguments, f"{command}_command", None)
+        return f"{command}.{sub}" if sub else command
+    return command
+
+
+def _recognised(parser: argparse.ArgumentParser, argv: Sequence[str]) -> str | None:
+    """Return the command a refused line names, when its words are a command; else None."""
+    words = [word for word in argv if not word.startswith("-")]
+    commands = command_parsers(parser)
+    for length in (2, 1):
+        path = tuple(words[:length])
+        if len(path) == length and path in commands:
+            return ".".join(path)
+    return None
 
 
 def _command_name(arguments: argparse.Namespace) -> str:
@@ -533,10 +580,10 @@ def _config(
             raise SettingsError(message)
         admin = settings_admin()
         if arguments.config_command == "init":
-            stdout.emit(config_init_payload(admin.init()))
+            stdout.emit(Success(config_init_answer(admin.init())))
         else:
             view = admin.show(effective=arguments.effective)
-            stdout.emit(config_show_payload(view, explain=arguments.explain))
+            stdout.emit(Success(config_show_answer(view, explain=arguments.explain)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -564,7 +611,7 @@ def _list(
             )
         except ListLimitError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
-        stdout.emit(list_payload(listing, _utc))
+        stdout.emit(Success(list_answer(listing, _utc)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -593,7 +640,7 @@ def _log(
         except LogQueryError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
         run_id = None if arguments.run_id is None else arguments.run_id.value
-        stdout.emit(log_payload(result, run_id))
+        stdout.emit(Success(log_answer(result, run_id)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -609,10 +656,17 @@ def _mcp(
     """Hand over to the MCP server; it builds its own services and reads its settings once."""
     if arguments.mcp_command != "serve":
         return _refuse(
-            Output(stdout), stderr, refusal("mcp needs a subcommand: serve"), usage=usage
+            Output(stdout, operation="mcp", warnings=None, attention=None),
+            stderr,
+            refusal("mcp needs a subcommand: serve"),
+            usage=usage,
         )
     if serve_mcp is None:
-        return _refuse(Output(stdout), stderr, MCP_UNAVAILABLE)
+        return _refuse(
+            Output(stdout, operation="mcp.serve", warnings=None, attention=None),
+            stderr,
+            MCP_UNAVAILABLE,
+        )
     return _guarded(serve_mcp, stderr, None)
 
 
@@ -630,18 +684,20 @@ def _answer_without_a_command(
     if arguments.version:
         version = version_source.installed_version()
         if version is None:
-            return _refuse(Output(stdout), stderr, VERSION_UNKNOWN)
+            return _refuse(Output(stdout, warnings=None, attention=None), stderr, VERSION_UNKNOWN)
         stdout.write(f"{PROGRAM} {version}\n")
         return EXIT_OK
     if arguments.command == "help":
         return _help(arguments, parser, stdout, stderr)
     if arguments.command is None:
         failure = refusal("nothing to do; try --help")
-        return _refuse(Output(stdout), stderr, failure, usage=parser.format_usage())
+        return _refuse(
+            Output(stdout, warnings=None, attention=None),
+            stderr,
+            failure,
+            usage=parser.format_usage(),
+        )
     return None
-
-
-_STILL_HELD = {ResolutionOutcome.STILL_QUARANTINED, ResolutionOutcome.STILL_UNVERIFIED}
 
 
 def _guarded(action: Callable[[], int], stderr: TextIO, stdout: Output | None) -> int:
@@ -688,10 +744,10 @@ def _dispatch(  # noqa: PLR0913 - one value per thing the commands need
             else _run(services, spec, interrupts, stdout, stderr)
         )
     if command == "status":
-        stdout.emit(status_payload(services.status.status(arguments.run_id)))
+        stdout.emit(Success(status_answer(services.status.status(arguments.run_id))))
         return EXIT_OK
     if command == "quarantine":
-        return _quarantine(services, arguments, stdout)
+        return _quarantine(services, arguments, stdout, stderr)
     if command == "stop":
         return _stop(services, arguments, stdout, stderr)
     if command == "wait":
@@ -699,14 +755,22 @@ def _dispatch(  # noqa: PLR0913 - one value per thing the commands need
     return _report(services, arguments.run_id, stdout)
 
 
-def _quarantine(services: Services, arguments: argparse.Namespace, stdout: Output) -> int:
+def _quarantine(
+    services: Services, arguments: argparse.Namespace, stdout: Output, stderr: TextIO
+) -> int:
     """Re-check or release a held run; a run that stays held is pending, not failed."""
     if arguments.release:
         resolution = services.quarantine.release(arguments.run_id, confirm=arguments.confirm)
     else:
         resolution = services.quarantine.resolve(arguments.run_id)
-    stdout.emit(quarantine_payload(resolution))
-    if resolution.outcome in _STILL_HELD:
+    stdout.emit(Success(quarantine_answer(resolution)))
+    # The reply is out and holds these: a standard error that is gone must not change the answer.
+    with suppress(OSError, ValueError):
+        stderr.writelines(
+            f"{PROGRAM}: warning: {escape_controls(warning.message)}\n"
+            for warning in resolution.warnings
+        )
+    if resolution.outcome in STILL_HELD:
         return EXIT_PENDING
     return EXIT_FAILURE if resolution.warnings else EXIT_OK
 
@@ -722,14 +786,15 @@ def _submit(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) 
     except NoProviderEligibleError as error:
         failure = describe(error)
         try:
-            stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
+            rejection = rejection_payload(error.rejected)
+            stdout.emit(reply.Failure(RejectedError(failure.code, failure.text, rejection)))
         finally:  # the reason is told even when the object cannot be printed
             stderr.write(f"{PROGRAM}: error: {failure.text}\n")
         return EXIT_REJECTED
     except StartFailedAfterAcceptError as error:
         return _refuse_start(stdout, stderr, error)
     if isinstance(outcome, Recommendation):
-        stdout.emit(recommendation_payload(outcome))
+        stdout.emit(Success(recommendation_answer(outcome)))
         return EXIT_OK
     return outcome
 
@@ -754,7 +819,7 @@ def _start(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) -
     summary = _submit(services, spec, stdout, stderr)
     if isinstance(summary, int):
         return summary
-    stdout.emit(started_payload(summary))
+    stdout.emit(Success(started_answer(summary)))
     return EXIT_OK
 
 
@@ -763,7 +828,7 @@ def _stop(services: Services, arguments: argparse.Namespace, stdout: Output, std
         receipt = services.stop.stop(arguments.run_id, arguments.reason)
     except ValueError as error:
         return _refuse(stdout, stderr, refusal(str(error)))
-    stdout.emit(stop_payload(receipt))
+    stdout.emit(Success(stop_answer(receipt)))
     return EXIT_OK
 
 
@@ -782,13 +847,13 @@ def _wait(
         return _ready(result, stdout, stderr)
     if interrupted:
         stderr.write(f"{PROGRAM}: wait interrupted; run {arguments.run_id.value} keeps running\n")
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_answer(result)))
     return EXIT_PENDING
 
 
 def _ready(result: WaitResult, stdout: Output, stderr: TextIO) -> int:
     """Print a finished run and return the exit code of its terminal reason."""
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_answer(result)))
     reason = result.status.run.reason
     if reason is None:
         stderr.write(f"{PROGRAM}: error: run {result.status.run.run_id.value} has no reason\n")
@@ -798,18 +863,14 @@ def _ready(result: WaitResult, stdout: Output, stderr: TextIO) -> int:
 
 def _report(services: Services, run_id: RunId, stdout: Output) -> int:
     result = services.report.report(run_id)
-    payload = _stored_report(result)
-    if result.report_json is None:
-        stdout.emit(payload)
-        return EXIT_PENDING
-    stdout.stored(result.report_json, payload)
-    return EXIT_OK
+    stdout.emit(Success(_stored_report(result)))
+    return EXIT_PENDING if result.report_json is None else EXIT_OK
 
 
-def _stored_report(result: ReportResult) -> dict[str, object]:
-    """Return the stored report as an object, or the pending payload; refuse damaged text."""
+def _stored_report(result: ReportResult) -> Answer:
+    """Return the answer of the stored report, or the pending one; refuse damaged text."""
     try:
-        return report_payload(result, json.loads)
+        return report_answer(result, json.loads)
     except (ValueError, TypeError) as error:
         message = f"the stored report cannot be read: {error}"
         raise ReportUnavailableError(message) from error
@@ -910,7 +971,7 @@ def _follow(
                     f"{PROGRAM}: run {run_id.value} keeps stopping in the background; "
                     f"follow it with 'agentsd wait {run_id.value}'\n"
                 )
-                stdout.emit(wait_payload(result))
+                stdout.emit(Success(wait_answer(result)))
                 return EXIT_PENDING
     reason = result.status.run.reason
     stored = services.report.report(run_id)
@@ -918,8 +979,8 @@ def _follow(
         failure = no_stored_report(run_id)
         line = f"{failure.text}; {_follow_hint(run_id, interruption)}"
         return _refuse_run(stdout, stderr, run_id, failure, line)
-    report = _stored_report(stored)
-    stdout.stored(stored.report_json, report)
+    report = dict(_stored_report(stored).payload)
+    stdout.emit(Success(followed_answer(report, reason)))
     if reason is not TerminalReason.COMPLETED:
         stderr.write(_not_completed_message(run_id, reason, report))
     return EXIT_BY_REASON[reason]
@@ -927,7 +988,7 @@ def _follow(
 
 def _held_back(result: WaitResult, stdout: Output, stderr: TextIO) -> int:
     """Print a run that is quarantined and say how to resolve it; it will not end by itself."""
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_answer(result)))
     run_id = result.status.run.run_id
     stderr.write(
         f"{PROGRAM}: run {run_id.value} is held in quarantine: a worker process could not be "

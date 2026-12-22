@@ -28,6 +28,7 @@ from tests.support.cli_book import (
     make_status,
     report_text,
 )
+from tests.support.reply import reply_success, success_reply
 from tests.support.run_spies import RUN_ID
 
 ARGS = ["run", "--repo", "/work/example", "--task", "add a function"]
@@ -50,8 +51,9 @@ class RunSuccessTests(unittest.TestCase):
         book = book_for(TerminalReason.COMPLETED)
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 0, msg="a completed run exits 0")
+        stored_report = json.loads(str(book.report.result.report_json))
         self.assertEqual(
-            outcome.stdout, f"{book.report.result.report_json}\n", msg="the stored report"
+            outcome.stdout, success_reply("run", stored_report), msg="the stored report"
         )
         self.assertEqual(outcome.stderr, "", msg="no message for a clean run")
         self.assertEqual(book.report.asked, [RUN_ID], msg="the report of the started run")
@@ -95,7 +97,7 @@ class QuarantineTests(unittest.TestCase):
         outcome = invoke(ARGS, book)
         self.assertEqual(outcome.code, 3, msg="pending, not a failure and not a hang")
         self.assertEqual(len(book.wait.calls), 2, msg="it stopped looking at the quarantine")
-        shown = json.loads(outcome.stdout)
+        shown = reply_success(outcome.stdout)
         self.assertEqual(
             shown["status"]["quarantine"]["action"],
             f"agentsd quarantine resolve {RUN_ID.value}",
@@ -124,7 +126,7 @@ class ExitCodeTests(unittest.TestCase):
                 self.assertIn(reason.name, outcome.stderr, msg="the reason is named")
                 self.assertIn(RUN_ID.value, outcome.stderr, msg="the run id is named")
                 self.assertEqual(
-                    json.loads(outcome.stdout)["terminal_reason"],
+                    reply_success(outcome.stdout)["terminal_reason"],
                     reason.name,
                     msg="the report is still printed",
                 )
@@ -148,7 +150,8 @@ class ExitCodeTests(unittest.TestCase):
         outcome = invoke(ARGS, book)
         self.assertNotIn("\x1b", outcome.stderr, msg="no raw ESC on stderr")
         self.assertIn("\\x1b", outcome.stderr, msg="the ESC is shown as an escape")
-        self.assertEqual(outcome.stdout, f"{text}\n", msg="the JSON report is exact")
+        expected = success_reply("run", json.loads(text), ok=False)
+        self.assertEqual(outcome.stdout, expected, msg="the JSON report is exact")
 
     def test_a_launch_lost_cause_with_controls_is_escaped_on_stderr(self) -> None:
         """The supervisor's fault text reaches the terminal only escaped."""
@@ -210,7 +213,9 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual(outcome.code, 3, msg="a second interrupt exits 3 like a pending wait")
         self.assertEqual(book.stop.calls, [(RUN_ID, "interrupted")], msg="the one request stays")
         self.assertEqual(len(book.wait.calls), 2, msg="the waiting ended at the second interrupt")
-        self.assertEqual(json.loads(outcome.stdout)["result"], "PENDING", msg="status on stdout")
+        self.assertEqual(
+            reply_success(outcome.stdout)["completion"], "PENDING", msg="status on stdout"
+        )
         self.assertIn(RUN_ID.value, outcome.stderr, msg="the run id is named")
         self.assertIn("keeps stopping", outcome.stderr, msg="and what happens to the run")
 

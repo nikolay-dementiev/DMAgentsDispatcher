@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import UnknownRunError
 from agents_dispatcher.application.log_read import LogUnreadableError
 from agents_dispatcher.application.public_views import log_payload
@@ -10,6 +11,8 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from tests.support.cli_book import Book
+from tests.support.quiet import NoAttention
+from tests.support.reply import error_of, success_of
 from tests.support.run_spies import RUN_ID
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
@@ -31,6 +34,8 @@ class LogToolTests(unittest.TestCase):
             wait_max_s=20.0,
             parse_json=json.loads,
             log_reading=self.book.log_reading,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
 
     def call(self, arguments: object, cancelled: object = never) -> ToolOutcome:
@@ -57,7 +62,7 @@ class LogToolTests(unittest.TestCase):
         outcome = self.call({})
         self.assertFalse(outcome.is_error, "an answer")
         self.assertEqual(
-            outcome.payload,
+            success_of(outcome.payload),
             log_payload(self.book.log_reading.read(), None),
             "parity with the command",
         )
@@ -106,7 +111,7 @@ class LogToolTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments):
                 outcome = self.call(arguments)
-                error = outcome.payload["error"]
+                error = error_of(outcome.payload)
                 assert isinstance(error, dict)  # noqa: S101 - narrows the type
                 self.assertEqual(error["code"], "INVALID_ARGUMENT", "refused")
                 self.assertEqual(self.book.log_reading.asked, [], "the reader was not asked")
@@ -121,7 +126,7 @@ class LogToolTests(unittest.TestCase):
                 self.book.log_reading.error = error
                 outcome = self.call({})
                 self.assertTrue(outcome.is_error, "a failure")
-                failure = outcome.payload["error"]
+                failure = error_of(outcome.payload)
                 assert isinstance(failure, dict)  # noqa: S101 - narrows the type
                 self.assertEqual(failure["code"], code, "the code of the command")
 

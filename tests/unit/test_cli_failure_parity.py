@@ -9,12 +9,15 @@ import io
 import json
 import unittest
 
+from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.application.errors import NoProviderEligibleError
 from agents_dispatcher.application.tool_schemas import INVALID_ARGUMENT
 from agents_dispatcher.domain.routing import Rejected
 from agents_dispatcher.interfaces.cli.app import main
 from tests.support.cli_book import Book, FakeStart, FakeStatus, FakeStop, FixedVersion
 from tests.support.cli_failure import failure_of
+from tests.support.quiet import NoAttention
+from tests.support.reply import error_of
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_cli_failure_object import RAISED
@@ -28,16 +31,23 @@ ID = RUN_ID.value
 def cli_failure(argv: list[str], book: Book) -> tuple[int, dict[str, str]]:
     """Run the command and return its exit code and the failure object it printed."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    code = main(argv, stdout, stderr, FixedVersion(), book.services, book.scope)
+    code = main(
+        argv,
+        stdout,
+        stderr,
+        FixedVersion(),
+        book.services,
+        book.scope,
+        warnings=ThreadWarnings(),
+        attention=NoAttention(),
+    )
     return code, failure_of(stdout.getvalue())
 
 
 def tool_failure(name: str, arguments: dict[str, object], book: Book) -> dict[str, object]:
     """Call the tool and return the `error` object of its payload."""
     outcome = make_endpoint(book).call(name, arguments, never)
-    error = outcome.payload["error"]
-    assert isinstance(error, dict)  # noqa: S101 - narrows the type
-    return error
+    return error_of(outcome.payload)
 
 
 class RaisedParityTests(unittest.TestCase):
@@ -69,6 +79,8 @@ class RejectionParityTests(unittest.TestCase):
             FixedVersion(),
             book.services,
             book.scope,
+            warnings=ThreadWarnings(),
+            attention=NoAttention(),
         )
         arguments = {"provider": "codex", "repo": "r", "task": "t"}
         outcome = make_endpoint(Book(start=FakeStart(error=error))).call("start", arguments, never)
@@ -95,12 +107,23 @@ class StartAfterAcceptParityTests(unittest.TestCase):
             for site in SITES:
                 with self.subTest(command=argv[0], site=site.name):
                     stdout, book = io.StringIO(), book_over(site.build())
-                    main(argv, stdout, io.StringIO(), FixedVersion(), book.services, book.scope)
+                    main(
+                        argv,
+                        stdout,
+                        io.StringIO(),
+                        FixedVersion(),
+                        book.services,
+                        book.scope,
+                        warnings=ThreadWarnings(),
+                        attention=NoAttention(),
+                    )
                     endpoint = make_endpoint(book_over(site.build()))
                     carried = endpoint.call(tool, arguments, never).payload
-                    self.assertIn("run_id", carried, msg="the tool names the run")
+                    self.assertIn("run_id", error_of(carried), msg="the tool names the run")
+                    printed = json.loads(stdout.getvalue())
+                    self.assertEqual(printed["operation"], argv[0], msg="the command performed")
                     self.assertEqual(
-                        json.loads(stdout.getvalue()), carried, msg="the same document"
+                        printed | {"operation": tool}, carried, msg="else the same document"
                     )
 
 

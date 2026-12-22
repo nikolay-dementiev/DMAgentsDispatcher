@@ -1,8 +1,10 @@
 """Tests of the resolution of a quarantined run: re-check, settle, release and verify."""
 
+import json
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from agents_dispatcher.adapters.system.json_report import JsonReportAmender, report_text
 from agents_dispatcher.application.errors import (
     DecisionLogError,
     QuarantineStateError,
@@ -10,14 +12,16 @@ from agents_dispatcher.application.errors import (
     UnknownRunError,
     WorkspaceError,
 )
-from agents_dispatcher.application.ports import AbsenceResult, HeldRun
+from agents_dispatcher.application.ports import AbsenceResult, HeldRun, ReportAmender
 from agents_dispatcher.application.quarantine_resolution import (
     Resolution,
     ResolutionOutcome,
     ResolveQuarantine,
 )
+from agents_dispatcher.application.reply import Notice
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunState, Survivor, TerminalReason
+from tests.support.cli_book import make_report
 from tests.support.quarantine_spies import (
     ALIVE,
     GONE,
@@ -47,9 +51,10 @@ class Rig:
     kept: SpyKept
     events: SpyEvents
     warnings: list[str]
+    follow_ups: list[str]
 
 
-def make_rig(run: HeldRun | None = None) -> Rig:
+def make_rig(run: HeldRun | None = None, amender: ReportAmender | None = None) -> Rig:
     """Build the use case over spies holding the default quarantined write run."""
     journal = Journal()
     ledger = SpyLedger(journal)
@@ -59,17 +64,24 @@ def make_rig(run: HeldRun | None = None) -> Rig:
     kept = SpyKept(journal)
     events = SpyEvents()
     warnings: list[str] = []
+    follow_ups: list[str] = []
     use_case = ResolveQuarantine(
         ledger=ledger,
         look=look,
         workspace=kept,
-        amender=SpyAmender(),
+        amender=amender or SpyAmender(),
         events=events,
         epoch_s=lambda: VERIFIED_AT,
         stamp=lambda _epoch: STAMP,
         warn=warnings.append,
+        follow_up=follow_ups.append,
     )
-    return Rig(use_case, journal, ledger, look, kept, events, warnings)
+    return Rig(use_case, journal, ledger, look, kept, events, warnings, follow_ups)
+
+
+def said(warnings: tuple[Notice, ...]) -> list[str]:
+    """Return the messages of the warnings."""
+    return [warning.message for warning in warnings]
 
 
 class SettleTests(unittest.TestCase):
@@ -150,7 +162,7 @@ class SettleTests(unittest.TestCase):
         rig.kept.remove_error = OSError("busy")
         result = rig.use_case.resolve(RUN_ID)
         self.assertEqual(result.outcome, ResolutionOutcome.SETTLED, msg="still settled")
-        self.assertIn("busy", " ".join(result.warnings), msg="and the cause is shown")
+        self.assertIn("busy", " ".join(said(result.warnings)), msg="and the cause is shown")
 
 
 class RefusalTests(unittest.TestCase):
@@ -187,6 +199,22 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(released_at, VERIFIED_AT, msg="time of the release")
         self.assertEqual(rig.journal.events, ["ledger.release"], msg="nothing else happened")
         self.assertTrue(record.report_json.endswith("resolved=False"), msg="the problem stays open")
+
+    def test_the_report_of_a_released_run_says_failed_like_its_record(self) -> None:
+        """A worker that had succeeded is not reported as completed after a release."""
+        rig = make_rig(amender=JsonReportAmender())
+        report = report_text(make_report(TerminalReason.COMPLETED))
+        rig.ledger.kept[RUN_ID] = replace(KEPT, report_json=report)
+        rig.use_case.release(RUN_ID, confirm=RUN_ID.value)
+        record, _, _ = rig.ledger.released[0]
+        self.assertEqual(json.loads(record.report_json)["terminal_reason"], "FAILED")
+
+    def test_a_lost_line_is_coded_as_lost_whoever_asked_for_the_look(self) -> None:
+        """One kind of problem has one code, on the command and on the re-check."""
+        rig = make_rig()
+        rig.events.failure = DecisionLogError("disk full")
+        result = rig.use_case.release(RUN_ID, confirm=RUN_ID.value)
+        self.assertEqual([w.code for w in result.warnings], ["LOG_LINE_LOST"])
 
     def test_the_release_is_written_to_the_log_with_the_run_and_the_time(self) -> None:
         """The owner can find out later who let the run go."""
@@ -247,6 +275,21 @@ class VerifyTests(unittest.TestCase):
 class RecheckAllTests(unittest.TestCase):
     """The start hook looks at every run that waits for a look; one failure stops no other."""
 
+    def test_a_note_of_a_re_check_is_a_follow_up_that_names_its_run_not_a_lost_line(
+        self,
+    ) -> None:
+        """Only a line the log did not take is a lost line."""
+        rig = make_rig()
+        rig.ledger.waiting = [RUN_ID]
+        rig.look.answers = [replace(GONE, notes=("the work log could not be read whole",))]
+        rig.use_case.recheck_all()
+        self.assertEqual(rig.warnings, [], msg="no line was lost")
+        self.assertEqual(
+            rig.follow_ups,
+            [f"run {RUN_ID.value}: the work log could not be read whole"],
+            msg="a follow-up of that run",
+        )
+
     def test_every_waiting_run_is_looked_at_and_a_failing_look_is_logged_not_raised(self) -> None:
         """A broken re-check never blocks a new start."""
         rig = make_rig()
@@ -281,6 +324,16 @@ class RecheckAllTests(unittest.TestCase):
         self.assertEqual(rig.use_case.recheck_all(), [], msg="no result")
         self.assertIn("table layout changed", " ".join(rig.events.lines), msg="and it is logged")
 
+    def test_what_went_wrong_after_a_look_settled_a_run_is_told(self) -> None:
+        """Nobody reads the results of the start hook, so their warnings go to the channel."""
+        rig = make_rig()
+        rig.ledger.waiting = [RUN_ID]
+        rig.events.failure = DecisionLogError("disk full")
+        results = rig.use_case.recheck_all()
+        self.assertEqual([item.outcome for item in results], [ResolutionOutcome.SETTLED], msg="r")
+        self.assertEqual(rig.warnings, said(results[0].warnings), msg="each told once")
+        self.assertIn("disk full", " ".join(rig.warnings), msg="the lost line")
+
     def test_a_settled_run_is_reported(self) -> None:
         """The hook can tell which runs it ended."""
         rig = make_rig()
@@ -301,7 +354,7 @@ class ResidualTests(unittest.TestCase):
         rig.look.answers = [self.HOLDER]
         result = rig.use_case.resolve(RUN_ID)
         self.assertIs(result.outcome, ResolutionOutcome.STILL_QUARANTINED, msg="still held")
-        self.assertIn("pid 7", " ".join(result.warnings), msg="the holder is named")
+        self.assertIn("pid 7", " ".join(said(result.warnings)), msg="the holder is named")
         self.assertEqual(rig.journal.events, ["look"], msg="no seal, no settlement, no removal")
 
     def test_a_released_run_whose_folder_is_held_stays_unverified(self) -> None:
@@ -332,7 +385,9 @@ class LookNotesTests(unittest.TestCase):
         rig = make_rig()
         rig.look.answers = [AbsenceResult(empty=True, survivors=(), notes=(self.NOTE,))]
         result = rig.use_case.resolve(RUN_ID)
-        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the settlement")
+        self.assertIn(
+            self.NOTE, said(result.warnings), msg="the gap is a warning of the settlement"
+        )
 
     def test_a_note_of_the_look_is_a_warning_when_a_process_is_still_there(self) -> None:
         """A run that stays held shows the gap too: the log is part of why it is held."""
@@ -343,14 +398,16 @@ class LookNotesTests(unittest.TestCase):
             )
         ]
         result = rig.use_case.resolve(RUN_ID)
-        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the held run")
+        self.assertIn(self.NOTE, said(result.warnings), msg="the gap is a warning of the held run")
 
     def test_a_note_of_the_look_is_a_warning_when_a_released_run_is_verified(self) -> None:
         """The verification path says it as well."""
         rig = make_rig(held_run(RunState.TERMINAL, released_at=4000.0))
         rig.look.answers = [AbsenceResult(empty=True, survivors=(), notes=(self.NOTE,))]
         result = rig.use_case.resolve(RUN_ID)
-        self.assertIn(self.NOTE, result.warnings, msg="the gap is a warning of the verification")
+        self.assertIn(
+            self.NOTE, said(result.warnings), msg="the gap is a warning of the verification"
+        )
 
 
 class RobustnessTests(unittest.TestCase):
@@ -370,7 +427,7 @@ class RobustnessTests(unittest.TestCase):
         rig.kept.remove_error = WorkspaceError("git worktree prune failed")
         result = rig.use_case.resolve(RUN_ID)
         self.assertIs(result.outcome, ResolutionOutcome.SETTLED, msg="still settled")
-        self.assertIn("prune failed", " ".join(result.warnings), msg="and the cause is shown")
+        self.assertIn("prune failed", " ".join(said(result.warnings)), msg="and the cause is shown")
 
     def test_an_unreadable_process_seen_by_the_look_is_written_to_the_log(self) -> None:
         """The re-check leaves the same trace as the end of a run does."""
@@ -399,7 +456,7 @@ class RobustnessTests(unittest.TestCase):
         result = rig.use_case.resolve(RUN_ID)
         self.assertIs(result.outcome, ResolutionOutcome.STILL_UNVERIFIED, msg="not verified")
         self.assertEqual(rig.ledger.verified, [], msg="and nothing was stamped")
-        self.assertIn("directory not empty", " ".join(result.warnings), msg="with the cause")
+        self.assertIn("directory not empty", " ".join(said(result.warnings)), msg="with the cause")
 
     def test_a_settlement_and_a_verification_are_written_to_the_log(self) -> None:
         """A state change with no trace is what the log exists to prevent."""
@@ -431,7 +488,9 @@ class RobustnessTests(unittest.TestCase):
         rig.events.failure = DecisionLogError("disk full")
         result = rig.use_case.release(RUN_ID, confirm=RUN_ID.value)
         self.assertIs(result.outcome, ResolutionOutcome.RELEASED, msg="released")
-        self.assertIn("disk full", " ".join(result.warnings), msg="and the log failure is shown")
+        self.assertIn(
+            "disk full", " ".join(said(result.warnings)), msg="and the log failure is shown"
+        )
 
 
 if __name__ == "__main__":

@@ -124,6 +124,8 @@ class Settings:
     public_log_default_items: int
     public_log_max_items: int
     public_log_answer_bytes: int
+    public_attention_max_items: int
+    public_attention_busy_s: float
     logging_directory: str
     logging_level: str
     logging_excerpt_bytes: int

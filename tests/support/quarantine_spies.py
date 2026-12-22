@@ -132,7 +132,7 @@ class SpyKept:
 class SpyAmender:
     """An amender that shows what it was told in a plain string."""
 
-    def amend(
+    def amend(  # noqa: PLR0913 - the facts a report gains later
         self,
         report_json: str,
         *,
@@ -140,9 +140,12 @@ class SpyAmender:
         commits: int,
         notes: Sequence[str],
         resolved: bool,
+        reason: TerminalReason,
     ) -> str:
         """Return the arguments joined, so a test can read them."""
-        return f"{report_json}|{branch}|{commits}|{'/'.join(notes)}|resolved={resolved}"
+        return (
+            f"{report_json}|{branch}|{commits}|{'/'.join(notes)}|{reason.name}|resolved={resolved}"
+        )
 
 
 @dataclass

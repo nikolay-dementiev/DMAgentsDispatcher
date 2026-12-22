@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 
+from agents_dispatcher.application.call_warnings import WarningSink
 from agents_dispatcher.application.errors import (
     CapacityContendedError,
     InputTooLargeError,
@@ -67,6 +68,7 @@ class StartRun:
         decisions: DecisionLog,
         capacities: Mapping[str, int],
         storage: StorageGate,
+        warnings: WarningSink,
     ) -> None:
         """Keep the ports and the settings this use case consumes."""
         self._repository = repository
@@ -87,6 +89,7 @@ class StartRun:
         self._decisions = decisions
         self._capacities = capacities
         self._storage = storage
+        self._warnings = warnings
 
     def start(self, spec: TaskSpec, should_stop: Callable[[], bool] | None = None) -> StartOutcome:
         """Decide the task and start its run; return once its supervisor took it over.
@@ -143,6 +146,8 @@ class StartRun:
                 contended.add(error.provider)
                 continue
             break
+        for problem in decision.selected.warnings:
+            self._warnings.add(problem.code.value, problem.message)
         return self._take_over_naming_the_run(run_id, spec, limits, routing)
 
     def _take_over_naming_the_run(

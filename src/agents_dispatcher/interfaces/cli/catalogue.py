@@ -105,12 +105,12 @@ _REPORT_MEMBERS = tuple(_REPORT)
 
 _TASK_OUTPUT = (
     "one JSON object with the members run_id and state; when no provider takes the task, a "
-    "recommendation object (exit 0) or, on exit 20, the failure object with the rejection "
-    "beside it instead"
+    "recommendation object (exit 0) or, on exit 20, an error with the rejection inside it "
+    "instead"
 )
 _REPORT_OUTPUT = (
     "the stored report of the run as one JSON object; for a run that has not ended, "
-    'an object with "result": "PENDING" and the status'
+    'an object with "completion": "PENDING" and the status'
 )
 _GROUP_OUTPUT = "nothing; the command needs a subcommand"
 
@@ -285,11 +285,11 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                 "Wait until a run ends or the timeout passes; a signal ends the wait and leaves "
                 "the run alone. The exit code is the one of the run's end state."
             ),
-            output='one JSON object with the members result ("READY" or "PENDING") and status',
-            members=("result", "status"),
+            output='one JSON object with the members completion ("READY" or "PENDING") and status',
+            members=("completion", "status"),
             exit_codes=(0, 1, 2, 3, 10, 13, 14, 16, 17, 18, 21),
             example=f"agentsd wait {RUN_ID_SAMPLE} --timeout-s 60",
-            sample=_json({"result": "PENDING", "status": _STATUS}),
+            sample=_json({"completion": "PENDING", "status": _STATUS}),
         ),
         CommandEntry(
             path=("stop",),
@@ -337,13 +337,11 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                 "the run or after its last sign of life, is never signalled. With --release and "
                 "--confirm (the run id repeated) the run is released at your risk."
             ),
-            output="one JSON object with the members run_id, outcome, survivors and warnings",
-            members=("run_id", "outcome", "survivors", "warnings"),
+            output="one JSON object with the members run_id, outcome and survivors",
+            members=("run_id", "outcome", "survivors"),
             exit_codes=(0, 1, 2, 3, 21),
             example=f"agentsd quarantine resolve {RUN_ID_SAMPLE}",
-            sample=_json(
-                {"run_id": RUN_ID_SAMPLE, "outcome": "SETTLED", "survivors": [], "warnings": []}
-            ),
+            sample=_json({"run_id": RUN_ID_SAMPLE, "outcome": "SETTLED", "survivors": []}),
         ),
         CommandEntry(
             path=("mcp",),
