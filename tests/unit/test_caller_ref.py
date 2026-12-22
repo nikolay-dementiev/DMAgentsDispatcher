@@ -5,7 +5,9 @@ import unittest
 import uuid
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 
+from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.ports import AcceptedRun
 from agents_dispatcher.application.run_listing import RunListQuery
 from agents_dispatcher.domain.run import Limits, RunId, TaskSpec, validate_caller_ref
@@ -104,6 +106,14 @@ class StoreTests(ListerCase):
         self.assertEqual(
             self.ids(RunListQuery(limit=10, caller_ref="job-1")), [], msg="none has it"
         )
+
+    def test_a_file_without_the_runs_table_is_an_error_with_the_filter_too(self) -> None:
+        """An unreadable store is not the same as a store with no such run."""
+        Path(self.path).parent.mkdir(parents=True)
+        Path(self.path).touch()
+        for query in (RunListQuery(limit=2), RunListQuery(limit=2, caller_ref="job-1")):
+            with self.subTest(caller_ref=query.caller_ref), self.assertRaises(RunStoreError):
+                self.lister().recent(query)
 
     def test_a_version_6_store_is_migrated_and_keeps_its_runs(self) -> None:
         """The first write adds the column and raises the version."""
