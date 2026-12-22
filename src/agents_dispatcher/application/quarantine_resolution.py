@@ -60,6 +60,10 @@ class Resolution:
     warnings: tuple[str, ...] = ()
 
 
+# A follow-up problem that begins so is a line the quarantine log did not take.
+LOST_LINE = "the quarantine log could not be written: "
+
+
 class ResolveQuarantine:
     """The quarantine commands and the re-check that `start` runs."""
 
@@ -74,8 +78,12 @@ class ResolveQuarantine:
         epoch_s: Callable[[], float],
         stamp: Callable[[float], str],
         warn: Callable[[str], None],
+        follow_up: Callable[[str], None],
     ) -> None:
-        """Keep the collaborators; `stamp` writes an epoch time as the text a note carries."""
+        """Keep the collaborators; `stamp` writes an epoch time as the text a note carries.
+
+        `warn` takes the lines the log lost, `follow_up` what else went wrong in a re-check.
+        """
         self._ledger = ledger
         self._look = look
         self._workspace = workspace
@@ -84,6 +92,7 @@ class ResolveQuarantine:
         self._epoch_s = epoch_s
         self._stamp = stamp
         self._warn = warn
+        self._follow_up = follow_up
 
     def resolve(self, run_id: RunId) -> Resolution:
         """Look again at a quarantined run, or at a released run whose absence is unverified."""
@@ -128,8 +137,7 @@ class ResolveQuarantine:
         for run_id in self._ledger.awaiting():
             try:
                 resolution = self.resolve(run_id)
-                for warning in resolution.warnings:
-                    self._warn(warning)
+                self._tell(run_id, resolution.warnings)
                 results.append(resolution)
             except Exception as error:  # noqa: BLE001 - a start must never fail on a look; logged
                 for warning in self._log(
@@ -138,6 +146,15 @@ class ResolveQuarantine:
                 ):
                     self._warn(warning)
         return results
+
+    def _tell(self, run_id: RunId, warnings: tuple[str, ...]) -> None:
+        """Tell what followed a look nobody asked for, so each says which run it is about."""
+        for warning in warnings:
+            if warning.startswith(LOST_LINE):
+                self._warn(warning)
+                continue
+            named = run_id.value in warning
+            self._follow_up(warning if named else f"run {run_id.value}: {warning}")
 
     def _log_unreadable(self, run: HeldRun, names: tuple[str, ...]) -> None:
         """Write the unreadable processes of a look to the log; a lost line is only a warning."""
@@ -152,7 +169,7 @@ class ResolveQuarantine:
         try:
             self._events.record(line)
         except DecisionLogError as error:
-            return (f"the quarantine log could not be written: {error}",)
+            return (f"{LOST_LINE}{error}",)
         return ()
 
     def _require(self, run_id: RunId) -> HeldRun:

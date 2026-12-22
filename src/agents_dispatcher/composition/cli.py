@@ -55,6 +55,7 @@ from agents_dispatcher.application.call_warnings import (
 )
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.log_read import LogReading
+from agents_dispatcher.application.public_views import QUARANTINE_FOLLOW_UP
 from agents_dispatcher.application.quarantine_resolution import ResolveQuarantine, SweepAndRecheck
 from agents_dispatcher.application.routing import Router, TaskResolver
 from agents_dispatcher.application.run_listing import ListRuns, RunListingService
@@ -235,6 +236,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
         events=FileQuarantineLog(work_log),
         epoch_s=time.time,
         warn=told_and_kept(warnings, LOG_LINE_LOST, write_warning),
+        follow_up=told_and_kept(warnings, QUARANTINE_FOLLOW_UP, write_warning),
         stamp=iso_utc,
     )
     return Services(

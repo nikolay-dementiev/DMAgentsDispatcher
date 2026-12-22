@@ -746,7 +746,7 @@ def _dispatch(  # noqa: PLR0913 - one value per thing the commands need
         stdout.emit(Success(status_answer(services.status.status(arguments.run_id))))
         return EXIT_OK
     if command == "quarantine":
-        return _quarantine(services, arguments, stdout)
+        return _quarantine(services, arguments, stdout, stderr)
     if command == "stop":
         return _stop(services, arguments, stdout, stderr)
     if command == "wait":
@@ -754,12 +754,15 @@ def _dispatch(  # noqa: PLR0913 - one value per thing the commands need
     return _report(services, arguments.run_id, stdout)
 
 
-def _quarantine(services: Services, arguments: argparse.Namespace, stdout: Output) -> int:
+def _quarantine(
+    services: Services, arguments: argparse.Namespace, stdout: Output, stderr: TextIO
+) -> int:
     """Re-check or release a held run; a run that stays held is pending, not failed."""
     if arguments.release:
         resolution = services.quarantine.release(arguments.run_id, confirm=arguments.confirm)
     else:
         resolution = services.quarantine.resolve(arguments.run_id)
+    stderr.writelines(f"{PROGRAM}: warning: {warning}\n" for warning in resolution.warnings)
     stdout.emit(Success(quarantine_answer(resolution)))
     if resolution.outcome in STILL_HELD:
         return EXIT_PENDING

@@ -180,7 +180,10 @@ def stop_answer(receipt: StopReceipt) -> Answer:
 
 def quarantine_answer(resolution: Resolution) -> Answer:
     """Answer a resolution: a run that stays held is pending; else a follow-up problem counts."""
-    warnings = bounded_notices(Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings)
+    warnings = bounded_notices(
+        (Notice(QUARANTINE_FOLLOW_UP, text) for text in resolution.warnings),
+        "; standard error has them all",
+    )
     went_well = resolution.outcome in STILL_HELD or not warnings
     return Answer(quarantine_payload(resolution), went_well, warnings)
 
