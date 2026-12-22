@@ -10,7 +10,7 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from tests.support.cli_book import Book
-from tests.support.reply import error_of
+from tests.support.reply import error_of, success_of
 from tests.support.run_spies import RUN_ID
 
 T0 = 1796203800.0  # 2026-12-02T09:30:00Z
@@ -58,7 +58,7 @@ class LogToolTests(unittest.TestCase):
         outcome = self.call({})
         self.assertFalse(outcome.is_error, "an answer")
         self.assertEqual(
-            outcome.payload,
+            success_of(outcome.payload),
             log_payload(self.book.log_reading.read(), None),
             "parity with the command",
         )

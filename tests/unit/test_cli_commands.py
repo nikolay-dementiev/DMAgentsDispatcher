@@ -1,5 +1,6 @@
 """Unit tests of `agentsd start | status | wait | stop | report`: output, exit codes, interrupts."""
 
+import json
 import unittest
 
 from agents_dispatcher.application.errors import (
@@ -39,7 +40,7 @@ from tests.support.cli_book import (
 )
 from tests.support.cli_failure import failure_of
 from tests.support.clock import FakeClock
-from tests.support.reply import reply_error, reply_success
+from tests.support.reply import reply_error, reply_success, success_reply
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
@@ -311,7 +312,7 @@ class WaitTests(unittest.TestCase):
                 outcome = invoke(["wait", ID], Book(wait=FakeWait([ended(reason)])))
                 self.assertEqual(outcome.code, code, msg=f"exit code of {reason.name}")
                 body = reply_success(outcome.stdout)
-                self.assertEqual(body["result"], "READY", msg="result")
+                self.assertEqual(body["completion"], "READY", msg="result")
                 self.assertEqual(body["status"]["run"]["reason"], reason.name, msg="status")
 
     def test_a_timeout_is_one_wait_with_a_deadline_that_overshoots_by_at_most_a_scan(self) -> None:
@@ -326,7 +327,7 @@ class WaitTests(unittest.TestCase):
         book.wait.cost = spend
         outcome = invoke(["wait", ID, "--timeout-s", "5"], book)
         self.assertEqual(outcome.code, 3, msg="PENDING exits 3")
-        self.assertEqual(reply_success(outcome.stdout)["result"], "PENDING", msg="result")
+        self.assertEqual(reply_success(outcome.stdout)["completion"], "PENDING", msg="result")
         self.assertEqual([timeout for _, timeout in book.wait.calls], [5.0], msg="one deadline")
         self.assertLessEqual(clock.now(), 5.0 + SCAN_S, msg="at most one scan past the timeout")
 
@@ -387,7 +388,8 @@ class ReportTests(unittest.TestCase):
         book = Book(report=FakeReport(result=ReportResult(report_json=text, pending=None)))
         outcome = invoke(["report", ID], book)
         self.assertEqual(outcome.code, 0, msg="report exits 0")
-        self.assertEqual(outcome.stdout, text + "\n", msg="the stored text")
+        expected = success_reply("report", json.loads(text), ok=False)
+        self.assertEqual(outcome.stdout, expected, msg="the stored report")
 
     def test_an_unfinished_run_prints_pending_with_its_status_and_exits_three(self) -> None:
         """The caller should wait first."""
@@ -395,7 +397,7 @@ class ReportTests(unittest.TestCase):
         outcome = invoke(["report", ID], book)
         self.assertEqual(outcome.code, 3, msg="unfinished exits 3")
         body = reply_success(outcome.stdout)
-        self.assertEqual(body["result"], "PENDING", msg="result")
+        self.assertEqual(body["completion"], "PENDING", msg="result")
         self.assertEqual(body["status"], make_status().as_dict(), msg="status")
 
     def test_an_unknown_run_exits_twenty_one_and_a_missing_report_twenty_five(self) -> None:

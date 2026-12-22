@@ -14,6 +14,7 @@ from agents_dispatcher.domain.run import RunId
 from agents_dispatcher.interfaces.mcp.framing import encode_frame
 from agents_dispatcher.interfaces.mcp.server import _result_for
 from tests.support.cli_book import Book
+from tests.support.reply import success_of
 
 SETTINGS = load_settings(
     defaults_text=shipped_defaults_text(), user_text=None, account_home="/home/example"
@@ -75,7 +76,7 @@ class LogToolOverFilesTests(unittest.TestCase):
         outcome = self.endpoint.call("log", arguments, lambda: False)
         schema = {tool["name"]: tool for tool in self.endpoint.tools()}["log"]["outputSchema"]
         self.assertIsNone(check(schema, outcome.payload), "conforms")  # type: ignore[arg-type]
-        return outcome.payload
+        return success_of(outcome.payload)
 
     def test_the_largest_answer_fits_the_frame_even_with_quotes_and_backslashes(self) -> None:
         """Escaping widens the text copy and the data copy; the bound leaves room for both."""

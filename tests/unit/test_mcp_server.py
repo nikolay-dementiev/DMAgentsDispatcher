@@ -182,7 +182,15 @@ class DispatchTests(unittest.TestCase):
         result = result_of(message)
         self.assertEqual(message["id"], 7, msg="answers its request")
         self.assertEqual(result["isError"], False, msg="not an error")
-        self.assertEqual(result["structuredContent"], {"run_id": "r1", "state": "RUNNING"})
+        expected: dict[str, object] = {
+            "schema_version": 1,
+            "operation": None,
+            "ok": True,
+            "result": {"success": {"run_id": "r1", "state": "RUNNING"}},
+            "warnings": [],
+            "attention": None,
+        }
+        self.assertEqual(result["structuredContent"], expected, msg="the envelope")
         content = result["content"]
         assert isinstance(content, list)  # noqa: S101 - narrows the type
         self.assertEqual(len(content), 1, msg="one block")

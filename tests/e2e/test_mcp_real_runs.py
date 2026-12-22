@@ -12,7 +12,7 @@ import unittest
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.e2e.test_background_runs import BackgroundCase
 from tests.process.test_mcp_server_process import Server, call
-from tests.support.reply import reply_success
+from tests.support.reply import reply_success, success_of
 
 SLOW = "sleep 3\nprintf '%s\\n' x > done.txt\n" + skeleton.success_json("slow and done")
 EXIT_COMPLETED = 0
@@ -58,7 +58,7 @@ class RealServerCase(BackgroundCase):
         self.assertFalse(result["isError"], msg=f"the route is accepted: {result}")
         structured = result["structuredContent"]
         assert isinstance(structured, dict)  # noqa: S101 - narrows the type
-        return str(structured["run_id"])
+        return str(success_of(structured)["run_id"])
 
     def assert_run_completes_and_is_reportable(self, run_id: str) -> None:
         """Follow the run from the command line to its end and read its report."""

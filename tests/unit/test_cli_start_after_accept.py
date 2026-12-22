@@ -4,13 +4,13 @@ The start here is the real use case over fakes, so a failure travels from the pl
 it to the printed object.
 """
 
-import json
 import shlex
 import unittest
 from dataclasses import dataclass
 
 from agents_dispatcher.domain.routing import Rejected
 from tests.support.cli_book import Book, invoke
+from tests.support.cli_failure import failure_reply
 from tests.support.reply import reply_error
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
@@ -88,7 +88,7 @@ class NamesTheRunTests(unittest.TestCase):
                     self.assertEqual(outcome.code, expected.exit_code, msg="the exit code")
                     self.assertEqual(
                         outcome.stdout,
-                        json.dumps({"error": error, "run_id": ID}, indent=2) + "\n",
+                        failure_reply(argv[0], {**error, "run_id": ID}),
                         msg="one object that names the run",
                     )
                     self.assertEqual(

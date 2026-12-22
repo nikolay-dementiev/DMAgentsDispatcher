@@ -142,7 +142,7 @@ class StartWaitReportTests(BackgroundCase):
         self.assertEqual(self.cli("report", run_id).code, 3, msg="an unfinished run is pending")
         waited = self.cli("wait", run_id)
         self.assertEqual(waited.code, 0, msg=waited.stderr)
-        self.assertEqual(reply_success(waited.stdout)["result"], "READY", msg="ready")
+        self.assertEqual(reply_success(waited.stdout)["completion"], "READY", msg="ready")
         report = self.cli("report", run_id)
         self.assertEqual(report.code, 0, msg=report.stderr)
         self.assertEqual(reply_success(report.stdout)["terminal_reason"], "COMPLETED", msg="reason")
@@ -151,14 +151,16 @@ class StartWaitReportTests(BackgroundCase):
         )
 
     def test_run_prints_exactly_the_text_report_prints_for_the_same_run(self) -> None:
-        """Equal by construction (one stored text) and shown to be equal."""
+        """Equal by construction (one stored report) and shown to be equal."""
         self.install(skeleton.success_json("done"))
         ran = self.cli(
             "run", "--repo", str(self.repo), "--task", skeleton.TASK, "--task-type", "implement"
         )
         self.assertEqual(ran.code, 0, msg=ran.stderr)
         run_id = str(reply_success(ran.stdout)["run_id"])
-        self.assertEqual(self.cli("report", run_id).stdout, ran.stdout, msg="same text")
+        reported = self.cli("report", run_id).stdout
+        expected = ran.stdout.replace('"operation": "run"', '"operation": "report"', 1)
+        self.assertEqual(reported, expected, msg="the same text but for the operation")
 
     def test_the_report_names_the_model_the_cli_result_reports(self) -> None:
         """`modelUsage` of a real-shaped result fills `worker.model`."""

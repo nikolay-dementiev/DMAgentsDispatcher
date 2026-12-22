@@ -159,6 +159,15 @@ class OkTests(unittest.TestCase):
         self.assertEqual(document["warnings"], expected, msg="an envelope warning")
         self.assertNotIn("warnings", document["result"]["success"], msg="not in the answer")
 
+    def test_a_run_that_stays_held_exits_three_and_is_ok_with_its_notes(self) -> None:
+        """PENDING is not a problem, whatever was noted on the way."""
+        for outcome in (ResolutionOutcome.STILL_QUARANTINED, ResolutionOutcome.STILL_UNVERIFIED):
+            with self.subTest(outcome=outcome.name):
+                result = Resolution(RUN_ID, outcome, warnings=("still there",))
+                book = Book(quarantine=FakeQuarantine(result=result))
+                document = self.check_ok(["quarantine", "resolve", ID], book, 3, ok=True)
+                self.assertEqual(len(document["warnings"]), 1, msg="the note is told")
+
     def test_the_text_form_is_the_answer_with_its_warnings_and_no_frame(self) -> None:
         """A person reads the result, not the envelope."""
         outcome = invoke(["quarantine", "resolve", ID, "--format", "text"], resolved("kept"))

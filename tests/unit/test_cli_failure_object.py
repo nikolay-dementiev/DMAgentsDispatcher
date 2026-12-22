@@ -6,7 +6,6 @@ command wrote before the change, byte for byte.
 """
 
 import io
-import json
 import unittest
 from dataclasses import dataclass
 
@@ -34,7 +33,7 @@ from tests.support.cli_book import (
     FakeStop,
     FixedVersion,
 )
-from tests.support.cli_failure import failure_of
+from tests.support.cli_failure import failure_of, failure_reply
 from tests.support.reply import reply_error
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_failures import TABLE
@@ -167,22 +166,39 @@ ROWS: tuple[tuple[list[str], bool, int, str, str, str], ...] = (
 )
 
 
+# The operation each row of `ROWS` names, in the order of the rows.
+ROW_OPERATIONS = (
+    None,
+    None,
+    None,
+    "status",
+    "status",
+    "wait",
+    "quarantine",
+    "quarantine.resolve",
+    "quarantine.resolve",
+    "mcp",
+    "mcp.serve",
+    None,
+)
+
+
 class FailureObjectTests(unittest.TestCase):
     """Failures that happen before any service is built."""
 
     def test_each_failure_prints_one_object_and_keeps_stderr_and_the_exit_code(self) -> None:
         """Stdout is exactly the MCP failure object; stderr and the exit code are as before."""
-        for argv, known, exit_code, code, message, stderr_text in ROWS:
+        for row, operation in zip(ROWS, ROW_OPERATIONS, strict=True):
+            argv, known, exit_code, code, message, stderr_text = row
             with self.subTest(argv=argv):
                 book = Book()
                 stdout, stderr = io.StringIO(), io.StringIO()
                 version = FixedVersion() if known else NoVersion()
                 result = main(argv, stdout, stderr, version, book.services, book.scope)
-                expected = {"error": {"code": code, "message": message}}
                 self.assertEqual(result, exit_code, msg="the exit code is unchanged")
                 self.assertEqual(
                     stdout.getvalue(),
-                    json.dumps(expected, indent=2) + "\n",
+                    failure_reply(operation, {"code": code, "message": message}),
                     msg="one failure object, printed as every other object is",
                 )
                 self.assertEqual(stderr.getvalue(), stderr_text, msg="stderr is byte for byte")
@@ -226,10 +242,10 @@ class RaisedFailureTests(unittest.TestCase):
                 failure = describe(error)
                 book = Book(status=FakeStatus(error=error))
                 outcome = run_command(["status", ID], book)
-                expected = {"error": {"code": failure.code, "message": failure.text}}
+                error_object = {"code": failure.code, "message": failure.text}
                 self.assertEqual(outcome.code, EXIT_BY_KIND[failure.kind], msg="exit by kind")
                 self.assertEqual(
-                    outcome.stdout, json.dumps(expected, indent=2) + "\n", msg="one object"
+                    outcome.stdout, failure_reply("status", error_object), msg="one object"
                 )
                 self.assertEqual(
                     outcome.stderr,

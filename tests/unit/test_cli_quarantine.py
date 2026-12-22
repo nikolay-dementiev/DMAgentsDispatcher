@@ -1,5 +1,6 @@
 """Tests of `agentsd quarantine resolve`: the re-check, the release and their exit codes."""
 
+import json
 import unittest
 
 from agents_dispatcher.application.errors import (
@@ -76,7 +77,8 @@ class ResolveTests(unittest.TestCase):
         book.quarantine.result = resolved(ResolutionOutcome.SETTLED, "sandbox kept")
         outcome = invoke(["quarantine", "resolve", RUN_ID.value], book)
         self.assertEqual(outcome.code, 1, msg="a warning is not success")
-        self.assertEqual(reply_success(outcome.stdout)["warnings"], ["sandbox kept"], msg="shown")
+        warnings = json.loads(outcome.stdout)["warnings"]
+        self.assertEqual([one["message"] for one in warnings], ["sandbox kept"], msg="shown")
 
     def test_an_unknown_run_exits_twenty_one(self) -> None:
         """The standard code of an id the store does not know."""

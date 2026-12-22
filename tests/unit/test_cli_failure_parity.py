@@ -97,9 +97,11 @@ class StartAfterAcceptParityTests(unittest.TestCase):
                     main(argv, stdout, io.StringIO(), FixedVersion(), book.services, book.scope)
                     endpoint = make_endpoint(book_over(site.build()))
                     carried = endpoint.call(tool, arguments, never).payload
-                    self.assertIn("run_id", carried, msg="the tool names the run")
+                    self.assertIn("run_id", error_of(carried), msg="the tool names the run")
+                    printed = json.loads(stdout.getvalue())
+                    self.assertEqual(printed["operation"], argv[0], msg="the command performed")
                     self.assertEqual(
-                        json.loads(stdout.getvalue()), carried, msg="the same document"
+                        printed | {"operation": tool}, carried, msg="else the same document"
                     )
 
 

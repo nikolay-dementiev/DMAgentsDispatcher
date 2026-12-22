@@ -20,7 +20,7 @@ from tests.support.cli_book import (
     ended,
     make_report,
 )
-from tests.support.reply import reply_error
+from tests.support.reply import reply_error, reply_success
 from tests.support.run_spies import RUN_ID
 
 ID = RUN_ID.value
@@ -61,17 +61,24 @@ class DamagedReportTests(unittest.TestCase):
 
 
 class ValidReportTests(unittest.TestCase):
-    """A valid stored text is printed as stored, not rebuilt."""
+    """A valid stored report is inside the reply with the same members and values."""
 
-    def test_a_report_with_its_own_spacing_is_printed_byte_for_byte(self) -> None:
-        """A re-dump would change the spacing; the stored text must not change."""
-        report = make_report(TerminalReason.COMPLETED).as_dict()
-        text = json.dumps(report, separators=(",", ":"))
+    def test_the_answer_holds_every_stored_member_and_value_unchanged(self) -> None:
+        """Numbers, text outside ASCII and a member this version does not know."""
+        report = make_report(TerminalReason.COMPLETED).as_dict() | {
+            "a_float": 0.1 + 0.2,
+            "a_large_integer": 2**63 + 1,
+            "not_ascii": "\u0437\u0432\u0456\u0442 \u2028 \U0001f600",
+            "from_a_later_version": {"deep": [None, True, -0.0, 1e-9]},
+        }
+        text = json.dumps(report, separators=(",", ":"), ensure_ascii=False)
         for argv in (["report", ID], RUN):
             with self.subTest(command=argv[0]):
                 code, stdout, stderr = run_command(argv, book_with(text))
                 self.assertEqual(code, 0, msg="a completed run exits 0")
-                self.assertEqual(stdout, text + "\n", msg="the stored text, unchanged")
+                found = reply_success(stdout)
+                self.assertEqual(found, json.loads(text), msg="the same members and values")
+                self.assertEqual(list(found), list(report), msg="in the stored order")
                 self.assertEqual(stderr, "", msg="nothing on stderr")
 
 

@@ -88,7 +88,7 @@ Usage: `agentsd run [--format FORMAT] [--json] --repo REPO --task TASK [--task-t
 | `--hard-s HARD_S` | override the hard time limit, in seconds |
 | `--memory-bytes MEMORY_BYTES` | override the memory limit, in bytes |
 
-Output: the stored report of the run as one JSON object; for a run that has not ended, an object with "result": "PENDING" and the status.
+Output: the stored report of the run as one JSON object; for a run that has not ended, an object with "completion": "PENDING" and the status.
 
 ```json
 {
@@ -371,11 +371,11 @@ Usage: `agentsd wait [--format FORMAT] [--json] RUN_ID [--timeout-s TIMEOUT_S]`
 | `RUN_ID` (required) | the run id that `start` printed |
 | `--timeout-s TIMEOUT_S` | give up waiting after this long |
 
-Output: one JSON object with the members result ("READY" or "PENDING") and status.
+Output: one JSON object with the members completion ("READY" or "PENDING") and status.
 
 ```json
 {
-  "result": "PENDING",
+  "completion": "PENDING",
   "status": {
     "target": {
       "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
@@ -478,7 +478,7 @@ Usage: `agentsd report [--format FORMAT] [--json] RUN_ID`
 | `--json` | same as --format json |
 | `RUN_ID` (required) | the run id that `start` printed |
 
-Output: the stored report of the run as one JSON object; for a run that has not ended, an object with "result": "PENDING" and the status.
+Output: the stored report of the run as one JSON object; for a run that has not ended, an object with "completion": "PENDING" and the status.
 
 ```json
 {
@@ -574,14 +574,13 @@ Usage: `agentsd quarantine resolve [--format FORMAT] [--json] RUN_ID [--release]
 | `--release` | accept the risk of leftover processes and end the run (needs --confirm) |
 | `--confirm CONFIRM` | repeat the run id to confirm a release |
 
-Output: one JSON object with the members run_id, outcome, survivors and warnings.
+Output: one JSON object with the members run_id, outcome and survivors.
 
 ```json
 {
   "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
   "outcome": "SETTLED",
-  "survivors": [],
-  "warnings": []
+  "survivors": []
 }
 ```
 

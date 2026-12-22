@@ -65,10 +65,10 @@ class HeadlineAndMemberTests(unittest.TestCase):
 
     def test_a_pending_answer_nests_the_status(self) -> None:
         """`wait` and `report` of an unfinished run share one shape and one headline."""
-        text = render_text({"result": "PENDING", "status": {"revision": 3, "stop": None}})
+        text = render_text({"completion": "PENDING", "status": {"revision": 3, "stop": None}})
         self.assertEqual(
             text,
-            "result PENDING\nresult: PENDING\nstatus:\n  revision: 3\n  stop: -\n",
+            "completion PENDING\ncompletion: PENDING\nstatus:\n  revision: 3\n  stop: -\n",
             msg="pending answer",
         )
 

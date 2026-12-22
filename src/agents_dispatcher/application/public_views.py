@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 from agents_dispatcher.application.log_read import LogResult
 from agents_dispatcher.application.quarantine_resolution import Resolution
+from agents_dispatcher.application.reply import Notice
+from agents_dispatcher.application.reply_rules import QUARANTINE_FOLLOW_UP
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.settings_admin import SettingsView
@@ -39,8 +41,13 @@ def stop_payload(receipt: StopReceipt) -> dict[str, object]:
     return receipt.as_dict()
 
 
+def quarantine_notices(resolution: Resolution) -> tuple[Notice, ...]:
+    """Return the warnings of a resolution: what went wrong after it took effect."""
+    return tuple(Notice(QUARANTINE_FOLLOW_UP, warning) for warning in resolution.warnings)
+
+
 def quarantine_payload(resolution: Resolution) -> dict[str, object]:
-    """Return what `quarantine resolve` shows: the outcome, the survivors and any warnings."""
+    """Return what `quarantine resolve` shows: the outcome and the survivors."""
     return {
         "run_id": resolution.run_id.value,
         "outcome": resolution.outcome.value,
@@ -48,18 +55,17 @@ def quarantine_payload(resolution: Resolution) -> dict[str, object]:
             {"pid": item.pid, "start_time": item.start_time, "sources": list(item.sources)}
             for item in resolution.survivors
         ],
-        "warnings": list(resolution.warnings),
     }
 
 
 def wait_payload(result: WaitResult) -> dict[str, object]:
     """Return what `wait` shows: READY when the run ended, else PENDING, with the status."""
-    return {"result": READY if result.ready else PENDING, "status": result.status.as_dict()}
+    return {"completion": READY if result.ready else PENDING, "status": result.status.as_dict()}
 
 
 def pending_payload(status: StatusView | None) -> dict[str, object]:
     """Return what `report` shows for a run that has not ended."""
-    return {"result": PENDING, "status": status.as_dict() if status else None}
+    return {"completion": PENDING, "status": status.as_dict() if status else None}
 
 
 def report_payload(result: ReportResult, parse_json: Callable[[str], object]) -> dict[str, object]:

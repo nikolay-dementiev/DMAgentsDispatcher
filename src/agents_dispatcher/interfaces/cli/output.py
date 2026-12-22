@@ -1,10 +1,19 @@
-"""Where a command's object goes on standard output, in the format the caller chose."""
+"""Where a command's reply goes on standard output, in the format the caller chose."""
 
 import json
-from collections.abc import Mapping
-from typing import TextIO
+from typing import TextIO, assert_never
 
-from agents_dispatcher.application.reply import Payload, ReplyError, ResultWith, unframed
+from agents_dispatcher.application.reply import (
+    Failure,
+    Notice,
+    Payload,
+    Reply,
+    Result,
+    Success,
+    error_values,
+)
+from agents_dispatcher.application.reply_rules import reply_to
+from agents_dispatcher.domain.views import escape_controls
 from agents_dispatcher.interfaces.cli.text_view import render_text
 
 JSON = "json"
@@ -15,31 +24,25 @@ FORMATS = (JSON, TEXT)
 class Output:
     """Standard output with a format: JSON for a program, text for a person."""
 
-    def __init__(self, stream: TextIO, *, text: bool = False) -> None:
-        """Keep the stream and whether objects are shown as text."""
+    def __init__(self, stream: TextIO, *, text: bool = False, operation: str | None = None) -> None:
+        """Keep the stream, the format and the operation the replies are about."""
         self._stream = stream
         self._text = text
+        self._operation = operation
         self._answered = False
 
     @property
     def answered(self) -> bool:
-        """Return whether an object went out, whole or possibly in part."""
+        """Return whether a reply went out, whole or possibly in part."""
         return self._answered
 
-    def emit(self, result: ResultWith[Payload, ReplyError]) -> None:
-        """Print one result."""
-        value = unframed(result)
+    def emit(self, result: Result[Payload], warnings: tuple[Notice, ...] = ()) -> None:
+        """Print one reply: the envelope as JSON, or what it says as text."""
+        reply = reply_to(self._operation, result, warnings)
         if self._text:
-            self._write(render_text(value))
+            self._write(_as_text(reply))
         else:
-            self._write(json.dumps(value, indent=2) + "\n")
-
-    def stored(self, raw_json: str, parsed: Mapping[str, object]) -> None:
-        """Print a stored report: its own text as stored in JSON, the rendered object as text."""
-        if self._text:
-            self._write(render_text(parsed))
-        else:
-            self._write(raw_json + "\n")
+            self._write(json.dumps(reply.as_dict(), indent=2) + "\n")
 
     def _write(self, text: str) -> None:
         """Mark the answer as begun, then write: a half-written object is never followed."""
@@ -49,3 +52,21 @@ class Output:
         except UnicodeEncodeError:  # the text is encoded whole, so nothing of it went out
             self._answered = False
             raise
+
+
+def _as_text(reply: Reply) -> str:
+    """Return the answer or the error for a person, then each warning; no frame."""
+    match reply.result:
+        case Success(payload):
+            shown = render_text(payload)
+        case Failure(error):
+            values = error_values(error)
+            body = {"code": values.pop("code"), "message": values.pop("message")}
+            shown = render_text({"error": body} | values)
+        case _ as never:
+            assert_never(never)
+    lines = [
+        escape_controls(f"warning {notice.code}: {notice.message}") + "\n"
+        for notice in reply.warnings
+    ]
+    return shown + "".join(lines)

@@ -140,7 +140,9 @@ class SubmitTests(unittest.TestCase):
             },
         )
         self.assertFalse(outcome.is_error, msg="not an error")
-        self.assertEqual(outcome.payload, {"run_id": RUN, "state": "STARTING"}, msg="payload")
+        self.assertEqual(
+            success_of(outcome.payload), {"run_id": RUN, "state": "STARTING"}, msg="payload"
+        )
         spec = rig.book.start.specs[0]
         self.assertEqual(
             (spec.repo, spec.task, spec.provider, spec.task_type, spec.hard_s, spec.memory_bytes),
@@ -265,7 +267,7 @@ class QueryTests(unittest.TestCase):
         rig = Rig()
         outcome = rig.call("status", {"run_id": RUN})
         self.assertFalse(outcome.is_error, msg="data")
-        self.assertEqual(outcome.payload, make_status().as_dict(), msg="payload")
+        self.assertEqual(success_of(outcome.payload), make_status().as_dict(), msg="payload")
         self.assertEqual(rig.book.status.asked, [RUN_ID], msg="asked for the run")
 
     def test_an_unknown_run_is_an_error(self) -> None:
@@ -315,7 +317,7 @@ class QueryTests(unittest.TestCase):
             outcome = rig.call("wait", {"run_id": RUN})
             self.assertFalse(outcome.is_error, msg=f"{result.ready} is data")
             self.assertEqual(
-                success_of(outcome.payload)["result"],
+                success_of(outcome.payload)["completion"],
                 "READY" if result.ready else "PENDING",
                 msg="result",
             )
@@ -348,7 +350,7 @@ class QueryTests(unittest.TestCase):
         stored = report_text(make_report(TerminalReason.COMPLETED))
         rig.book.report.result = ReportResult(report_json=stored, pending=None)
         self.assertEqual(
-            rig.call("report", {"run_id": RUN}).payload, json.loads(stored), msg="same"
+            success_of(rig.call("report", {"run_id": RUN}).payload), json.loads(stored), msg="same"
         )
 
     def test_an_unfinished_report_is_pending_data(self) -> None:
@@ -359,7 +361,7 @@ class QueryTests(unittest.TestCase):
         )
         outcome = rig.call("report", {"run_id": RUN})
         self.assertFalse(outcome.is_error, msg="data")
-        self.assertEqual(success_of(outcome.payload)["result"], "PENDING", msg="pending")
+        self.assertEqual(success_of(outcome.payload)["completion"], "PENDING", msg="pending")
 
     def test_a_missing_report_is_an_error(self) -> None:
         """Exit code 25."""

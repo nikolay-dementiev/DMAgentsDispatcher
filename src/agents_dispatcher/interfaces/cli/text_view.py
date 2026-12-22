@@ -143,8 +143,8 @@ def _list_rule(payload: Mapping[str, object]) -> str | None:
 
 
 def _result_rule(payload: Mapping[str, object]) -> str | None:
-    if "result" in payload and "status" in payload:
-        return f"result {payload['result']}"
+    if "completion" in payload and "status" in payload:
+        return f"completion {payload['completion']}"
     return None
 
 

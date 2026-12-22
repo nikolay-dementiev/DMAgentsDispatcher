@@ -1,6 +1,7 @@
 """The tool endpoint: arguments in, the same public objects the command line prints out."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
@@ -66,8 +67,14 @@ class ServicesToolEndpoint:
     def call(self, name: str, arguments: object, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Run one tool; every failure comes back as an error outcome."""
         handler = self._handlers.get(name)
-        if handler is None:
+        if handler is None:  # the name is foreign text, so no operation is told
             return error_outcome(INVALID_ARGUMENT, f"unknown tool {name!r}")
+        return replace(self._answer(name, handler, arguments, cancelled), operation=name)
+
+    def _answer(
+        self, name: str, handler: Handler, arguments: object, cancelled: Callable[[], bool]
+    ) -> ToolOutcome:
+        """Check the arguments and run the tool."""
         invalid = self._invalid(name, arguments)
         if invalid is not None:
             return invalid

@@ -14,121 +14,94 @@ from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.tool_schemas import (
     FAILURE_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
-    RUN_FAILURE_SCHEMA,
     tool_definitions,
 )
 from tests.support.cli_schema_check import assert_conforms
 from tests.support.run_spies import RUN_ID
 
 ID = RUN_ID.value
-STARTED = json.dumps({"run_id": ID, "state": "STARTING"})
 ERROR = {"code": "FAILURE", "message": "x"}
-FAILURE = json.dumps({"error": {"code": "FAILURE", "message": "x"}})
+
+
+def reply_of(result: dict[str, object], **members: object) -> dict[str, object]:
+    """Return an envelope around one case of `result`, with members replaced by name."""
+    return {
+        "schema_version": 1,
+        "operation": "x",
+        "ok": False,
+        "result": result,
+        "warnings": [],
+        "attention": [],
+    } | members
+
+
+FAILURE = json.dumps(reply_of({"error": ERROR}))
+STARTED = json.dumps(reply_of({"success": {"run_id": ID, "state": "STARTING"}}))
 
 
 class QuarantineSchemaTests(unittest.TestCase):
     """The constant says what `quarantine resolve` prints."""
 
+    def answer(self, outcome: ResolutionOutcome) -> dict[str, object]:
+        """Return the object a resolution with this outcome is shown as."""
+        return quarantine_payload(Resolution(RUN_ID, outcome))
+
     def test_the_payload_of_every_outcome_conforms(self) -> None:
         """A settled run and a held one."""
         for outcome in ResolutionOutcome:
             with self.subTest(outcome=outcome.name):
-                payload = quarantine_payload(Resolution(RUN_ID, outcome))
-                self.assertIsNone(check(QUARANTINE_RESOLVE_SCHEMA, payload), msg="conforms")
+                document = reply_of({"success": self.answer(outcome)})
+                self.assertIsNone(check(QUARANTINE_RESOLVE_SCHEMA, document), msg="conforms")
 
     def test_a_missing_member_and_an_extra_member_are_refused(self) -> None:
-        """The schema is closed and complete."""
-        payload = quarantine_payload(Resolution(RUN_ID, ResolutionOutcome.SETTLED))
+        """The answer is closed and complete."""
+        payload = self.answer(ResolutionOutcome.SETTLED)
         without = {key: value for key, value in payload.items() if key != "outcome"}
-        self.assertIsNotNone(check(QUARANTINE_RESOLVE_SCHEMA, without), msg="outcome is required")
-        self.assertIsNotNone(
-            check(QUARANTINE_RESOLVE_SCHEMA, {**payload, "extra": 1}), msg="no extra member"
-        )
-
-    def test_the_failure_schema_wants_a_code(self) -> None:
-        """The failure shape every tool shares."""
-        good = {"error": {"code": "FAILURE", "message": "x"}}
-        self.assertIsNone(check(FAILURE_SCHEMA, good), msg="a failure object conforms")
-        self.assertIsNotNone(check(FAILURE_SCHEMA, {"error": {"message": "x"}}), msg="code needed")
+        for bad in (without, {**payload, "extra": 1}):
+            with self.subTest(members=sorted(bad)):
+                found = check(QUARANTINE_RESOLVE_SCHEMA, reply_of({"success": bad}))
+                self.assertIsNotNone(found, msg="refused")
 
 
-class RunFailureSchemaTests(unittest.TestCase):
-    """The constant says what `run` prints when it fails after the run exists."""
+class EnvelopeSchemaTests(unittest.TestCase):
+    """The frame every output schema shares."""
 
-    def test_a_late_failure_names_its_run(self) -> None:
-        """Both members are required and the id has the run id's shape."""
-        good = {"error": ERROR, "run_id": ID}
-        self.assertIsNone(check(RUN_FAILURE_SCHEMA, good), msg="a late failure conforms")
-        self.assertIsNotNone(check(RUN_FAILURE_SCHEMA, {"error": ERROR}), msg="run_id is required")
-        self.assertIsNotNone(check(RUN_FAILURE_SCHEMA, {"run_id": ID}), msg="error is required")
-        self.assertIsNotNone(
-            check(RUN_FAILURE_SCHEMA, {**good, "run_id": "zzz"}), msg="not a run id"
-        )
-        self.assertIsNotNone(
-            check(RUN_FAILURE_SCHEMA, {**good, "rejection": {}}), msg="no other member"
-        )
+    def test_an_error_wants_a_code_and_a_message_and_may_say_more(self) -> None:
+        """Further members depend on the code."""
+        for good in (ERROR, {**ERROR, "run_id": ID}, {**ERROR, "rejection": {}}):
+            with self.subTest(good=sorted(good)):
+                self.assertIsNone(check(FAILURE_SCHEMA, reply_of({"error": good})), msg="conforms")
+        for bad in ({"code": "FAILURE"}, {"message": "x"}, {**ERROR, "run_id": "zzz"}):
+            with self.subTest(bad=sorted(bad)):
+                self.assertIsNotNone(check(FAILURE_SCHEMA, reply_of({"error": bad})), msg="refused")
 
-    def test_the_failure_shape_of_the_tools_has_no_run_id(self) -> None:
-        """The shape every other failure uses stays closed."""
-        self.assertIsNotNone(check(FAILURE_SCHEMA, {"error": ERROR, "run_id": ID}), msg="unchanged")
+    def test_the_result_has_exactly_one_case(self) -> None:
+        """Both cases, none, or an unknown one are refused."""
+        schema = tool_schema("status")
+        both: dict[str, object] = {"success": {}, "error": ERROR}
+        other: dict[str, object] = {"other": {}}
+        for result in (both, {}, other):
+            with self.subTest(result=sorted(result)):
+                self.assertIsNotNone(check(schema, reply_of(result)), msg="refused")
 
-    def test_the_hook_accepts_the_run_id_for_run_and_start_only(self) -> None:
-        """The two commands that create a run may name it beside the error; no other command."""
-        late = json.dumps({"error": ERROR, "run_id": ID})
-        for command in ("run", "start"):
-            assert_conforms([command, "--repo", "r", "--task", "t"], late)
-        others = (
-            ["status", ID],
-            ["wait", ID],
-            ["stop", ID, "--reason", "x"],
-            ["report", ID],
-            ["quarantine", "resolve", ID],
-        )
-        for argv in others:
-            with self.subTest(command=argv[0]), self.assertRaises(AssertionError, msg="refused"):
-                assert_conforms(argv, late)
+    def test_every_member_of_the_envelope_is_required_and_no_other_is_allowed(self) -> None:
+        """A closed object of six members."""
+        whole = reply_of({"error": ERROR})
+        for member in whole:
+            with self.subTest(member=member):
+                without = {key: value for key, value in whole.items() if key != member}
+                self.assertIsNotNone(check(FAILURE_SCHEMA, without), msg="required")
+        self.assertIsNotNone(check(FAILURE_SCHEMA, {**whole, "extra": 1}), msg="closed")
 
 
-def output_variants(name: str) -> list[dict[str, object]]:
-    """Return the `oneOf` variants of a tool's output schema."""
+def tool_schema(name: str) -> dict[str, object]:
+    """Return the output schema of a tool."""
     for tool in tool_definitions(20.0):
         schema = tool["outputSchema"]
         if tool["name"] == name and isinstance(schema, dict):
-            variants = schema["oneOf"]
-            assert isinstance(variants, list)  # noqa: S101 - narrows the type
-            return variants
+            return schema
     message = f"no tool {name}"
     raise AssertionError(message)
-
-
-class SubmissionSchemaTests(unittest.TestCase):
-    """The output of `route` and `start` includes the failure that names a stored run."""
-
-    def test_each_failure_object_matches_exactly_one_variant(self) -> None:
-        """With and without `run_id`; `oneOf` refuses a document two variants accept."""
-        named = {"error": ERROR, "run_id": ID}
-        for name in ("route", "start"):
-            variants = output_variants(name)
-            for document in (named, {"error": ERROR}):
-                accepting = [one for one in variants if check(one, document) is None]
-                self.assertEqual(len(accepting), 1, msg=f"{name}: {sorted(document)}")
-                self.assertIsNone(
-                    check({"type": "object", "oneOf": variants}, document), msg=f"{name} accepts"
-                )
-
-    def test_only_the_variant_that_requires_the_run_id_accepts_it(self) -> None:
-        """Without that variant the schema refuses the object that names a run."""
-        for name in ("route", "start"):
-            variants = output_variants(name)
-            self.assertIn(RUN_FAILURE_SCHEMA, variants, msg=f"{name} publishes it")
-            rest = [one for one in variants if one != RUN_FAILURE_SCHEMA]
-            refused = check({"type": "object", "oneOf": rest}, {"error": ERROR, "run_id": ID})
-            self.assertIsNotNone(refused, msg=f"{name}: no other variant takes a run id")
-
-    def test_no_other_tool_publishes_the_variant(self) -> None:
-        """Only the two tools that create a run can fail after creating it."""
-        for name in ("status", "wait", "stop", "report"):
-            self.assertNotIn(RUN_FAILURE_SCHEMA, output_variants(name), msg=name)
 
 
 class HookTests(unittest.TestCase):

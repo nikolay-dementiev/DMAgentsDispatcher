@@ -5,6 +5,7 @@ output of a tool is one of its success shapes (`oneOf`) or the failure shape, so
 tell them apart by their members alone.
 """
 
+from agents_dispatcher.application.reply import SCHEMA_VERSION
 from agents_dispatcher.domain import routing, run
 
 Schema = dict[str, object]
@@ -29,11 +30,26 @@ def _text(**bounds: object) -> Schema:
     return {"type": "string", **bounds}
 
 
+_NULLABLE_TEXT: Schema = {"oneOf": [{"type": "string"}, {"type": "null"}]}
 _RUN_ID = _text(pattern=RUN_ID_PATTERN, description="the run id returned when the run started")
 _ANY_OBJECT: Schema = {"type": "object"}
 
-_ERROR_BODY = _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"])
-_ERROR = _object({"error": _ERROR_BODY, "rejection": _ANY_OBJECT}, ["error"])
+# Every error has a code and a message; further members depend on the code, so the object is open.
+_ERROR_BODY = _object(
+    {
+        "code": _text(minLength=1),
+        "message": _text(),
+        "run_id": _RUN_ID,
+        "rejection": _ANY_OBJECT,
+    },
+    ["code", "message"],
+    closed=False,
+)
+_NOTICE = _object({"code": _text(minLength=1), "message": _text()}, ["code", "message"])
+_ATTENTION = _object(
+    {"id": _text(minLength=1), "code": _text(minLength=1), "message": _text(), "remedy": _text()},
+    ["id", "code", "message", "remedy"],
+)
 
 _STARTED = _object({"run_id": _text(), "state": _text()}, ["run_id", "state"])
 _RECOMMENDATION = _object(
@@ -62,15 +78,16 @@ _STATUS = _object(
     ["target", "revision", "run", "route", "owner_alive", "stop"],
 )
 _WAIT = _object(
-    {"result": {"type": "string", "enum": ["READY", "PENDING"]}, "status": _STATUS},
-    ["result", "status"],
+    {"completion": {"type": "string", "enum": ["READY", "PENDING"]}, "status": _STATUS},
+    ["completion", "status"],
 )
 _STOP = _object(
     {"run_id": _text(), "disposition": _text(), "primary_cause": {}},
     ["run_id", "disposition", "primary_cause"],
 )
 _REPORT_PENDING = _object(
-    {"result": {"type": "string", "enum": ["PENDING"]}, "status": {}}, ["result", "status"]
+    {"completion": {"type": "string", "enum": ["PENDING"]}, "status": {}},
+    ["completion", "status"],
 )
 _REPORT_DONE = _object(
     {"run_id": _text(), "state": _text(), "terminal_reason": {}},
@@ -80,8 +97,25 @@ _REPORT_DONE = _object(
 
 
 def _output(*variants: Schema) -> Schema:
-    """Return the output schema: exactly one of the success shapes or the failure shape."""
-    return {"type": "object", "oneOf": [*variants, _ERROR]}
+    """Return the output schema: the envelope, with one of the success shapes or an error.
+
+    With no success shape the schema is that of a reply to a call that failed.
+    """
+    cases = [_object({"error": _ERROR_BODY}, ["error"])]
+    if variants:
+        answer: Schema = variants[0] if len(variants) == 1 else {"oneOf": list(variants)}
+        cases.insert(0, _object({"success": answer}, ["success"]))
+    return _object(
+        {
+            "schema_version": {"type": "integer", "enum": [SCHEMA_VERSION]},
+            "operation": _NULLABLE_TEXT,
+            "ok": {"type": "boolean"},
+            "result": {"type": "object", "oneOf": cases},
+            "warnings": {"type": "array", "items": _NOTICE},
+            "attention": {"oneOf": [{"type": "array", "items": _ATTENTION}, {"type": "null"}]},
+        },
+        ["schema_version", "operation", "ok", "result", "warnings", "attention"],
+    )
 
 
 _QUARANTINE_RESOLVE = _object(
@@ -99,13 +133,10 @@ _QUARANTINE_RESOLVE = _object(
                 ["pid", "start_time", "sources"],
             ),
         },
-        "warnings": {"type": "array", "items": {"type": "string"}},
     },
-    ["run_id", "outcome", "survivors", "warnings"],
+    ["run_id", "outcome", "survivors"],
 )
 # Not tools: what the command line prints for `quarantine resolve` and the shape of any failure.
-# A failure that leaves a run behind also names it: `route` and `start` publish that shape, and
-# the command line prints it for `start` and `run`.
 QUARANTINE_RESOLVE_SCHEMA = _output(_QUARANTINE_RESOLVE)
 FAILURE_SCHEMA = _output()
 
@@ -128,7 +159,6 @@ _CONFIG_SHOW = _object(
     ["settings_file", "effective", "values"],
 )
 CONFIG_SHOW_SCHEMA = _output(_CONFIG_SHOW)
-_NULLABLE_TEXT: Schema = {"oneOf": [{"type": "string"}, {"type": "null"}]}
 _LISTED_RUN = _object(
     {
         "run_id": _text(pattern=RUN_ID_PATTERN),
@@ -228,7 +258,6 @@ LOG_SCHEMA = _output(
 CONFIG_INIT_SCHEMA = _output(
     _object({"path": _text(minLength=1), "created": {"type": "boolean"}}, ["path", "created"])
 )
-RUN_FAILURE_SCHEMA = _object({"error": _ERROR_BODY, "run_id": _RUN_ID}, ["error", "run_id"])
 
 
 def _submission_properties() -> dict[str, Schema]:
@@ -258,7 +287,7 @@ def tool_definitions(wait_max_s: float) -> list[dict[str, object]]:
         ["run_id"],
     )
     stop_input = _object({"run_id": _RUN_ID, "reason": _text(minLength=1)}, ["run_id", "reason"])
-    submission = _output(_STARTED, _RECOMMENDATION, RUN_FAILURE_SCHEMA)
+    submission = _output(_STARTED, _RECOMMENDATION)
     log_input = _object(
         {
             "run_id": _RUN_ID,

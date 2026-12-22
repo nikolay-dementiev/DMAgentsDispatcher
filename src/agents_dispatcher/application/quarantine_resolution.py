@@ -46,6 +46,10 @@ class ResolutionOutcome(Enum):
     STILL_UNVERIFIED = "STILL_UNVERIFIED"
 
 
+# The outcomes that leave the run held: the call is pending, not done.
+STILL_HELD = frozenset({ResolutionOutcome.STILL_QUARANTINED, ResolutionOutcome.STILL_UNVERIFIED})
+
+
 @dataclass(frozen=True)
 class Resolution:
     """The result of one resolution; `warnings` are things that went wrong after it took effect."""

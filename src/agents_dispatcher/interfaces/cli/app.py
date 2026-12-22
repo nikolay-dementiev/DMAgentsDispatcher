@@ -28,6 +28,7 @@ from agents_dispatcher.application.public_views import (
     config_show_payload,
     list_payload,
     log_payload,
+    quarantine_notices,
     quarantine_payload,
     recommendation_payload,
     rejection_payload,
@@ -37,7 +38,7 @@ from agents_dispatcher.application.public_views import (
     stop_payload,
     wait_payload,
 )
-from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
+from agents_dispatcher.application.quarantine_resolution import STILL_HELD
 from agents_dispatcher.application.reply import RejectedError, Success
 from agents_dispatcher.application.run_listing import ListLimitError, RunListingFactory
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
@@ -333,10 +334,15 @@ def _parse(
         stdout.write(request.parser.format_help())
         return EXIT_OK
     except _InvalidInputError as error:
-        return _refuse(Output(stdout), stderr, refusal(str(error)), usage=error.usage)
+        output = Output(stdout, operation=_recognised(parser, argv))
+        return _refuse(output, stderr, refusal(str(error)), usage=error.usage)
     if extras:
         message = f"unrecognized arguments: {' '.join(extras)}"
-        output = Output(stdout, text=getattr(arguments, "format", JSON) == TEXT)
+        output = Output(
+            stdout,
+            text=getattr(arguments, "format", JSON) == TEXT,
+            operation=_recognised(parser, argv),
+        )
         return _refuse(output, stderr, refusal(message), usage=_usage_of(parser, arguments))
     return arguments
 
@@ -356,7 +362,10 @@ def _help(
     if path not in parsers:
         message = f"unknown command to show help for: {' '.join(path)}"
         return _refuse(
-            Output(stdout), stderr, refusal(message), usage=parsers[("help",)].format_usage()
+            Output(stdout, operation="help"),
+            stderr,
+            refusal(message),
+            usage=parsers[("help",)].format_usage(),
         )
     stdout.write(parsers[path].format_help())
     return EXIT_OK
@@ -404,7 +413,11 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     code = _run_command(
         arguments,
         parser,
-        Output(stdout, text=getattr(arguments, "format", JSON) == TEXT),
+        Output(
+            stdout,
+            text=getattr(arguments, "format", JSON) == TEXT,
+            operation=_operation(arguments),
+        ),
         stdout,
         stderr,
         services,
@@ -416,6 +429,28 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     )
     _record_action(actions, arguments, code, stderr)
     return code
+
+
+def _operation(arguments: argparse.Namespace) -> str | None:
+    """Return the operation the arguments ask for: what a reply names it, on every front end."""
+    command: str | None = arguments.command
+    if command == "start":
+        return "start" if arguments.provider else "route"
+    if command in {"config", "quarantine", "mcp"}:
+        sub = getattr(arguments, f"{command}_command", None)
+        return f"{command}.{sub}" if sub else command
+    return command
+
+
+def _recognised(parser: argparse.ArgumentParser, argv: Sequence[str]) -> str | None:
+    """Return the command a refused line names, when its words are a command; else None."""
+    words = [word for word in argv if not word.startswith("-")]
+    commands = command_parsers(parser)
+    for length in (2, 1):
+        path = tuple(words[:length])
+        if len(path) == length and path in commands:
+            return ".".join(path)
+    return None
 
 
 def _command_name(arguments: argparse.Namespace) -> str:
@@ -611,10 +646,13 @@ def _mcp(
     """Hand over to the MCP server; it builds its own services and reads its settings once."""
     if arguments.mcp_command != "serve":
         return _refuse(
-            Output(stdout), stderr, refusal("mcp needs a subcommand: serve"), usage=usage
+            Output(stdout, operation="mcp"),
+            stderr,
+            refusal("mcp needs a subcommand: serve"),
+            usage=usage,
         )
     if serve_mcp is None:
-        return _refuse(Output(stdout), stderr, MCP_UNAVAILABLE)
+        return _refuse(Output(stdout, operation="mcp.serve"), stderr, MCP_UNAVAILABLE)
     return _guarded(serve_mcp, stderr, None)
 
 
@@ -641,9 +679,6 @@ def _answer_without_a_command(
         failure = refusal("nothing to do; try --help")
         return _refuse(Output(stdout), stderr, failure, usage=parser.format_usage())
     return None
-
-
-_STILL_HELD = {ResolutionOutcome.STILL_QUARANTINED, ResolutionOutcome.STILL_UNVERIFIED}
 
 
 def _guarded(action: Callable[[], int], stderr: TextIO, stdout: Output | None) -> int:
@@ -707,8 +742,8 @@ def _quarantine(services: Services, arguments: argparse.Namespace, stdout: Outpu
         resolution = services.quarantine.release(arguments.run_id, confirm=arguments.confirm)
     else:
         resolution = services.quarantine.resolve(arguments.run_id)
-    stdout.emit(Success(quarantine_payload(resolution)))
-    if resolution.outcome in _STILL_HELD:
+    stdout.emit(Success(quarantine_payload(resolution)), quarantine_notices(resolution))
+    if resolution.outcome in STILL_HELD:
         return EXIT_PENDING
     return EXIT_FAILURE if resolution.warnings else EXIT_OK
 
@@ -805,7 +840,7 @@ def _report(services: Services, run_id: RunId, stdout: Output) -> int:
     if result.report_json is None:
         stdout.emit(Success(payload))
         return EXIT_PENDING
-    stdout.stored(result.report_json, payload)
+    stdout.emit(Success(payload))
     return EXIT_OK
 
 
@@ -922,7 +957,7 @@ def _follow(
         line = f"{failure.text}; {_follow_hint(run_id, interruption)}"
         return _refuse_run(stdout, stderr, run_id, failure, line)
     report = _stored_report(stored)
-    stdout.stored(stored.report_json, report)
+    stdout.emit(Success(report))
     if reason is not TerminalReason.COMPLETED:
         stderr.write(_not_completed_message(run_id, reason, report))
     return EXIT_BY_REASON[reason]

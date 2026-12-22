@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from agents_dispatcher.application.lanes import Lane, LaneRunner
-from agents_dispatcher.application.reply import Failure, Success
+from agents_dispatcher.application.reply import Failure, Success, error_values
 from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
 from agents_dispatcher.interfaces.mcp.framing import (
     FrameError,
@@ -82,7 +82,7 @@ class McpServer:
         self._ids = InFlightIds(maximum=limits.ids_maximum)
         self._held = 0
         self._held_lock = threading.Lock()
-        self._queued: dict[MessageId, int] = {}
+        self._queued: dict[MessageId, tuple[int, str]] = {}
         self._queued_lock = threading.Lock()
         self._log_failures = 0
         self._output_failed = threading.Event()
@@ -132,21 +132,21 @@ class McpServer:
             self._send(error_message(call.request_id, INVALID_REQUEST, text), priority=True)
             return
         if admission is Admission.FULL:
-            self._busy(call.request_id, "too many requests are in flight")
+            self._busy(call.request_id, "too many requests are in flight", call.name)
             return
         if not self._hold(size):
             self._ids.finish(call.request_id)
-            self._busy(call.request_id, "the requests in flight hold too much input")
+            self._busy(call.request_id, "the requests in flight hold too much input", call.name)
             return
         lane = Lane.CONTROL if call.name in CONTROL_TOOLS else Lane.NORMAL
         with self._queued_lock:
-            self._queued[call.request_id] = size
+            self._queued[call.request_id] = (size, call.name)
         if not self._lanes.submit(lane, lambda: self._run(call, lane, size)):
             with self._queued_lock:
                 self._queued.pop(call.request_id, None)
             self._release(size)
             self._ids.finish(call.request_id)
-            self._busy(call.request_id, f"the {lane.value} lane is full; try again")
+            self._busy(call.request_id, f"the {lane.value} lane is full; try again", call.name)
 
     def abandon_queued(self) -> None:
         """Release and answer the calls that were queued but never started.
@@ -157,10 +157,10 @@ class McpServer:
         with self._queued_lock:
             abandoned = dict(self._queued)
             self._queued.clear()
-        for request_id, size in abandoned.items():
+        for request_id, (size, name) in abandoned.items():
             self._release(size)
             self._ids.finish(request_id)
-            outcome = error_outcome("SHUTTING_DOWN", "the server is shutting down")
+            outcome = self._refusal("SHUTTING_DOWN", "the server is shutting down", name)
             self._send(_result_for(request_id, outcome), priority=True)
 
     def _run(self, call: CallTool, lane: Lane, size: int) -> None:
@@ -180,12 +180,14 @@ class McpServer:
             )
         except Exception as error:  # noqa: BLE001 - a tool must never take the server down
             self._note("TOOL_FAILED", f"tool={call.name} error={type(error).__name__}")
-            outcome = error_outcome("INTERNAL", "the tool failed unexpectedly")
+            outcome = self._refusal("INTERNAL", "the tool failed unexpectedly", call.name)
         cancelled = self._ids.is_cancelled(request_id)
         if not cancelled:
             # The answer is queued while the id still counts as in flight, so a shutdown that
             # waits for in-flight calls cannot close the outbox in front of it.
-            self._send(self._tool_message(request_id, outcome), priority=lane is Lane.CONTROL)
+            self._send(
+                self._tool_message(request_id, outcome, call.name), priority=lane is Lane.CONTROL
+            )
         self._ids.finish(request_id)
         self._release(size)
         millis = int((self._clock() - started) * _MS)
@@ -205,7 +207,7 @@ class McpServer:
         if not cancelled and not self._shutdown.is_set():
             return False
         if not cancelled:
-            outcome = error_outcome("SHUTTING_DOWN", "the server is shutting down")
+            outcome = self._refusal("SHUTTING_DOWN", "the server is shutting down", call.name)
             self._send(_result_for(request_id, outcome), priority=True)
         self._ids.finish(request_id)
         self._release(size)
@@ -235,11 +237,24 @@ class McpServer:
 
         A submission that failed after storing its run names it too, so it is told as well.
         """
-        run_id = outcome.payload.get("run_id")
+        match outcome.result:
+            case Success(payload):
+                run_id = payload.get("run_id")
+            case Failure(error):
+                run_id = error_values(error).get("run_id")
+            case _ as never:
+                assert_never(never)
         if name in _COMMITTING_TOOLS and isinstance(run_id, str):
             self._note("CANCELLED_AFTER_COMMIT", f"tool={name} run={run_id}")
 
-    def _tool_message(self, request_id: MessageId, outcome: ToolOutcome) -> dict[str, object]:
+    def _refusal(self, code: str, message: str, name: str) -> ToolOutcome:
+        """Return a refusal of the server, naming the operation when the tool is known."""
+        known = any(tool["name"] == name for tool in self._endpoint.tools())
+        return error_outcome(code, message, name if known else None)
+
+    def _tool_message(
+        self, request_id: MessageId, outcome: ToolOutcome, name: str
+    ) -> dict[str, object]:
         """Build the `tools/call` result; a result over the output bound becomes a small error."""
         try:
             message = _result_for(request_id, outcome)
@@ -248,14 +263,15 @@ class McpServer:
         except (TypeError, ValueError, RecursionError) as error:
             self._note("TOOL_FAILED", f"encode error={type(error).__name__}")
             return _result_for(
-                request_id, error_outcome("INTERNAL", "the result cannot be encoded")
+                request_id, self._refusal("INTERNAL", "the result cannot be encoded", name)
             )
         text = f"the result is larger than {self._limits.out_bytes} bytes"
-        return _result_for(request_id, error_outcome("RESULT_TOO_LARGE", text))
+        return _result_for(request_id, self._refusal("RESULT_TOO_LARGE", text, name))
 
-    def _busy(self, request_id: MessageId, text: str) -> None:
+    def _busy(self, request_id: MessageId, text: str, name: str) -> None:
         """Answer a call that cannot be taken now; the caller may retry."""
-        self._send(_result_for(request_id, error_outcome("BUSY", text)), priority=True)
+        refusal = self._refusal("BUSY", text, name)
+        self._send(_result_for(request_id, refusal), priority=True)
 
     def _hold(self, size: int) -> bool:
         """Count the input bytes of an admitted request; False when the bound would be passed."""

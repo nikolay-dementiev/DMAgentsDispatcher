@@ -41,7 +41,8 @@ from tests.support.cli_book import (
     make_report,
     report_text,
 )
-from tests.support.reply import reply_error
+from tests.support.cli_failure import failure_reply
+from tests.support.reply import reply_error, success_reply
 from tests.support.routing import REFUSED
 from tests.support.run_spies import RUN_ID
 
@@ -54,9 +55,9 @@ FOLLOW = f"follow it with 'agentsd status {ID}' or 'agentsd report {ID}'"
 END = f", or end it with 'agentsd stop {ID} --reason interrupted'"
 
 
-def printed(code: str, message: str, **beside: object) -> str:
-    """Return the exact stdout of a failure object with the given members beside `error`."""
-    return json.dumps({"error": {"code": code, "message": message}, **beside}, indent=2) + "\n"
+def printed(code: str, message: str, operation: str = "run", **further: object) -> str:
+    """Return the exact stdout of a failure, with the further members of its error."""
+    return failure_reply(operation, {"code": code, "message": message, **further})
 
 
 def late_line(message: str) -> str:
@@ -294,7 +295,8 @@ class BrokenStreamTests(unittest.TestCase):
         stdout = io.StringIO()
         with self.assertRaises(BrokenPipeError, msg="stderr has nowhere to report itself"):
             self.run_with(book, stdout, Refusing())
-        self.assertEqual(stdout.getvalue(), text + "\n", msg="the report and nothing after it")
+        expected = success_reply("run", json.loads(text), ok=False)
+        self.assertEqual(stdout.getvalue(), expected, msg="the report and nothing after it")
 
     def test_a_failing_stdout_still_names_the_run_on_stderr(self) -> None:
         """The object cannot be printed; the run and its cause are written, then the stream's."""
@@ -362,7 +364,9 @@ class UnchangedTests(unittest.TestCase):
                     outcome = invoke(argv, Book(start=FakeStart(error=error)))
                     self.assertEqual(outcome.code, exit_code, msg="the exit code")
                     self.assertEqual(
-                        outcome.stdout, printed(failure.code, failure.text), msg="no run_id"
+                        outcome.stdout,
+                        printed(failure.code, failure.text, argv[0]),
+                        msg="no run_id",
                     )
                     self.assertEqual(
                         outcome.stderr, f"agentsd: error: {failure.text}\n", msg="the line"
@@ -372,12 +376,13 @@ class UnchangedTests(unittest.TestCase):
         """`error` and `rejection`, nothing else, for both commands."""
         rejected = Rejected((REFUSED,), task_type="audit")
         failure = describe(NoProviderEligibleError(rejected))
-        expected = printed(failure.code, failure.text, rejection=rejection_payload(rejected))
+        rejection = rejection_payload(rejected)
         for argv in (START, RUN):
             with self.subTest(command=argv[0]):
                 book = Book(start=FakeStart(error=NoProviderEligibleError(rejected)))
                 outcome = invoke(argv, book)
                 self.assertEqual(outcome.code, 20, msg="a rejection")
+                expected = printed(failure.code, failure.text, argv[0], rejection=rejection)
                 self.assertEqual(outcome.stdout, expected, msg="no run_id")
 
 
