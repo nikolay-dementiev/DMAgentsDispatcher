@@ -1,5 +1,6 @@
 """Tests of the process starter with real children: the log comes first, the end is recorded."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -255,7 +256,13 @@ class SubprocessStarterTests(HardTimeoutCase):
         process = self.starter.start_piped(ProcessSpec("shim", (sys.executable, "-c", script)))
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait, 10.0)
-        self.addCleanup(process.kill_group)
+
+        def stop() -> None:
+            # macOS refuses a signal to a group whose only member has ended and is not reaped.
+            with contextlib.suppress(PermissionError):
+                process.kill_group()
+
+        self.addCleanup(stop)
         return process
 
     def test_lines_written_at_once_are_each_offered(self) -> None:

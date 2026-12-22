@@ -150,7 +150,9 @@ class ConfinementCase(HardTimeoutCase):
 class LateWatchTests(ConfinementCase):
     """The reports of the shim that were already waiting when the watch began are all read."""
 
-    def execute_late(self, delay_s: float, hard_s: float) -> ExecutionOutcome:
+    def execute_late(
+        self, delay_s: float, hard_s: float, should_stop: Callable[[], bool] = lambda: False
+    ) -> ExecutionOutcome:
         """Run a worker that ends at once, watched `delay_s` late."""
         build = self.confinement
 
@@ -160,7 +162,8 @@ class LateWatchTests(ConfinementCase):
             return LateWatch(build(denied=denied, provider=provider), delay_s)
 
         with mock.patch.object(self, "confinement", late):
-            return self.execute("pass", limits=Limits(hard_s=hard_s, memory_bytes=8 * 1024**3))
+            limits = Limits(hard_s=hard_s, memory_bytes=8 * 1024**3)
+            return self.execute("pass", limits=limits, should_stop=should_stop)
 
     def test_an_end_that_is_already_reported_is_seen(self) -> None:
         """Both reports wait in the pipe: the second is not lost behind the first."""
@@ -169,10 +172,16 @@ class LateWatchTests(ConfinementCase):
         self.assertIsNone(outcome.limit_hit, msg="and no limit is claimed")
 
     def test_an_end_reported_before_the_limit_is_judged_wins_over_the_limit(self) -> None:
-        """The supervisor was held up past `hard_s`; the worker had ended long before."""
-        outcome = self.execute_late(2.0, 0.5)
+        """The limit is passed at the first look; the worker had ended long before."""
+        outcome = self.execute_late(2.0, 0.000001)
         self.assertEqual(outcome.exit_status, 0, msg="the status of the worker")
         self.assertIsNone(outcome.limit_hit, msg="not a time limit")
+
+    def test_an_end_reported_before_a_stop_is_asked_about_wins_over_the_stop(self) -> None:
+        """A worker that has ended is not told as stopped."""
+        outcome = self.execute_late(2.0, 20.0, should_stop=lambda: True)
+        self.assertEqual(outcome.exit_status, 0, msg="the status of the worker")
+        self.assertFalse(outcome.stopped, msg="not a stopped run")
 
 
 class WriteAndReadTests(ConfinementCase):

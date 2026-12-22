@@ -95,12 +95,8 @@ class SpyStarter:
 class _SpyStream:
     """An output that is already at its end."""
 
-    def fileno(self) -> int:
-        """Return a descriptor that is never waited on by the spy's users."""
-        return -1
-
-    def readline(self) -> str:
-        """Return the end of the stream."""
+    def read_line(self, timeout_s: float) -> str | None:
+        """Return the end of the output at once."""
         return ""
 
     def close(self) -> None:

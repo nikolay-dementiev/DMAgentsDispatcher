@@ -14,21 +14,22 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import IO, Any
 
 from agents_dispatcher.adapters.system.log_excerpt import digest_of
 from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
+    LineStream,
     PipedProcess,
     ProcessLedger,
     ProcessResult,
     ProcessSpec,
     StartedProcess,
-    TextStream,
 )
 from agents_dispatcher.domain.attribution import PROCESS_ID_ENV
 
 WRITE_CHUNK = 65536
+READ_CHUNK = 4096
 
 
 class SubprocessStarter:
@@ -254,22 +255,47 @@ class _DetachedChild:
 
 
 class _Recording:
-    """The output of a piped child, remembering what was read for the end record."""
+    """The output of a piped child, remembering what was read for the end record.
 
-    def __init__(self, stream: "TextStream") -> None:
+    It reads the descriptor itself and is the only reader of it: the text stream of the child
+    is never read, so nothing is held anywhere but here.
+    """
+
+    def __init__(self, stream: IO[str]) -> None:
         """Wrap the stream."""
         self._stream = stream
+        self._held = bytearray()
+        self._ended = False
         self.seen = bytearray()
 
-    def fileno(self) -> int:
-        """Return the descriptor to wait on."""
-        return self._stream.fileno()
+    def read_line(self, timeout_s: float) -> str | None:
+        """Return the next complete line, `None` for none yet, or an empty string at the end."""
+        deadline = time.monotonic() + timeout_s
+        while (end := self._held.find(b"\n")) < 0:
+            if self._ended:
+                return ""
+            left = max(deadline - time.monotonic(), 0.0)
+            if not self._read_within(left) or (left == 0.0 and not self._ended_a_line()):
+                return None
+        line = bytes(self._held[: end + 1])
+        del self._held[: end + 1]
+        return line.decode("utf-8", errors="replace")
 
-    def readline(self) -> str:
-        """Return the next line and keep it."""
-        line = self._stream.readline()
-        self.seen.extend(line.encode("utf-8"))
-        return line
+    def _ended_a_line(self) -> bool:
+        """Return whether there is a line, or the end, to tell about."""
+        return self._ended or b"\n" in self._held
+
+    def _read_within(self, timeout_s: float) -> bool:
+        """Take what the child has written; return `False` when nothing came in time."""
+        descriptor = self._stream.fileno()
+        readable, _, _ = select.select([descriptor], [], [], timeout_s)
+        if not readable:
+            return False
+        chunk = os.read(descriptor, READ_CHUNK)
+        self.seen.extend(chunk)
+        self._held.extend(chunk)
+        self._ended = not chunk
+        return True
 
     def close(self) -> None:
         """Close the stream."""
@@ -303,7 +329,7 @@ class _PipedChild:
         return self._process_id
 
     @property
-    def stdout(self) -> TextStream:
+    def stdout(self) -> LineStream:
         """Return the output of the child."""
         if self._output is None:
             message = "the child has no standard output"

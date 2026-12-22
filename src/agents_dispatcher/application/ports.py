@@ -505,15 +505,19 @@ class StartedProcess(Protocol):
         ...
 
 
-class TextStream(Protocol):
-    """The standard output of a piped process: lines of text that can be waited for."""
+class LineStream(Protocol):
+    """The standard output of a piped process: lines of text that can be waited for.
 
-    def fileno(self) -> int:
-        """Return the descriptor to wait on."""
-        ...
+    The stream alone holds what was read and not yet offered, so a caller never waits on the
+    descriptor itself: a line that is already held there would not wake it.
+    """
 
-    def readline(self) -> str:
-        """Return the next line, or an empty string at the end."""
+    def read_line(self, timeout_s: float) -> str | None:
+        """Return the next complete line with its line feed, waiting at most `timeout_s`.
+
+        Return `None` when no complete line arrived in that time, and an empty string at the
+        end of the stream. Part of a line is never returned.
+        """
         ...
 
     def close(self) -> None:
@@ -535,7 +539,7 @@ class PipedProcess(Protocol):
         ...
 
     @property
-    def stdout(self) -> TextStream:
+    def stdout(self) -> LineStream:
         """Return what the child writes to its standard output."""
         ...
 
