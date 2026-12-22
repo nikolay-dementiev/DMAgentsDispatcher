@@ -17,7 +17,6 @@ import unittest
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 from agents_dispatcher.adapters.system.os_signaller import OsSignaller
@@ -155,8 +154,10 @@ class LateWatchTests(ConfinementCase):
         """Run a worker that ends at once, watched `delay_s` late."""
         build = self.confinement
 
-        def late(**kwargs: Any) -> LateWatch:
-            return LateWatch(build(**kwargs), delay_s)
+        def late(
+            *, denied: tuple[str, ...] = (), provider: ProviderProfile = CLAUDE_CODE
+        ) -> LateWatch:
+            return LateWatch(build(denied=denied, provider=provider), delay_s)
 
         with mock.patch.object(self, "confinement", late):
             return self.execute("pass", limits=Limits(hard_s=hard_s, memory_bytes=8 * 1024**3))
