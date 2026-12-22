@@ -19,9 +19,10 @@ from agents_dispatcher.application.public_views import (
     stop_payload,
     wait_payload,
 )
+from agents_dispatcher.application.reply import RejectedError, RunError, Success
 from agents_dispatcher.application.schema_check import check
 from agents_dispatcher.application.services import Services
-from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
+from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome, failed
 from agents_dispatcher.application.tool_schemas import INVALID_ARGUMENT, tool_definitions
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import RunId, TaskSpec
@@ -74,10 +75,10 @@ class ServicesToolEndpoint:
             return handler(arguments, cancelled)  # type: ignore[arg-type]
         except NoProviderEligibleError as error:
             failure = describe(error)
-            rejection: dict[str, object] = {"rejection": rejection_payload(error.rejected)}
-            return error_outcome(failure.code, failure.text, rejection)
+            rejection = rejection_payload(error.rejected)
+            return failed(RejectedError(failure.code, failure.text, rejection))
         except StartFailedAfterAcceptError as error:
-            return _failure_outcome(error.cause, {"run_id": error.run_id.value})
+            return _failure_outcome(error.cause, error.run_id)
         except Exception as error:  # noqa: BLE001 - every failure becomes an error outcome
             return _failure_outcome(error)
 
@@ -108,8 +109,8 @@ class ServicesToolEndpoint:
         """Start a run, or return the recommendation; a cancellation before the commit stops it."""
         result = self._services.start.start(spec, cancelled)
         if isinstance(result, Recommendation):
-            return ToolOutcome(recommendation_payload(result), is_error=False)
-        return ToolOutcome(started_payload(result), is_error=False)
+            return ToolOutcome(Success(recommendation_payload(result)))
+        return ToolOutcome(Success(started_payload(result)))
 
     def _route(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Submit a task to the task type's chain."""
@@ -123,7 +124,7 @@ class ServicesToolEndpoint:
     def _status(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Show a run."""
         view = self._services.status.status(RunId(str(arguments["run_id"])))
-        return ToolOutcome(status_payload(view), is_error=False)
+        return ToolOutcome(Success(status_payload(view)))
 
     def _wait(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Wait for a run; the caller's cancellation ends the wait early."""
@@ -133,14 +134,14 @@ class ServicesToolEndpoint:
             self._wait_max_s if timeout is None else timeout,
             cancelled,
         )
-        return ToolOutcome(wait_payload(result), is_error=False)
+        return ToolOutcome(Success(wait_payload(result)))
 
     def _stop(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Ask a run to stop."""
         receipt = self._services.stop.stop(
             RunId(str(arguments["run_id"])), str(arguments["reason"])
         )
-        return ToolOutcome(stop_payload(receipt), is_error=False)
+        return ToolOutcome(Success(stop_payload(receipt)))
 
     def _report(self, arguments: Arguments, _cancelled: Callable[[], bool]) -> ToolOutcome:
         """Return the stored report."""
@@ -150,7 +151,7 @@ class ServicesToolEndpoint:
         except (ValueError, TypeError) as error:
             message = f"the stored report cannot be read: {error}"
             raise ReportUnavailableError(message) from error
-        return ToolOutcome(payload, is_error=False)
+        return ToolOutcome(Success(payload))
 
     def _log(self, arguments: Arguments, cancelled: Callable[[], bool]) -> ToolOutcome:
         """Read the work log: the object `agentsd log` prints, for the same question."""
@@ -165,15 +166,19 @@ class ServicesToolEndpoint:
             limit=_int(arguments.get("limit")),
             cancelled=cancelled,
         )
-        return ToolOutcome(log_payload(result, text), is_error=False)
+        return ToolOutcome(Success(log_payload(result, text)))
 
 
-def _failure_outcome(error: Exception, beside: dict[str, object] | None = None) -> ToolOutcome:
-    """Return the error outcome of a failure; `beside` names the run the failure left behind."""
+def _failure_outcome(error: Exception, run_id: RunId | None = None) -> ToolOutcome:
+    """Return the outcome of a failure; `run_id` names the run the failure left behind."""
     if isinstance(error, ValueError):  # an argument a use case refused
-        return error_outcome(INVALID_ARGUMENT, str(error), beside)
-    failure = describe(error)
-    return error_outcome(failure.code, failure.text, beside)
+        code, message = INVALID_ARGUMENT, str(error)
+    else:
+        failure = describe(error)
+        code, message = failure.code, failure.text
+    if run_id is None:
+        return error_outcome(code, message)
+    return failed(RunError(code, message, run_id.value))
 
 
 def _float(value: object) -> float | None:

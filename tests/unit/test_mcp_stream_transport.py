@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 
 from agents_dispatcher.adapters.system.mcp_lanes import ThreadLanes
 from agents_dispatcher.application.lanes import Lane
+from agents_dispatcher.application.reply import Success
 from agents_dispatcher.application.tool_outcome import ToolOutcome
 from agents_dispatcher.interfaces.mcp.framing import FrameLimits
 from agents_dispatcher.interfaces.mcp.server import ServerLimits
@@ -122,7 +123,7 @@ class ScriptedEndpoint:
                 self.stuck_forever.wait(WAIT_S)
             while not self.release.is_set() and not cancelled():
                 time.sleep(0.005)
-        return ToolOutcome({"tool": name}, is_error=False)
+        return ToolOutcome(Success({"tool": name}))
 
 
 class SpyLog:

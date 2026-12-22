@@ -1,27 +1,44 @@
-"""What a tool call comes to: a payload for the caller, and whether it is a failure."""
+"""What a tool call comes to: the result for the caller."""
 
 from dataclasses import dataclass
+
+from agents_dispatcher.application.reply import (
+    CommonError,
+    Failure,
+    Payload,
+    ReplyError,
+    ResultWith,
+    unframed,
+)
 
 
 @dataclass(frozen=True)
 class ToolOutcome:
     """The result of one tool call.
 
-    `payload` is the public object (the same one the command line prints, or a failure object
-    with `code` and `message`). `is_error` is True when the call did not do what was asked:
-    invalid arguments, an unknown run, a rejected submission, a failure of the SDK.
+    A failure is a call that did not do what was asked: invalid arguments, an unknown run, a
+    rejected submission, a failure of the SDK. `payload` is the public object, the same one the
+    command line prints.
     """
 
-    payload: dict[str, object]
-    is_error: bool
+    result: ResultWith[Payload, ReplyError]
+
+    @property
+    def payload(self) -> dict[str, object]:
+        """Return the object the caller is given."""
+        return unframed(self.result)
+
+    @property
+    def is_error(self) -> bool:
+        """Say whether the call did not do what was asked."""
+        return isinstance(self.result, Failure)
 
 
-def error_outcome(code: str, message: str, extra: dict[str, object] | None = None) -> ToolOutcome:
-    """Return the failure outcome every tool error uses: `{"error": {"code", "message"}}`.
+def failed(error: ReplyError) -> ToolOutcome:
+    """Return the outcome of a failure."""
+    return ToolOutcome(Failure(error))
 
-    `extra` adds sibling members (a rejection carries the evaluated links this way).
-    """
-    payload: dict[str, object] = {"error": {"code": code, "message": message}}
-    if extra:
-        payload.update(extra)
-    return ToolOutcome(payload, is_error=True)
+
+def error_outcome(code: str, message: str) -> ToolOutcome:
+    """Return the outcome of a failure that has only a code and a message."""
+    return failed(CommonError(code, message))

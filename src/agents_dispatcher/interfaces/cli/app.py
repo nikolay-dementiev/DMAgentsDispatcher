@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NoReturn, TextIO
 
+from agents_dispatcher.application import reply
 from agents_dispatcher.application.errors import (
     NoProviderEligibleError,
     ReportUnavailableError,
@@ -37,6 +38,7 @@ from agents_dispatcher.application.public_views import (
     wait_payload,
 )
 from agents_dispatcher.application.quarantine_resolution import ResolutionOutcome
+from agents_dispatcher.application.reply import RejectedError, Success
 from agents_dispatcher.application.run_listing import ListLimitError, RunListingFactory
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
@@ -69,7 +71,7 @@ from agents_dispatcher.interfaces.cli.failure_codes import (
     no_stored_report,
     refusal,
 )
-from agents_dispatcher.interfaces.cli.failure_output import failure_object, write_failure
+from agents_dispatcher.interfaces.cli.failure_output import write_failure
 from agents_dispatcher.interfaces.cli.output import FORMATS, JSON, TEXT, Output
 from agents_dispatcher.interfaces.cli.services import (
     ActionLog,
@@ -533,10 +535,10 @@ def _config(
             raise SettingsError(message)
         admin = settings_admin()
         if arguments.config_command == "init":
-            stdout.emit(config_init_payload(admin.init()))
+            stdout.emit(Success(config_init_payload(admin.init())))
         else:
             view = admin.show(effective=arguments.effective)
-            stdout.emit(config_show_payload(view, explain=arguments.explain))
+            stdout.emit(Success(config_show_payload(view, explain=arguments.explain)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -564,7 +566,7 @@ def _list(
             )
         except ListLimitError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
-        stdout.emit(list_payload(listing, _utc))
+        stdout.emit(Success(list_payload(listing, _utc)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -593,7 +595,7 @@ def _log(
         except LogQueryError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
         run_id = None if arguments.run_id is None else arguments.run_id.value
-        stdout.emit(log_payload(result, run_id))
+        stdout.emit(Success(log_payload(result, run_id)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)
@@ -688,7 +690,7 @@ def _dispatch(  # noqa: PLR0913 - one value per thing the commands need
             else _run(services, spec, interrupts, stdout, stderr)
         )
     if command == "status":
-        stdout.emit(status_payload(services.status.status(arguments.run_id)))
+        stdout.emit(Success(status_payload(services.status.status(arguments.run_id))))
         return EXIT_OK
     if command == "quarantine":
         return _quarantine(services, arguments, stdout)
@@ -705,7 +707,7 @@ def _quarantine(services: Services, arguments: argparse.Namespace, stdout: Outpu
         resolution = services.quarantine.release(arguments.run_id, confirm=arguments.confirm)
     else:
         resolution = services.quarantine.resolve(arguments.run_id)
-    stdout.emit(quarantine_payload(resolution))
+    stdout.emit(Success(quarantine_payload(resolution)))
     if resolution.outcome in _STILL_HELD:
         return EXIT_PENDING
     return EXIT_FAILURE if resolution.warnings else EXIT_OK
@@ -722,14 +724,15 @@ def _submit(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) 
     except NoProviderEligibleError as error:
         failure = describe(error)
         try:
-            stdout.emit(failure_object(failure) | {"rejection": rejection_payload(error.rejected)})
+            rejection = rejection_payload(error.rejected)
+            stdout.emit(reply.Failure(RejectedError(failure.code, failure.text, rejection)))
         finally:  # the reason is told even when the object cannot be printed
             stderr.write(f"{PROGRAM}: error: {failure.text}\n")
         return EXIT_REJECTED
     except StartFailedAfterAcceptError as error:
         return _refuse_start(stdout, stderr, error)
     if isinstance(outcome, Recommendation):
-        stdout.emit(recommendation_payload(outcome))
+        stdout.emit(Success(recommendation_payload(outcome)))
         return EXIT_OK
     return outcome
 
@@ -754,7 +757,7 @@ def _start(services: Services, spec: TaskSpec, stdout: Output, stderr: TextIO) -
     summary = _submit(services, spec, stdout, stderr)
     if isinstance(summary, int):
         return summary
-    stdout.emit(started_payload(summary))
+    stdout.emit(Success(started_payload(summary)))
     return EXIT_OK
 
 
@@ -763,7 +766,7 @@ def _stop(services: Services, arguments: argparse.Namespace, stdout: Output, std
         receipt = services.stop.stop(arguments.run_id, arguments.reason)
     except ValueError as error:
         return _refuse(stdout, stderr, refusal(str(error)))
-    stdout.emit(stop_payload(receipt))
+    stdout.emit(Success(stop_payload(receipt)))
     return EXIT_OK
 
 
@@ -782,13 +785,13 @@ def _wait(
         return _ready(result, stdout, stderr)
     if interrupted:
         stderr.write(f"{PROGRAM}: wait interrupted; run {arguments.run_id.value} keeps running\n")
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_payload(result)))
     return EXIT_PENDING
 
 
 def _ready(result: WaitResult, stdout: Output, stderr: TextIO) -> int:
     """Print a finished run and return the exit code of its terminal reason."""
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_payload(result)))
     reason = result.status.run.reason
     if reason is None:
         stderr.write(f"{PROGRAM}: error: run {result.status.run.run_id.value} has no reason\n")
@@ -800,7 +803,7 @@ def _report(services: Services, run_id: RunId, stdout: Output) -> int:
     result = services.report.report(run_id)
     payload = _stored_report(result)
     if result.report_json is None:
-        stdout.emit(payload)
+        stdout.emit(Success(payload))
         return EXIT_PENDING
     stdout.stored(result.report_json, payload)
     return EXIT_OK
@@ -910,7 +913,7 @@ def _follow(
                     f"{PROGRAM}: run {run_id.value} keeps stopping in the background; "
                     f"follow it with 'agentsd wait {run_id.value}'\n"
                 )
-                stdout.emit(wait_payload(result))
+                stdout.emit(Success(wait_payload(result)))
                 return EXIT_PENDING
     reason = result.status.run.reason
     stored = services.report.report(run_id)
@@ -927,7 +930,7 @@ def _follow(
 
 def _held_back(result: WaitResult, stdout: Output, stderr: TextIO) -> int:
     """Print a run that is quarantined and say how to resolve it; it will not end by itself."""
-    stdout.emit(wait_payload(result))
+    stdout.emit(Success(wait_payload(result)))
     run_id = result.status.run.run_id
     stderr.write(
         f"{PROGRAM}: run {run_id.value} is held in quarantine: a worker process could not be "

@@ -113,6 +113,19 @@ def error_values(error: ReplyError) -> dict[str, object]:
     return fixed | {key: value for key, value in error.as_dict().items() if key not in fixed}
 
 
+def unframed(result: ResultWith[Payload, ReplyError]) -> dict[str, object]:
+    """Return the object a front end prints without the envelope."""
+    match result:
+        case Success(payload):
+            return dict(payload)
+        case Failure(error):
+            values = error_values(error)
+            body = {"code": values.pop("code"), "message": values.pop("message")}
+            return {"error": body} | values
+        case _ as never:
+            assert_never(never)
+
+
 @dataclass(frozen=True)
 class Reply:
     """The six members of every reply. `attention` is None when nothing was looked at."""

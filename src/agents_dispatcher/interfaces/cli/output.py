@@ -4,6 +4,7 @@ import json
 from collections.abc import Mapping
 from typing import TextIO
 
+from agents_dispatcher.application.reply import Payload, ReplyError, ResultWith, unframed
 from agents_dispatcher.interfaces.cli.text_view import render_text
 
 JSON = "json"
@@ -25,8 +26,9 @@ class Output:
         """Return whether an object went out, whole or possibly in part."""
         return self._answered
 
-    def emit(self, value: Mapping[str, object]) -> None:
-        """Print one object."""
+    def emit(self, result: ResultWith[Payload, ReplyError]) -> None:
+        """Print one result."""
+        value = unframed(result)
         if self._text:
             self._write(render_text(value))
         else:

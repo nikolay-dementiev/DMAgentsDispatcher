@@ -8,8 +8,10 @@ import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import assert_never
 
 from agents_dispatcher.application.lanes import Lane, LaneRunner
+from agents_dispatcher.application.reply import Failure, Success
 from agents_dispatcher.application.tool_outcome import ToolOutcome, error_outcome
 from agents_dispatcher.interfaces.mcp.framing import (
     FrameError,
@@ -292,8 +294,10 @@ def _result_for(request_id: MessageId, outcome: ToolOutcome) -> dict[str, object
 
 def _outcome_label(outcome: ToolOutcome) -> str:
     """Return OK, or ERROR(code) for a failure, for the log."""
-    if not outcome.is_error:
-        return "OK"
-    error = outcome.payload.get("error")
-    code = error.get("code") if isinstance(error, dict) else None
-    return f"ERROR({code if isinstance(code, str) else 'UNKNOWN'})"
+    match outcome.result:
+        case Success():
+            return "OK"
+        case Failure(error):
+            return f"ERROR({error.code})"
+        case _ as never:
+            assert_never(never)
