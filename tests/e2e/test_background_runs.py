@@ -26,6 +26,7 @@ from agents_dispatcher.interfaces.cli.app import main
 from tests.e2e import test_walking_skeleton as skeleton
 from tests.support.fake_executable import FakeExecutable
 from tests.support.git_repo import git, make_repo
+from tests.support.narrow import present
 from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
 
@@ -324,7 +325,7 @@ class SurvivalTests(BackgroundCase):
         rid = self.running(run_id)
         # The run is RUNNING before the supervisor has stored the launcher's group.
         self.until(lambda: self.store().get(rid).pgid is not None, "the launcher to be stored")
-        launcher = self.store().get(rid).pgid or 0
+        launcher = present(self.store().get(rid).pgid)
         table = LibprocProcessTable()
         # The worker is in the launcher's group; a system shell hides the run marker from us.
         self.until(lambda: len(table.group_members(launcher)) > 1, "the worker to be there")

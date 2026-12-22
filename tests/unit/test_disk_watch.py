@@ -3,6 +3,7 @@
 import threading
 import unittest
 from collections.abc import Sequence
+from unittest import mock
 
 from agents_dispatcher.adapters.system.disk_watch import DiskWatch
 from agents_dispatcher.application.ports import DiskUsage
@@ -104,6 +105,21 @@ class DiskWatchTests(unittest.TestCase):
         self.walk.failure = None
         self.walk.allow_one_and_wait()
         self.assertIsNone(self.watch.reading().lost, "recovered")
+
+
+class DiskWatchStartTests(unittest.TestCase):
+    """A thread that cannot be started."""
+
+    def test_stopping_after_a_failed_start_does_not_raise(self) -> None:
+        """The error of the start must be the one the caller sees."""
+        watch = DiskWatch(GatedWalk(), FakeClock(), SETTINGS, ROOTS)
+        refusal = RuntimeError("can't start new thread")
+        with (
+            mock.patch.object(threading.Thread, "start", side_effect=refusal),
+            self.assertRaisesRegex(RuntimeError, "new thread", msg="the start fails"),
+        ):
+            watch.start()
+        watch.stop()
 
 
 if __name__ == "__main__":
