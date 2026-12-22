@@ -27,6 +27,7 @@ class ListedRun:
     branch: str | None
     accepted_at: float
     finished_at: float | None
+    caller_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,7 @@ class RunListQuery:
     state: RunState | None = None
     provider: str | None = None
     task_type: str | None = None
+    caller_ref: str | None = None
 
 
 class RunLister(Protocol):
@@ -99,6 +101,7 @@ class ListRuns:
             branch=run.branch,
             accepted_at=run.accepted_at,
             finished_at=run.finished_at,
+            caller_ref=run.caller_ref,
         )
 
 

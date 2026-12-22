@@ -131,6 +131,7 @@ class AcceptedRun:
     task: str
     limits: Limits
     routing: RunRouting
+    caller_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -388,6 +389,7 @@ class RunSnapshot:
     fault: str | None
     routing: RunRouting
     quarantine: QuarantineInfo | None = None
+    caller_ref: str | None = None
 
 
 class RepositoryCheck(Protocol):

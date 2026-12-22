@@ -9,7 +9,12 @@ import sqlite3
 from contextlib import closing
 from urllib.parse import quote
 
-from agents_dispatcher.adapters.system.sqlite_run_store import RUN_SELECT, shown_branch, stored_run
+from agents_dispatcher.adapters.system.sqlite_run_store import (
+    RUN_SELECT,
+    RUN_SELECT_WITHOUT_CALLER_REF,
+    shown_branch,
+    stored_run,
+)
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.run_listing import ListedRun, RunListQuery
 from agents_dispatcher.domain.run import RunId, RunState
@@ -28,9 +33,14 @@ class SqliteRunLister:
         try:
             if not store_exists(self._path):
                 return ()
-            filters, values = _where(query)
-            statement = f"{RUN_SELECT}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
             with closing(open_read_only(self._path, self._busy_s)) as connection:
+                names = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+                known = "caller_ref" in names
+                if query.caller_ref is not None and not known:
+                    return ()
+                filters, values = _where(query)
+                select = RUN_SELECT if known else RUN_SELECT_WITHOUT_CALLER_REF
+                statement = f"{select}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
                 rows = connection.execute(statement, (*values, query.limit)).fetchall()
             return tuple(_listed(row) for row in rows)
         except (OSError, sqlite3.Error) as error:
@@ -91,6 +101,9 @@ def _where(query: RunListQuery) -> tuple[str, list[object]]:
     if query.task_type is not None:
         clauses.append("task_type = ?")
         values.append(query.task_type)
+    if query.caller_ref is not None:
+        clauses.append("caller_ref = ?")
+        values.append(query.caller_ref)
     return (" WHERE " + " AND ".join(clauses) if clauses else ""), values
 
 
@@ -108,4 +121,5 @@ def _listed(row: tuple[object, ...]) -> ListedRun:
         branch=shown_branch(stored, terminal=stored.state is RunState.TERMINAL),
         accepted_at=stored.started_at,
         finished_at=stored.finished_at,
+        caller_ref=stored.caller_ref,
     )
