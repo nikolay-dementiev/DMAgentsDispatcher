@@ -206,6 +206,79 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             ),
         ),
         CommandEntry(
+            path=("log",),
+            summary="read the work log",
+            description=(
+                "Read the work log of this account: what every command and run did, the oldest "
+                "of the last records first. `--run` reads the log of one run; without it the "
+                "daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; "
+                "`since <= time < until`) and `--component` narrow it and combine; `--limit` "
+                "bounds it, by default and at most as the `public` settings say. It only "
+                "reads: it removes and locks nothing and writes only its own record, and it "
+                "works when the log can no longer be written. A damaged line is counted and "
+                "named, never hidden. The exit code is 0 for a log that describes failed runs."
+            ),
+            output=(
+                "one JSON object with the members records (each as written), count, limit, "
+                "truncated, bytes_bound_hit, source, run_id, damaged, unknown_version and notes"
+            ),
+            members=(
+                "records",
+                "count",
+                "limit",
+                "truncated",
+                "bytes_bound_hit",
+                "source",
+                "run_id",
+                "damaged",
+                "unknown_version",
+                "notes",
+            ),
+            exit_codes=(0, 1, 2, 21),
+            example="agentsd log --since 2026-12-02T09:00:00Z --component supervisor",
+            sample=_json(
+                {
+                    "records": [
+                        {
+                            "v": 1,
+                            "time_utc": "2026-12-02T09:30:05.250000Z",
+                            "time_local": "2026-12-02T10:30:05.250000+01:00",
+                            "kind": "action",
+                            "level": "info",
+                            "author": {
+                                "component": "cli",
+                                "process_name": "agentsd",
+                                "pid": 4242,
+                                "process_start": 1796203800.5,
+                                "boot_id": "6f1c2b7e-0d3a-4c55-9a18-2f4be7a1c9d0",
+                                "run_id": None,
+                                "provider": None,
+                                "model": None,
+                                "caller": "cli",
+                            },
+                            "action": "cli.command",
+                            "exec": {
+                                "argv": ["agentsd", "list"],
+                                "cwd": "/work/project",
+                                "env_names": ["HOME", "PATH"],
+                            },
+                            "result": None,
+                            "data": {"command": "list", "exit_code": 0},
+                        }
+                    ],
+                    "count": 1,
+                    "limit": 200,
+                    "truncated": False,
+                    "bytes_bound_hit": False,
+                    "source": "daily",
+                    "run_id": None,
+                    "damaged": {"count": 0, "where": []},
+                    "unknown_version": {"count": 0, "where": []},
+                    "notes": [],
+                }
+            ),
+        ),
+        CommandEntry(
             path=("wait",),
             summary="wait for a run to end",
             description=(

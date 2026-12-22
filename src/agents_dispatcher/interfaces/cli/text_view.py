@@ -2,10 +2,13 @@
 
 The renderer is pure. It shows every member of the object in the object's own order under one
 headline chosen from the members present, and it escapes every string so that text that came
-from a run cannot move the cursor. Nothing is cut and nothing is summarised.
+from a run cannot move the cursor. Only the one-line summary of a log record is cut, and it ends
+in "..." when it is.
 """
 
+import json
 from collections.abc import Mapping
+from datetime import datetime
 
 from agents_dispatcher.domain.views import escape_controls
 
@@ -15,6 +18,8 @@ _STEP = "  "
 
 def render_text(payload: Mapping[str, object]) -> str:
     """Return the object as lines: a headline, then `key: value` for every member."""
+    if _is_log(payload):
+        return _log_text(payload)
     lines: list[str] = []
     headline = _headline(payload)
     if headline:
@@ -27,6 +32,77 @@ def render_text(payload: Mapping[str, object]) -> str:
     for key, value in members.items():
         lines.extend(_member(key, value, 0))
     return "\n".join(lines) + "\n"
+
+
+_LOG_SUMMARY_CHARS = 160
+
+
+def _is_log(payload: Mapping[str, object]) -> bool:
+    """Whether the object is the answer of `log`."""
+    return {"records", "damaged", "unknown_version", "bytes_bound_hit"} <= set(payload)
+
+
+def _log_text(payload: Mapping[str, object]) -> str:
+    """Return the answer of `log` for a person: one record per line, then what was left out."""
+    records = payload.get("records")
+    lines = [_log_line(item) for item in _items(records) if isinstance(item, dict)]
+    lines.append(f"-- {payload.get('count')} records ({payload.get('source')} log)")
+    if payload.get("truncated"):
+        cause = (
+            "the byte bound public.log_answer_bytes"
+            if payload.get("bytes_bound_hit")
+            else f"the limit of {payload.get('limit')}"
+        )
+        lines.append(f"-- older matching records exist and were left out by {cause}")
+    labels = (("damaged", "damaged lines"), ("unknown_version", "records of an unknown version"))
+    for key, label in labels:
+        problems = payload.get(key)
+        if isinstance(problems, dict) and problems.get("count"):
+            where = ", ".join(str(place) for place in _items(problems.get("where")))
+            lines.append(f"-- {problems['count']} {label}: {where}")
+    lines.extend(f"-- note: {note}" for note in _items(payload.get("notes")))
+    return "\n".join(escape_controls(line) for line in lines) + "\n"
+
+
+def _items(value: object) -> list[object]:
+    """Return a list member as a list, and anything else as nothing."""
+    return value if isinstance(value, list) else []
+
+
+def _log_line(record: dict[str, object]) -> str:
+    """Return one record as a line: local time with offset, level, component, action, summary."""
+    author = record.get("author")
+    component = author.get("component") if isinstance(author, dict) else None
+    when = _local_time(record.get("time_local"))
+    head = f"{when} {record.get('level')} {component} {record.get('action')}"
+    summary = _summary(record)
+    return f"{head} {summary}" if summary else head
+
+
+def _local_time(value: object) -> str:
+    """Return the local time to whole seconds with its offset, so `--since` accepts it."""
+    try:
+        return datetime.fromisoformat(str(value)).isoformat(timespec="seconds")
+    except ValueError:
+        return str(value)
+
+
+def _summary(record: dict[str, object]) -> str:
+    """Return a short account of what ran and how it ended."""
+    result = record.get("result")
+    if isinstance(result, dict):
+        code, signal = result.get("exit_code"), result.get("signal")
+        if code is not None:
+            how = f"exit {code}"
+        else:
+            how = f"signal {signal}" if signal is not None else "end unknown"
+        text = f"{how} {result.get('excerpt') or ''}".strip()
+    else:
+        data = record.get("data")
+        text = json.dumps(data, separators=(",", ":"), ensure_ascii=False) if data else ""
+    if len(text) <= _LOG_SUMMARY_CHARS:
+        return text
+    return text[: _LOG_SUMMARY_CHARS - 3] + "..."
 
 
 def _headline(payload: Mapping[str, object]) -> str:

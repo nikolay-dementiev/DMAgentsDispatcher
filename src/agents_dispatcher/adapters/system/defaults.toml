@@ -78,6 +78,13 @@ summary_bytes = 1024
 list_default_items = 20
 # The most runs `agentsd list` shows; a larger limit is refused.
 list_max_items = 200
+# How many records `agentsd log` shows when no limit is given.
+log_default_items = 200
+# The most records `agentsd log` shows; a larger limit is refused.
+log_max_items = 2000
+# The most bytes of log lines `agentsd log` holds while it reads, and so the most it can answer
+# with; older records are left out and the answer says so. A line longer than this is not held.
+log_answer_bytes = 16777216
 
 # The longest task text `start` and `run` accept, in UTF-8 bytes (ARCH L3573).
 [security]
@@ -158,6 +165,8 @@ shutdown_total_s = "5"
 priority_burst = 8
 # The longest a `wait` tool call may block, in seconds.
 wait_max_s = "20"
+# The most bytes of work log records one `log` tool answer holds; older records are left out.
+log_answer_bytes = 65536
 
 [mcp.frame]
 # The largest frame accepted from the client, in bytes.

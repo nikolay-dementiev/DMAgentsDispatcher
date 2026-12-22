@@ -1,0 +1,119 @@
+"""The `log` tool over real files: the answer fits the frame; `until` walks back, no gaps."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from agents_dispatcher.adapters.system.settings_loader import load_settings, shipped_defaults_text
+from agents_dispatcher.adapters.system.work_log_reader import FileLogReader
+from agents_dispatcher.application.log_read import ReadLog
+from agents_dispatcher.application.schema_check import check
+from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
+from agents_dispatcher.domain.run import RunId
+from agents_dispatcher.interfaces.mcp.framing import encode_frame
+from agents_dispatcher.interfaces.mcp.server import _result_for
+from tests.support.cli_book import Book
+
+SETTINGS = load_settings(
+    defaults_text=shipped_defaults_text(), user_text=None, account_home="/home/example"
+)
+DAY = "agentsd-2026-12-02.log"
+
+
+def record(number: int, filler: str) -> str:
+    """Return one synthetic record; `number` seconds after 09:00 UTC, `filler` as its data."""
+    stamp = f"2026-12-02T{9 + number // 3600:02d}:{number // 60 % 60:02d}:{number % 60:02d}.000000Z"
+    return json.dumps(
+        {
+            "v": 1,
+            "time_utc": stamp,
+            "time_local": stamp,
+            "kind": "action",
+            "level": "info",
+            "author": {"component": "cli"},
+            "action": f"a{number}",
+            "exec": None,
+            "result": None,
+            "data": {"text": filler},
+        }
+    )
+
+
+class NoRuns:
+    """A run directory that is never asked: the files exist."""
+
+    def knows(self, run_id: RunId) -> bool:
+        """Know no run."""
+        del run_id
+        return False
+
+
+class LogToolOverFilesTests(unittest.TestCase):
+    """The shipped bound with a real reader."""
+
+    def setUp(self) -> None:
+        """Make a log folder and the endpoint over a reader that uses the MCP byte bound."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.folder = Path(scratch.name) / "logs"
+        self.folder.mkdir()
+        reading = ReadLog(
+            source=FileLogReader(str(self.folder), str(Path(scratch.name) / "outbox")),
+            runs=NoRuns(),
+            default_items=SETTINGS.public_log_default_items,
+            max_items=SETTINGS.public_log_max_items,
+            answer_bytes=SETTINGS.mcp.log_answer_bytes,
+        )
+        book = Book()
+        self.endpoint = ServicesToolEndpoint(
+            services=book.services(), wait_max_s=20.0, parse_json=json.loads, log_reading=reading
+        )
+
+    def call(self, arguments: dict[str, object]) -> dict[str, object]:
+        """Call the tool; the answer must conform to its schema."""
+        outcome = self.endpoint.call("log", arguments, lambda: False)
+        schema = {tool["name"]: tool for tool in self.endpoint.tools()}["log"]["outputSchema"]
+        self.assertIsNone(check(schema, outcome.payload), "conforms")  # type: ignore[arg-type]
+        return outcome.payload
+
+    def test_the_largest_answer_fits_the_frame_even_with_quotes_and_backslashes(self) -> None:
+        """Escaping widens the text copy and the data copy; the bound leaves room for both."""
+        filler = '"\\' * 900  # every character is escaped twice over in the frame
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 400)) + "\n", encoding="utf-8"
+        )
+        payload = self.call({"limit": 2000})
+        records = payload["records"]
+        assert isinstance(records, list)  # noqa: S101 - narrows the type
+        self.assertLess(len(records), 399, "the byte bound left older records out")
+        self.assertTrue(payload["truncated"], "and says so")
+        self.assertTrue(payload["bytes_bound_hit"], "and names the bound")
+        frame = encode_frame(
+            _result_for(1, self.endpoint.call("log", {"limit": 2000}, lambda: False))
+        )
+        self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
+
+    def test_going_back_with_until_reaches_every_older_record_once(self) -> None:
+        """Each call returns the newest page; `until` at the oldest time received moves back."""
+        filler = "x" * 3000
+        (self.folder / DAY).write_text(
+            "\n".join(record(number, filler) for number in range(1, 201)) + "\n", encoding="utf-8"
+        )
+        seen: list[str] = []
+        arguments: dict[str, object] = {"limit": 2000}
+        for _ in range(50):
+            payload = self.call(arguments)
+            records = payload["records"]
+            assert isinstance(records, list)  # noqa: S101 - narrows the type
+            if not records:
+                break
+            seen = [str(item["action"]) for item in records] + seen
+            if not payload["truncated"]:
+                break
+            arguments = {"limit": 2000, "until": str(records[0]["time_utc"])}
+        self.assertEqual(seen, [f"a{number}" for number in range(1, 201)], "all, once, in order")
+
+
+if __name__ == "__main__":
+    unittest.main()

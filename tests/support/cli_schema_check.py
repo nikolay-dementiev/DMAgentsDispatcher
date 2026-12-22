@@ -9,6 +9,7 @@ from agents_dispatcher.application.tool_schemas import (
     CONFIG_SHOW_SCHEMA,
     FAILURE_SCHEMA,
     LIST_SCHEMA,
+    LOG_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
     tool_definitions,
 )
@@ -23,6 +24,15 @@ _TOOL_OF_COMMAND: dict[tuple[str, ...], tuple[str, ...]] = {
     # `run` prints the stored report, or what a wait, a recommendation or a rejection prints; the
     # schema of `start` also covers the failure that names its run.
     ("run",): ("report", "wait", "start"),
+}
+
+
+_FIXED_SCHEMAS: dict[tuple[str, ...], dict[str, object]] = {
+    ("quarantine", "resolve"): QUARANTINE_RESOLVE_SCHEMA,
+    ("list",): LIST_SCHEMA,
+    ("log",): LOG_SCHEMA,
+    ("config", "show"): CONFIG_SHOW_SCHEMA,
+    ("config", "init"): CONFIG_INIT_SCHEMA,
 }
 
 
@@ -63,14 +73,9 @@ def _explained_skip(argv: Sequence[str]) -> str | None:
 def _schemas_for(argv: Sequence[str]) -> list[dict[str, object]]:
     """Return the schemas the output may conform to; the failure shape when none is named."""
     path = command_path(argv)
-    if path == ("quarantine", "resolve"):
-        return [QUARANTINE_RESOLVE_SCHEMA]
-    if path == ("list",):
-        return [LIST_SCHEMA]
-    if path == ("config", "show"):
-        return [CONFIG_SHOW_SCHEMA]
-    if path == ("config", "init"):
-        return [CONFIG_INIT_SCHEMA]
+    fixed = _FIXED_SCHEMAS.get(path)
+    if fixed is not None:
+        return [fixed]
     names = _TOOL_OF_COMMAND.get(path)
     if names is None:
         return [FAILURE_SCHEMA]

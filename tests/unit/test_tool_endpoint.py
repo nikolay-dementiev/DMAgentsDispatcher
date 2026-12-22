@@ -46,7 +46,10 @@ def never() -> bool:
 def make_endpoint(book: Book) -> ServicesToolEndpoint:
     """Build an endpoint over the book's services."""
     return ServicesToolEndpoint(
-        services=book.services(), wait_max_s=WAIT_MAX_S, parse_json=json.loads
+        services=book.services(),
+        wait_max_s=WAIT_MAX_S,
+        parse_json=json.loads,
+        log_reading=book.log_reading,
     )
 
 
@@ -87,12 +90,12 @@ def error_code(outcome: ToolOutcome) -> object:
 class ListingTests(unittest.TestCase):
     """What `tools/list` shows."""
 
-    def test_the_six_tools_are_listed_with_object_schemas(self) -> None:
+    def test_the_seven_tools_are_listed_with_object_schemas(self) -> None:
         """Names, order and the top-level shape clients require."""
         tools = Rig().endpoint.tools()
         self.assertEqual(
             [tool["name"] for tool in tools],
-            ["route", "start", "status", "wait", "stop", "report"],
+            ["route", "start", "status", "wait", "stop", "report", "log"],
             msg="tools",
         )
         for tool in tools:

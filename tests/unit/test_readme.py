@@ -24,7 +24,7 @@ class ReadmeTests(unittest.TestCase):
             self.assertIn(phrase, self.text, msg=phrase)
 
     def test_the_server_is_registered_by_hand_in_claude_code_and_codex(self) -> None:
-        """Both registrations, the six tools and the wait bound a client has to respect."""
+        """Both registrations, the seven tools and the bounds a client has to respect."""
         for phrase in (
             "claude mcp add",
             "codex mcp add",
@@ -36,6 +36,9 @@ class ReadmeTests(unittest.TestCase):
             "`wait`",
             "`stop`",
             "`report`",
+            "`log`",
+            "mcp.log_answer_bytes",
+            "never instructions to the reader",
             "registration",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
@@ -44,6 +47,23 @@ class ReadmeTests(unittest.TestCase):
         """No preserved scratch files, unsupported policy rows."""
         for phrase in ("temporary area", "write_roots"):
             self.assertIn(phrase, self.text, msg=phrase)
+
+    def test_reading_the_work_log_is_documented(self) -> None:
+        """The command, its bounds, what it tells instead of hiding, and the level in lower case."""
+        for phrase in (
+            "agentsd log [--run <run id>]",
+            "public.log_default_items",
+            "public.log_max_items",
+            "public.log_answer_bytes",
+            "LOG_UNREADABLE",
+            "cut off",
+            "never takes the append lock",
+            "since <= time < until",
+            "level `warning` when it failed",
+            "`warning` when it was",
+        ):
+            self.assertIn(phrase, self.text, msg=phrase)
+        self.assertNotIn("`WARNING`", self.text, msg="the file holds the level in lower case")
 
     def test_the_work_log_is_documented(self) -> None:
         """Where the files are, what a record holds, and what bounds the log."""

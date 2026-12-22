@@ -30,6 +30,7 @@ SHARED = frozenset(
         "AUTHORITY_VIOLATION",
         "NO_PROVIDER_ELIGIBLE",
         "LOG_UNAVAILABLE",
+        "LOG_UNREADABLE",
         "STORAGE_FULL",
         "NOT_QUARANTINED",
         "RELEASE_NOT_CONFIRMED",

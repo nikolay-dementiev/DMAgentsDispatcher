@@ -145,6 +145,25 @@ class ShippedDefaultsTests(unittest.TestCase):
             msg="the user file sets both",
         )
 
+    def test_the_log_bounds_are_settings_with_their_defaults_and_can_be_changed(self) -> None:
+        """`log` shows 200 records unless told otherwise, never more than 2000, within 16 MiB."""
+        shipped = load_shipped()
+        self.assertEqual(shipped.public_log_default_items, 200, msg="public.log_default_items")
+        self.assertEqual(shipped.public_log_max_items, 2000, msg="public.log_max_items")
+        self.assertEqual(shipped.public_log_answer_bytes, 16777216, msg="public.log_answer_bytes")
+        changed = load_shipped(
+            "[public]\nlog_default_items = 5\nlog_max_items = 50\nlog_answer_bytes = 4096\n"
+        )
+        self.assertEqual(
+            (
+                changed.public_log_default_items,
+                changed.public_log_max_items,
+                changed.public_log_answer_bytes,
+            ),
+            (5, 50, 4096),
+            msg="the user file sets all three",
+        )
+
     def test_default_locations_resolve_under_the_account_home_and_never_under_tmp(self) -> None:
         """Durable roots live in account state, not in a temporary directory."""
         settings = load_shipped()
@@ -380,6 +399,19 @@ class ValidationTests(unittest.TestCase):
                 self.assertIn(key, self.refused(text), msg="the error names the key")
         above = self.refused("[public]\nlist_default_items = 30\nlist_max_items = 10\n")
         self.assertIn("public.list_default_items", above, msg="the default above the maximum")
+
+    def test_invalid_log_bounds_are_refused_by_key(self) -> None:
+        """Zero is refused, and a default above the maximum is refused naming the default."""
+        cases = {
+            "public.log_default_items": "[public]\nlog_default_items = 0\n",
+            "public.log_max_items": "[public]\nlog_max_items = 0\n",
+            "public.log_answer_bytes": "[public]\nlog_answer_bytes = 0\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
+        above = self.refused("[public]\nlog_default_items = 30\nlog_max_items = 10\n")
+        self.assertIn("public.log_default_items", above, msg="the default above the maximum")
 
     def test_a_non_positive_scan_interval_is_refused(self) -> None:
         """Zero would make the watchdog spin."""
@@ -761,6 +793,7 @@ class McpSettingsTests(unittest.TestCase):
         self.assertEqual(mcp.priority_burst, 8, msg="mcp.priority_burst")
         self.assertEqual(mcp.wait_max_s, 20.0, msg="mcp.wait_max_s")
         self.assertEqual(mcp.aggregate_bytes, 33_554_432, msg="mcp.input.aggregate_bytes")
+        self.assertEqual(mcp.log_answer_bytes, 65_536, msg="mcp.log_answer_bytes")
 
     def test_a_user_value_replaces_the_default(self) -> None:
         """A key under `[mcp]` is read."""
@@ -777,10 +810,22 @@ class McpSettingsTests(unittest.TestCase):
             ("[mcp.control]\nworkers = 0\n", "mcp.control.workers"),
             ('[mcp]\nshutdown_total_s = "0"\n', "mcp.shutdown_total_s"),
             ("[mcp]\npriority_burst = true\n", "mcp.priority_burst"),
+            ("[mcp]\nlog_answer_bytes = 0\n", "mcp.log_answer_bytes"),
         ):
             with self.subTest(key=key), self.assertRaises(SettingsError, msg=key) as caught:
                 load_shipped(text)
             self.assertIn(key, str(caught.exception), msg="names the key")
+
+    def test_a_log_answer_that_could_not_fit_the_frame_is_refused(self) -> None:
+        """The answer is sent twice, escaped; the bound must leave room in the frame."""
+        with self.assertRaises(SettingsError, msg="bound over the frame") as caught:
+            load_shipped("[mcp]\nlog_answer_bytes = 1000000\n[mcp.frame]\nout_bytes = 4194304\n")
+        self.assertIn("mcp.log_answer_bytes", str(caught.exception), msg="names the key")
+        self.assertEqual(
+            load_shipped("[mcp]\nlog_answer_bytes = 300000\n").mcp.log_answer_bytes,
+            300_000,
+            msg="a bound that fits is accepted",
+        )
 
     def test_the_drain_cannot_outlast_the_total(self) -> None:
         """Draining is part of shutting down."""

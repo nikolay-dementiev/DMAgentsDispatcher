@@ -16,10 +16,17 @@ from agents_dispatcher.application.errors import (
     StartInterruptedError,
 )
 from agents_dispatcher.application.failures import Failure, FailureKind, describe
+from agents_dispatcher.application.log_read import (
+    LogQueryError,
+    LogReadingFactory,
+    LogUnreadableError,
+    parse_instant,
+)
 from agents_dispatcher.application.public_views import (
     config_init_payload,
     config_show_payload,
     list_payload,
+    log_payload,
     quarantine_payload,
     recommendation_payload,
     rejection_payload,
@@ -145,6 +152,14 @@ def _run_id(text: str) -> RunId:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
+def _instant(text: str) -> float:
+    """Parse an ISO 8601 time with a zone; anything else is refused."""
+    try:
+        return parse_instant(text)
+    except LogQueryError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def _positive_seconds(text: str) -> float:
     """Parse a timeout in seconds; it must be a number above zero."""
     try:
@@ -232,6 +247,12 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--provider", help="only runs on this provider")
     listing.add_argument("--task", help="only runs of this task type")
     listing.add_argument("--limit", type=int, help="show at most this many runs")
+    log = _add_format(_command(commands, ("log",)))
+    log.add_argument("--run", dest="run_id", type=_run_id, help="read the log of this run only")
+    log.add_argument("--since", type=_instant, help="only records at or after this time")
+    log.add_argument("--until", type=_instant, help="only records before this time")
+    log.add_argument("--component", help="only records of this component")
+    log.add_argument("--limit", type=int, help="show at most this many records")
     quarantine = _command(commands, ("quarantine",))
     quarantine_commands = quarantine.add_subparsers(dest="quarantine_command", metavar="resolve")
     resolve = _add_format(_command(quarantine_commands, ("quarantine", "resolve")))
@@ -362,6 +383,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     serve_mcp: Callable[[], int] | None = None,
     settings_admin: SettingsAdminFactory | None = None,
     run_listing: RunListingFactory | None = None,
+    log_reading: LogReadingFactory | None = None,
     actions: ActionLog | None = None,
 ) -> int:
     """Run the command and return the process exit code.
@@ -388,6 +410,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
         serve_mcp=serve_mcp,
         settings_admin=settings_admin,
         run_listing=run_listing,
+        log_reading=log_reading,
     )
     _record_action(actions, arguments, code, stderr)
     return code
@@ -431,6 +454,7 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
     serve_mcp: Callable[[], int] | None,
     settings_admin: SettingsAdminFactory | None,
     run_listing: RunListingFactory | None,
+    log_reading: LogReadingFactory | None,
 ) -> int:
     """Run the parsed command and return its exit code."""
     without_services = {
@@ -439,6 +463,7 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
             arguments, _usage_of(parser, arguments), settings_admin, out, stderr
         ),
         "list": lambda: _list(arguments, run_listing, out, stderr),
+        "log": lambda: _log(arguments, log_reading, out, stderr),
     }
     if arguments.command in without_services:
         return without_services[arguments.command]()
@@ -540,6 +565,35 @@ def _list(
         except ListLimitError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
         stdout.emit(list_payload(listing, _utc))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _log(
+    arguments: argparse.Namespace,
+    log_reading: LogReadingFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """Read the work log; no run services are built, so a broken store cannot hide the log."""
+
+    def run() -> int:
+        if log_reading is None:
+            message = "work log: reading is not available in this build"
+            raise LogUnreadableError(message)
+        try:
+            result = log_reading().read(
+                run_id=arguments.run_id,
+                since=arguments.since,
+                until=arguments.until,
+                component=arguments.component,
+                limit=arguments.limit,
+            )
+        except LogQueryError as error:
+            return _refuse(stdout, stderr, refusal(str(error)))
+        run_id = None if arguments.run_id is None else arguments.run_id.value
+        stdout.emit(log_payload(result, run_id))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)

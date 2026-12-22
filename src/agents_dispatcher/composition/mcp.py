@@ -19,10 +19,12 @@ from agents_dispatcher.adapters.system.settings_loader import account_home_dir
 from agents_dispatcher.adapters.system.stdio_claim import ShutdownSignals, claim_stdio
 from agents_dispatcher.adapters.system.work_log import work_log_for
 from agents_dispatcher.application.errors import DecisionLogError, WorkLogError
+from agents_dispatcher.application.log_read import LogReading
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import McpSettings, Settings
 from agents_dispatcher.application.tool_endpoint import ServicesToolEndpoint
 from agents_dispatcher.application.tool_outcome import ToolOutcome
+from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.retention import apply_account_retention
 from agents_dispatcher.composition.wiring import load_account_settings
 from agents_dispatcher.interfaces.mcp.framing import FrameLimits
@@ -94,6 +96,7 @@ def serve_account(build_services: Callable[[], Services], stderr: TextIO = sys.s
         code = serve(
             settings,
             build_services(),
+            build_log_reading(settings, answer_bytes=settings.mcp.log_answer_bytes),
             version=version,
             input_fd=stdio.in_fd,
             output_fd=stdio.out_fd,
@@ -134,6 +137,7 @@ def _show(stderr: TextIO, text: str) -> None:
 def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, descriptors, log, signal
     settings: Settings,
     services: Services,
+    log_reading: LogReading,
     *,
     version: str,
     input_fd: int,
@@ -164,7 +168,10 @@ def serve(  # noqa: PLR0913 - the facts of one server: settings, use cases, desc
         clock=time.monotonic,
     )
     endpoint = ServicesToolEndpoint(
-        services=services, wait_max_s=mcp.wait_max_s, parse_json=json.loads
+        services=services,
+        wait_max_s=mcp.wait_max_s,
+        parse_json=json.loads,
+        log_reading=log_reading,
     )
     return transport.serve(RetainingEndpoint(endpoint, retain), shutdown)
 
