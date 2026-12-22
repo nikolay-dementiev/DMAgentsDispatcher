@@ -62,8 +62,8 @@ class CiWorkflowTests(unittest.TestCase):
 
     def test_it_runs_for_pull_requests_main_and_by_hand_without_the_target_event(self) -> None:
         """`pull_request_target` would give a fork's code the rights of the repository."""
-        triggers = "\non:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n"
-        self.assertIn(triggers, self.text, msg="the three triggers")
+        triggers = "\non:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n\npermissions:\n"
+        self.assertIn(triggers, self.text, msg="the three triggers and no other")
         self.assertNotIn("pull_request_target", self.text, msg="never the target event")
 
     def test_it_can_only_read_and_keeps_no_credential(self) -> None:
@@ -119,6 +119,7 @@ class CiWorkflowTests(unittest.TestCase):
         """One command per step under `bash -e`, with nothing that swallows an exit code."""
         self.assertIn("\ndefaults:\n  run:\n    shell: bash\n", self.text, msg="bash -eo pipefail")
         self.assertNotIn("continue-on-error", self.text, msg="no step may be ignored")
+        self.assertNotRegex(self.text, r"(?m)^\s*(?:- )?if:", msg="no job or step is skipped")
         for command in commands_of(self.text):
             self.assertRegex(command, r"^[^|;&>]+$", msg=command)
 
