@@ -15,7 +15,7 @@ from agents_dispatcher.adapters.system.seatbelt_profile import codex_profile
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
 from agents_dispatcher.domain.login import LoginState
 from agents_dispatcher.domain.run import Limits
-from tests.support.confinement_kit import real_confinement
+from tests.support.confinement_kit import LateWatch, real_confinement
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.hard_timeout import HardTimeoutCase
 
@@ -49,7 +49,7 @@ class ConfinedInspectionTests(HardTimeoutCase):
         self.scratch = self.root / "scratch"
         self.inspector = self.make_inspector(Limits(hard_s=20.0, memory_bytes=1_073_741_824))
 
-    def make_inspector(self, limits: Limits) -> ConfinedLoginInspector:
+    def make_inspector(self, limits: Limits, watch_late_s: float = 0.0) -> ConfinedLoginInspector:
         """Build an inspector with the Codex profile (the larger of the two)."""
         confinement = real_confinement(
             interpreter=sys.executable,
@@ -58,7 +58,7 @@ class ConfinedInspectionTests(HardTimeoutCase):
             kill_wait_s=1.0,
         )
         return ConfinedLoginInspector(
-            confinement=confinement,
+            confinement=LateWatch(confinement, watch_late_s),
             ids=UuidRunIds(),
             scratch_root=str(self.scratch),
             limits=limits,
@@ -77,6 +77,15 @@ class ConfinedInspectionTests(HardTimeoutCase):
         """Logged out, exit 1."""
         tool = FakeExecutable("claude", "echo '{\"loggedIn\": false}'\nexit 1\n", CLAUDE_SOURCE)
         observation = self.inspector.observe(ClaudeLoginProbe(str(tool.write_to(self.bin))))
+        self.assertEqual(observation.state, LoginState.LOGGED_OUT, msg=observation.note)
+
+    def test_a_status_answer_waiting_when_the_watch_begins_is_read(self) -> None:
+        """A late supervisor does not turn a finished status command into an unknown login."""
+        inspector = self.make_inspector(
+            Limits(hard_s=8.0, memory_bytes=1_073_741_824), watch_late_s=1.0
+        )
+        tool = FakeExecutable("claude", "echo '{\"loggedIn\": false}'\nexit 1\n", CLAUDE_SOURCE)
+        observation = inspector.observe(ClaudeLoginProbe(str(tool.write_to(self.bin))))
         self.assertEqual(observation.state, LoginState.LOGGED_OUT, msg=observation.note)
 
     def test_a_hostile_status_executable_cannot_write_outside_its_sandbox(self) -> None:

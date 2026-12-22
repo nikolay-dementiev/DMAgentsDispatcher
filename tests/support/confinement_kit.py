@@ -1,5 +1,6 @@
 """Builds a Seatbelt confinement over the real census and signaller, with fast test clocks."""
 
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -16,9 +17,22 @@ from agents_dispatcher.adapters.system.seatbelt_profile import ProviderProfile
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.application.containment import ContainmentCleanup
-from agents_dispatcher.application.ports import DiskWalk, ProcessLedger, ProcessStarter, Signaller
+from agents_dispatcher.application.ports import (
+    Confinement,
+    DiskWalk,
+    EgressEndpoint,
+    ExecutionOutcome,
+    PreparedWorkspace,
+    ProcessIdentity,
+    ProcessLedger,
+    ProcessStarter,
+    Signaller,
+    WorkerCommand,
+)
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
 from agents_dispatcher.domain.process import ProcessKey
+from agents_dispatcher.domain.routing import TaskMode
+from agents_dispatcher.domain.run import Limits
 from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.process_kit import NullLedger, plain_starter
 
@@ -43,6 +57,37 @@ class Knobs:
     sandbox_inodes: int = 1 << 40
     walk: DiskWalk = field(default_factory=OsDiskWalk)
     walk_settings: WalkSettings = FAST_WALK
+
+
+class LateWatch:
+    """A confinement whose supervisor reaches its watch loop late, as on a busy machine.
+
+    The delay sits in `on_started`, which runs after the shim is started and before its reports
+    are read: a fast worker has been reported as started and as ended by then.
+    """
+
+    def __init__(self, inner: Confinement, delay_s: float) -> None:
+        """Wrap a confinement."""
+        self._inner = inner
+        self._delay_s = delay_s
+
+    def run(  # noqa: PLR0913, PLR0917 - the port signature
+        self,
+        command: WorkerCommand,
+        workspace: PreparedWorkspace,
+        egress: EgressEndpoint,
+        limits: Limits,
+        on_started: Callable[[ProcessIdentity], None],
+        should_stop: Callable[[], bool],
+        mode: TaskMode,
+    ) -> ExecutionOutcome:
+        """Run as `inner` does, with the watch starting `delay_s` late."""
+
+        def late(identity: ProcessIdentity) -> None:
+            on_started(identity)
+            time.sleep(self._delay_s)
+
+        return self._inner.run(command, workspace, egress, limits, late, should_stop, mode)
 
 
 def nobody_protected(_marker: str) -> frozenset[ProcessKey]:

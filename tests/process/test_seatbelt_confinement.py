@@ -17,6 +17,8 @@ import unittest
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 from agents_dispatcher.adapters.system.os_signaller import OsSignaller
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
@@ -42,7 +44,7 @@ from agents_dispatcher.composition.wiring import denied_read_paths
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import LimitKind, Limits, RunId
-from tests.support.confinement_kit import Knobs, real_confinement
+from tests.support.confinement_kit import Knobs, LateWatch, real_confinement
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.narrow import present
 
@@ -144,6 +146,32 @@ class ConfinementCase(HardTimeoutCase):
         return self.confinement(denied=denied, provider=provider).run(
             command, workspace, egress, limits, self.started.append, should_stop, mode
         )
+
+
+class LateWatchTests(ConfinementCase):
+    """The reports of the shim that were already waiting when the watch began are all read."""
+
+    def execute_late(self, delay_s: float, hard_s: float) -> ExecutionOutcome:
+        """Run a worker that ends at once, watched `delay_s` late."""
+        build = self.confinement
+
+        def late(**kwargs: Any) -> LateWatch:
+            return LateWatch(build(**kwargs), delay_s)
+
+        with mock.patch.object(self, "confinement", late):
+            return self.execute("pass", limits=Limits(hard_s=hard_s, memory_bytes=8 * 1024**3))
+
+    def test_an_end_that_is_already_reported_is_seen(self) -> None:
+        """Both reports wait in the pipe: the second is not lost behind the first."""
+        outcome = self.execute_late(1.0, 20.0)
+        self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
+        self.assertIsNone(outcome.limit_hit, msg="and no limit is claimed")
+
+    def test_an_end_reported_before_the_limit_is_judged_wins_over_the_limit(self) -> None:
+        """The supervisor was held up past `hard_s`; the worker had ended long before."""
+        outcome = self.execute_late(2.0, 0.5)
+        self.assertEqual(outcome.exit_status, 0, msg="the status of the worker")
+        self.assertIsNone(outcome.limit_hit, msg="not a time limit")
 
 
 class WriteAndReadTests(ConfinementCase):

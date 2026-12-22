@@ -18,7 +18,7 @@ from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
 from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
 from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
-from agents_dispatcher.application.ports import ProcessSpec
+from agents_dispatcher.application.ports import PipedProcess, ProcessSpec
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.start_times import start_time_of
 
@@ -238,7 +238,7 @@ class SubprocessStarterTests(HardTimeoutCase):
         process = self.starter.start_piped(spec)
         os.close(write_end)
         process.send("hello")
-        self.assertEqual(process.stdout.readline().strip(), "got hello", msg="the text round trip")
+        self.assertEqual(process.stdout.read_line(30.0), "got hello\n", msg="the text round trip")
         self.assertEqual(os.read(read_end, 100), b"through the inherited pipe", msg="the pipe")
         self.assertEqual(process.wait(10.0), 0, msg="the exit status")
         self.assertEqual(process.wait(10.0), 0, msg="a second wait gives the same status")
@@ -249,6 +249,40 @@ class SubprocessStarterTests(HardTimeoutCase):
         )
         self.assertEqual(self.records()[-1]["result"]["output_bytes"], 10, msg="what was read")
         process.stdout.close()
+
+    def piped(self, script: str) -> PipedProcess:
+        """Start `script` with pipes; it is killed and its pipe closed after the test."""
+        process = self.starter.start_piped(ProcessSpec("shim", (sys.executable, "-c", script)))
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait, 10.0)
+        self.addCleanup(process.kill_group)
+        return process
+
+    def test_lines_written_at_once_are_each_offered(self) -> None:
+        """The second line is not hidden behind the first in the reader."""
+        process = self.piped(
+            "import os, time\nos.write(1, b'STARTED 1\\nEXIT 0\\n')\ntime.sleep(300)"
+        )
+        self.assertEqual(process.stdout.read_line(30.0), "STARTED 1\n", msg="the first")
+        self.assertEqual(process.stdout.read_line(30.0), "EXIT 0\n", msg="and the second")
+        self.assertIsNone(process.stdout.read_line(0.0), msg="then nothing yet")
+
+    def test_part_of_a_line_is_never_a_line(self) -> None:
+        """While the child lives it is not offered; at the end of the stream it is dropped."""
+        process = self.piped("import os, time\nos.write(1, b'go\\nEXIT 1')\ntime.sleep(2)")
+        self.assertEqual(process.stdout.read_line(30.0), "go\n", msg="a whole line")
+        self.assertIsNone(process.stdout.read_line(0.1), msg="the rest is not complete")
+        self.assertEqual(process.stdout.read_line(30.0), "", msg="the end, not a status")
+        self.assertEqual(process.stdout.read_line(30.0), "", msg="and it stays the end")
+
+    def test_a_line_that_keeps_growing_does_not_extend_the_wait(self) -> None:
+        """The bound is for the next complete line, however often bytes arrive."""
+        process = self.piped(
+            "import os, time\nfor _ in range(600):\n    os.write(1, b'.')\n    time.sleep(0.05)"
+        )
+        began = time.monotonic()
+        self.assertIsNone(process.stdout.read_line(0.5), msg="no complete line")
+        self.assertLess(time.monotonic() - began, 20.0, msg="long before the 30 s of bytes")
 
     def test_a_piped_process_that_does_not_end_in_time_can_be_killed_as_a_group(self) -> None:
         """`wait` names the timeout; `kill_group` ends it; the end is then recorded once."""
