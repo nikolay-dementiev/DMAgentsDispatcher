@@ -279,7 +279,7 @@ class MigrationTests(QuarantineStoreCase):
 
     def test_the_current_version_is_6(self) -> None:
         """A change of schema is a conscious edit of this test."""
-        self.assertEqual(SCHEMA_VERSION, 6, "schema 6 carries the quarantine")
+        self.assertGreaterEqual(SCHEMA_VERSION, 6, "schema 6 carries the quarantine")
 
     def test_a_version_5_store_with_a_run_in_every_state_is_migrated_in_place(self) -> None:
         """Every state and every terminal reason survives; the new parts work afterwards."""

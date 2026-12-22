@@ -100,7 +100,7 @@ class MigrationTests(MigrationCase):
         """Version row, added columns and relaxed constraints."""
         self.open_store()
         self.assertEqual(
-            self.query(self.path, "SELECT version FROM schema_meta"), [(6,)], msg="version"
+            self.query(self.path, "SELECT version FROM schema_meta"), [(7,)], msg="version"
         )
         columns = {row[1]: row[3] for row in self.query(self.path, "PRAGMA table_info(runs)")}
         for added in (
@@ -151,7 +151,7 @@ class MigrationTests(MigrationCase):
         self.path.unlink()
         self.open_store()
         self.assertEqual(
-            self.query(self.path, "SELECT version FROM schema_meta"), [(6,)], msg="version"
+            self.query(self.path, "SELECT version FROM schema_meta"), [(7,)], msg="version"
         )
         self.assertFalse((self.directory / BACKUP_NAME).exists(), msg="nothing to back up")
 
