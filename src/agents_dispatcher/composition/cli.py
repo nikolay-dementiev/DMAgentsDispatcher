@@ -99,7 +99,7 @@ def main() -> int:
         PackageMetadataVersionSource(),
         services,
         SignalInterrupts(),
-        serve_mcp=lambda: serve_account(services, warnings=warnings, attention=attention),
+        serve_mcp=lambda: serve_account(services, warnings=warnings, attention=attention_over),
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
         log_reading=build_account_log_reading,
@@ -140,17 +140,22 @@ def build_account_services(warnings: WarningSink) -> Services:
     )
 
 
+def _held_under(settings: Settings) -> tuple[HeldRuns, int]:
+    """Return the held runs of the store of `settings`, and how many a reply lists."""
+    runs = SqliteHeldRuns(
+        f"{settings.store_path}/{STORE_FILE}", busy_s=settings.public_attention_busy_s
+    )
+    return runs, settings.public_attention_max_items
+
+
 def build_account_attention() -> AttentionReader:
     """Build the reader of what waits for a person; it loads the settings at each reading."""
+    return ReadAttention(lambda: _held_under(load_account_settings(account_home_dir())))
 
-    def source() -> tuple[HeldRuns, int]:
-        settings = load_account_settings(account_home_dir())
-        runs = SqliteHeldRuns(
-            f"{settings.store_path}/{STORE_FILE}", busy_s=settings.public_attention_busy_s
-        )
-        return runs, settings.public_attention_max_items
 
-    return ReadAttention(source)
+def attention_over(settings: Settings) -> AttentionReader:
+    """Build the reader for a process that keeps one set of settings, such as the server."""
+    return ReadAttention(lambda: _held_under(settings))
 
 
 def build_account_log_reading() -> LogReading:

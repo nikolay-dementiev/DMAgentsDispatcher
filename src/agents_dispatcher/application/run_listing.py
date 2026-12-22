@@ -27,6 +27,7 @@ class ListedRun:
     branch: str | None
     accepted_at: float
     finished_at: float | None
+    caller_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,7 @@ class RunListQuery:
     state: RunState | None = None
     provider: str | None = None
     task_type: str | None = None
+    caller_ref: str | None = None
 
 
 class RunLister(Protocol):
@@ -74,6 +76,7 @@ class ListRuns:
         state: RunState | None = None,
         provider: str | None = None,
         task_type: str | None = None,
+        caller_ref: str | None = None,
         limit: int | None = None,
     ) -> RunListing:
         """Return the newest runs that match; raise `ListLimitError` for a limit out of bounds."""
@@ -81,7 +84,13 @@ class ListRuns:
         if not 1 <= used <= self._max_items:
             message = f"limit must be between 1 and {self._max_items}, got {used}"
             raise ListLimitError(message)
-        query = RunListQuery(limit=used + 1, state=state, provider=provider, task_type=task_type)
+        query = RunListQuery(
+            limit=used + 1,
+            state=state,
+            provider=provider,
+            task_type=task_type,
+            caller_ref=caller_ref,
+        )
         found = self._lister.recent(query)
         shown = tuple(self._bounded(run) for run in found[:used])
         return RunListing(runs=shown, limit=used, truncated=len(found) > used)
@@ -99,6 +108,7 @@ class ListRuns:
             branch=run.branch,
             accepted_at=run.accepted_at,
             finished_at=run.finished_at,
+            caller_ref=run.caller_ref,
         )
 
 
@@ -111,6 +121,7 @@ class RunListingService(Protocol):
         state: RunState | None = None,
         provider: str | None = None,
         task_type: str | None = None,
+        caller_ref: str | None = None,
         limit: int | None = None,
     ) -> RunListing:
         """Return the newest runs that match."""

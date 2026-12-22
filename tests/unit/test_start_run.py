@@ -202,6 +202,12 @@ class StartTests(unittest.TestCase):
         self.assertEqual(accepted.limits, Limits(60.0, 2048), msg="override and default")
         self.assertEqual((accepted.repo, accepted.task), ("/work/example", "fix the bug"), msg="id")
 
+    def test_the_caller_reference_is_accepted_with_the_run(self) -> None:
+        """It is stored with the run, before any supervisor exists."""
+        rig = make_rig(claim_at_sleep=1)
+        rig.start.start(replace(SPEC, caller_ref="job-1"))
+        self.assertEqual(rig.book.accepted[0].caller_ref, "job-1")
+
     def test_the_brief_goes_to_the_launcher_and_the_summary_shows_the_started_run(self) -> None:
         """The launcher gets the full task; the caller gets the run in state STARTING."""
         rig = make_rig(claim_at_sleep=1)

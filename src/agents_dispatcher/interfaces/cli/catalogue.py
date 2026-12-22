@@ -58,6 +58,7 @@ _RUN = {
     "state": "RUNNING",
     "reason": None,
     "branch": None,
+    "caller_ref": "ticket-42",
 }
 _ROUTE = [
     {
@@ -171,7 +172,8 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
             description=(
                 "List the runs this account has started, the newest first, one entry per run. "
                 "Use it to find a run id again. `--state`, `--provider` and `--task` (a task "
-                "type) narrow the list and combine; `--limit` bounds it, by default and at most "
+                "type) narrow the list and combine, as does `--caller-ref`, which matches the "
+                "reference given at the start exactly; `--limit` bounds it, by default and at most "
                 "as the `public` settings say. It only reads the run store at `store.path` "
                 "(`config show` prints it) and creates no store; when that file does not exist "
                 "yet, the list is empty and the exit code is 0."
@@ -197,6 +199,7 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                             "branch": f"agentsd-run-{RUN_ID_SAMPLE}",
                             "accepted_at": "2026-12-02T09:30:00Z",
                             "finished_at": "2026-12-02T09:31:12Z",
+                            "caller_ref": None,
                         }
                     ],
                     "count": 1,

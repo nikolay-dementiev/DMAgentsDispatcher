@@ -43,7 +43,7 @@ from agents_dispatcher.domain.views import (
     stop_disposition,
 )
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 # Columns added after version 1, with the version that added them; an older store gains them by
 # ALTER TABLE. A routing column's default is what a run stored before routing existed was.
 _ADDED_COLUMNS = (
@@ -61,6 +61,7 @@ _ADDED_COLUMNS = (
     ("release_note", "TEXT"),
     ("pending_json", "TEXT"),
     ("path_until", "REAL"),
+    ("caller_ref", "TEXT"),
 )
 _ALTERABLE_VERSIONS = (2, 3, 4, 5, 6)
 BACKUP_SUFFIX = ".v1.bak"
@@ -106,7 +107,8 @@ _RUNS = """CREATE TABLE runs (
         absence_verified_at REAL,
         release_note TEXT,
         pending_json TEXT,
-        path_until REAL
+        path_until REAL,
+        caller_ref TEXT
     )"""
 _MARKS = (
     "CREATE TABLE IF NOT EXISTS provider_marks ("
@@ -163,6 +165,7 @@ class StoredRun:
     absence_verified_at: float | None
     release_note: str | None
     path_until: float | None
+    caller_ref: str | None
 
 
 _COLUMNS = (
@@ -171,9 +174,11 @@ _COLUMNS = (
     " commits_on_branch, worker_exit_status, duration_s, hard_s, memory_bytes,"
     " supervisor_pid, supervisor_start_time, stop_requested_at, stop_reason, report_json,"
     " revision, fault, task_type, mode, provider, model, effort, route_json,"
-    " quarantined_at, released_at, absence_verified_at, release_note, path_until"
+    " quarantined_at, released_at, absence_verified_at, release_note, path_until, caller_ref"
 )
 RUN_SELECT = f"SELECT {_COLUMNS} FROM runs"  # noqa: S608 - constant column list
+# For a reader that does not migrate: a store older than version 7 has no caller reference.
+RUN_SELECT_WITHOUT_CALLER_REF = RUN_SELECT.replace(" caller_ref", " NULL")
 
 
 def stored_run(row: tuple[Any, ...]) -> StoredRun:
@@ -216,6 +221,7 @@ def stored_run(row: tuple[Any, ...]) -> StoredRun:
         absence_verified_at=row[34],
         release_note=row[35],
         path_until=row[36],
+        caller_ref=row[37],
     )
 
 
@@ -306,7 +312,8 @@ class SqliteRunStore:
                 connection.execute(
                     "INSERT INTO runs (run_id, repo, task, branch, state, started_at, hard_s,"
                     " memory_bytes, task_type, mode, provider, model, effort, route_json,"
-                    " revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                    " revision, caller_ref)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
                     (
                         run.run_id.value,
                         run.repo,
@@ -322,6 +329,7 @@ class SqliteRunStore:
                         run.routing.model,
                         run.routing.effort,
                         json.dumps([item.as_dict() for item in run.routing.route]),
+                        run.caller_ref,
                     ),
                 )
             except sqlite3.IntegrityError as error:
@@ -682,6 +690,7 @@ class SqliteRunStore:
             report_json=stored.report_json,
             fault=stored.fault,
             routing=stored.routing,
+            caller_ref=stored.caller_ref,
             quarantine=(
                 QuarantineInfo(since=stored.quarantined_at, survivors=tuple(held))
                 if held is not None and stored.quarantined_at is not None

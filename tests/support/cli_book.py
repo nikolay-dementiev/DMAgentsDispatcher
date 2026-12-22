@@ -337,11 +337,18 @@ class FakeRunListing:
         state: RunState | None = None,
         provider: str | None = None,
         task_type: str | None = None,
+        caller_ref: str | None = None,
         limit: int | None = None,
     ) -> RunListing:
         """Record the question, then raise or answer with the scripted runs."""
         self.asked.append(
-            {"state": state, "provider": provider, "task_type": task_type, "limit": limit}
+            {
+                "state": state,
+                "provider": provider,
+                "task_type": task_type,
+                "caller_ref": caller_ref,
+                "limit": limit,
+            }
         )
         if self.error is not None:
             raise self.error

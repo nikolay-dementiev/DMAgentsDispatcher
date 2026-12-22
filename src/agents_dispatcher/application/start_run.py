@@ -135,7 +135,7 @@ class StartRun:
             routing = RunRouting.from_started(task, decision)
             try:
                 self._store.accept(
-                    AcceptedRun(run_id, spec.repo, spec.task, limits, routing),
+                    AcceptedRun(run_id, spec.repo, spec.task, limits, routing, spec.caller_ref),
                     capacity=self._capacities[routing.provider],
                 )
             except CapacityContendedError as error:
@@ -245,4 +245,5 @@ class StartRun:
             reason=found.terminal_reason,
             branch=found.branch,
             routing=found.routing,
+            caller_ref=found.caller_ref,
         )

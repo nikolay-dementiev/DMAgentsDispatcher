@@ -53,6 +53,7 @@ class ListPayloadTests(unittest.TestCase):
                 "branch": RUN_ID.branch_name,
                 "accepted_at": "2023-11-14T22:13:20Z",
                 "finished_at": "2023-11-14T22:14:32Z",
+                "caller_ref": None,
             },
             msg="a finished run as the object shows it",
         )
@@ -97,7 +98,15 @@ class ListArgumentTests(unittest.TestCase):
         invoke(["list"], book)
         self.assertEqual(
             book.run_listing.asked,
-            [{"state": None, "provider": None, "task_type": None, "limit": None}],
+            [
+                {
+                    "state": None,
+                    "provider": None,
+                    "task_type": None,
+                    "caller_ref": None,
+                    "limit": None,
+                }
+            ],
             msg="an unfiltered question",
         )
 
@@ -120,7 +129,15 @@ class ListArgumentTests(unittest.TestCase):
         )
         self.assertEqual(
             book.run_listing.asked,
-            [{"state": RunState.TERMINAL, "provider": "openai", "task_type": "review", "limit": 5}],
+            [
+                {
+                    "state": RunState.TERMINAL,
+                    "provider": "openai",
+                    "task_type": "review",
+                    "caller_ref": None,
+                    "limit": 5,
+                }
+            ],
             msg="the filters and the limit",
         )
 

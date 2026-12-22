@@ -84,18 +84,19 @@ A run is started in the background and followed by its run id:
 
 ```
 agentsd start  --repo <path> --task "<text>" [--task-type <name>] [--provider <id>]
-               [--hard-s <seconds>] [--memory-bytes <bytes>]
+               [--caller-ref <text>] [--hard-s <seconds>] [--memory-bytes <bytes>]
 agentsd status <run id>
 agentsd wait   <run id> [--timeout-s <seconds>]
 agentsd stop   <run id> --reason "<text>"
 agentsd report <run id>
-agentsd list   [--state <state>] [--provider <id>] [--task <task type>] [--limit <n>]
+agentsd list   [--state <state>] [--provider <id>] [--task <task type>]
+               [--caller-ref <text>] [--limit <n>]
 agentsd log [--run <run id>] [--since <time>] [--until <time>] [--component <name>] [--limit <n>]
 agentsd config init
 agentsd config show [--effective] [--explain]
 agentsd quarantine resolve <run id> [--release --confirm <run id>]
 agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <id>]
-               [--hard-s <seconds>] [--memory-bytes <bytes>]
+               [--caller-ref <text>] [--hard-s <seconds>] [--memory-bytes <bytes>]
 ```
 
 - `start` launches a detached supervisor and returns at once with
@@ -106,7 +107,7 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
 - `stop` asks the supervisor to end the run and prints a receipt. The run then ends as STOPPED.
 - `report` prints the stored JSON report of a finished run; an unfinished run exits with 3.
 - `list` prints the runs of the account, the newest first, so a run id that was lost can be found
-  again. `--state`, `--provider` and `--task` (a task type) narrow it and combine; `--limit` is
+  again. `--state`, `--provider`, `--task` (a task type) and `--caller-ref` narrow it and combine; `--limit` is
   `public.list_default_items` (20) when absent and at most `public.list_max_items` (200).
   `truncated` in the object says that older runs exist. It only reads the store: it creates no
   store and works on an account that has never run anything; like every command it writes its
@@ -137,6 +138,12 @@ agentsd run    --repo <path> --task "<text>" [--task-type <name>] [--provider <i
 - `config show` prints the settings the account's own file sets; `--effective` prints every
   setting, and `--explain` names the source of each value, `default` or `user`. It reads no
   store and never prints a credential.
+- `--caller-ref` (on `start` and `run`; the member `caller_ref` of `route` and `start` over MCP)
+  is your own reference for a run, for example a ticket or job id: 1 to 128 ASCII letters,
+  digits and `. _ : / # @ + = -`; anything else is refused. It is not unique and nothing is
+  deduplicated by it. `status`, `wait` and `list` show it as `caller_ref` (`null` when none was
+  given), and `list --caller-ref` matches it exactly. The stored report and the work log do not
+  carry it. Do not put a secret in it: it is kept in the run store and printed.
 - `quarantine resolve` looks again at a run that is held back for leftover processes (see
   Quarantine below).
 - `run` is `start` followed by `wait`: it prints exactly what `report` prints for that run.
@@ -391,7 +398,7 @@ descriptor 1, a child process included, is sent to standard error instead.
 
 | Tool | Does | Inputs |
 |---|---|---|
-| `route` | submit a task; the provider chain chooses the worker | `repo`, `task`, optional `task_type`, `hard_s`, `memory_bytes` |
+| `route` | submit a task; the provider chain chooses the worker | `repo`, `task`, optional `task_type`, `caller_ref`, `hard_s`, `memory_bytes` |
 | `start` | submit a task to one provider, with no fallback | the same, and `provider` |
 | `status` | show a run | `run_id` |
 | `wait` | wait for a run, at most `timeout_s` (default and maximum `mcp.wait_max_s`) | `run_id`, optional `timeout_s` |

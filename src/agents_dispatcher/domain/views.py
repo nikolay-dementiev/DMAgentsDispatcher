@@ -140,6 +140,7 @@ class RunSummary:
     reason: TerminalReason | None
     branch: str | None
     routing: RunRouting
+    caller_ref: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         """Return the summary as plain values in contract order."""
@@ -152,6 +153,7 @@ class RunSummary:
             "state": self.state.name,
             "reason": self.reason.name if self.reason else None,
             "branch": self.branch,
+            "caller_ref": self.caller_ref,
         }
 
 

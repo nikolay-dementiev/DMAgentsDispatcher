@@ -1,7 +1,7 @@
 """The `ListRuns` use case: defaults, bounds, truncation and the bound on the task text."""
 
 import unittest
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from agents_dispatcher.application.run_listing import ListedRun, ListRuns, RunListQuery
 from agents_dispatcher.domain.routing import TaskMode
@@ -83,6 +83,13 @@ class ListRunsTests(unittest.TestCase):
             (RunState.TERMINAL, "openai", "review"),
             msg="the filters",
         )
+
+    def test_the_caller_reference_filters_and_stays_on_the_listed_run(self) -> None:
+        """The filter reaches the lister and the bounded row keeps the member."""
+        spy = SpyLister((replace(listed(1), caller_ref="job-1"),))
+        listing = make(spy).recent(caller_ref="job-1")
+        self.assertEqual(spy.asked[0].caller_ref, "job-1", msg="the filter")
+        self.assertEqual(listing.runs[0].caller_ref, "job-1", msg="kept on the row")
 
     def test_a_limit_below_one_or_above_the_maximum_is_refused_before_any_read(self) -> None:
         """The bounds are the settings'."""

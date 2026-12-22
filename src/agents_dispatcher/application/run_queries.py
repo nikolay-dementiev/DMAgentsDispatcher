@@ -71,6 +71,7 @@ class RunStatus:
                 reason=snapshot.terminal_reason,
                 branch=snapshot.branch,
                 routing=snapshot.routing,
+                caller_ref=snapshot.caller_ref,
             ),
             revision=snapshot.revision,
             owner_alive=self._owner.owner_alive(snapshot.run_id),

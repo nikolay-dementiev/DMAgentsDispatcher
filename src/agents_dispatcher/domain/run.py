@@ -108,6 +108,26 @@ class Limits:
             raise ValueError(message)
 
 
+CALLER_REF_PATTERN = "[A-Za-z0-9._:/#@+=-]{1,128}"
+_CALLER_REF = re.compile(CALLER_REF_PATTERN)
+
+
+def validate_caller_ref(text: str) -> str:
+    """Return `text` when it can serve as a caller reference; else raise `ValueError`.
+
+    The set is plain ASCII, so that an exact match needs no normalization and the text is safe on
+    a terminal. A set can be widened later and never narrowed. The refused text is not repeated:
+    it is foreign, of any length and possibly unprintable.
+    """
+    if _CALLER_REF.fullmatch(text) is None:
+        message = (
+            "caller reference is not valid: use 1 to 128 ASCII letters, digits "
+            "and these characters . _ : / # @ + = -"
+        )
+        raise ValueError(message)
+    return text
+
+
 @dataclass(frozen=True)
 class TaskSpec:
     """What the caller asked for: a repository, a task and optional per-run overrides."""
@@ -118,6 +138,7 @@ class TaskSpec:
     memory_bytes: int | None = None
     task_type: str | None = None
     provider: str | None = None
+    caller_ref: str | None = None
 
     def __post_init__(self) -> None:
         """Refuse blank text, bad names and non-positive overrides before anything starts."""
@@ -125,6 +146,8 @@ class TaskSpec:
             validate_name(self.task_type, "task type")
         if self.provider is not None:
             validate_name(self.provider, "provider id")
+        if self.caller_ref is not None:
+            validate_caller_ref(self.caller_ref)
         if not self.repo.strip():
             message = "repo must not be blank"
             raise ValueError(message)

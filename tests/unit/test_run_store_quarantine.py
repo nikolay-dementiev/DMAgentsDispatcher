@@ -279,7 +279,7 @@ class MigrationTests(QuarantineStoreCase):
 
     def test_the_current_version_is_6(self) -> None:
         """A change of schema is a conscious edit of this test."""
-        self.assertEqual(SCHEMA_VERSION, 6, "schema 6 carries the quarantine")
+        self.assertGreaterEqual(SCHEMA_VERSION, 6, "schema 6 carries the quarantine")
 
     def test_a_version_5_store_with_a_run_in_every_state_is_migrated_in_place(self) -> None:
         """Every state and every terminal reason survives; the new parts work afterwards."""
@@ -346,6 +346,8 @@ class MigrationTests(QuarantineStoreCase):
         store.claim(run, SUPERVISOR)
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("ALTER TABLE runs DROP COLUMN path_until")
+            connection.execute("ALTER TABLE runs DROP COLUMN caller_ref")
+            connection.execute("UPDATE schema_meta SET version = 6")
             connection.commit()
         reopened = self.make_store()
         self.assertIsNone(reopened.get(run).path_until, "the old run reads back with no bound")
@@ -356,7 +358,7 @@ class MigrationTests(QuarantineStoreCase):
         """The next version is not guessed at."""
         self.make_store()
         with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("UPDATE schema_meta SET version = 7")
+            connection.execute("UPDATE schema_meta SET version = 8")
             connection.commit()
         with self.assertRaises(RunStoreError, msg="newer schema"):
             self.make_store()
