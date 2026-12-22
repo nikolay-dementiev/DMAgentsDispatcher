@@ -146,7 +146,9 @@ class BoundedWarningTests(unittest.TestCase):
         told = quarantine_answer(resolution).warnings
         self.assertEqual(len(told), 21, msg="twenty and the count")
         self.assertEqual(
-            told[-1].message, "30 more QUARANTINE_FOLLOW_UP warnings are left out", msg="count"
+            told[-1].message,
+            "30 more QUARANTINE_FOLLOW_UP warnings are left out; standard error has them all",
+            msg="count",
         )
         self.assertLessEqual(len(told[0].message.encode()), 1024, msg="each bounded")
 
