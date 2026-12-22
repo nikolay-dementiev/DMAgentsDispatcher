@@ -4,6 +4,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from agents_dispatcher.adapters.system.os_disk_walk import OsDiskWalk
 from agents_dispatcher.adapters.system.os_signaller import OsSignaller
@@ -59,17 +60,21 @@ class Knobs:
     walk_settings: WalkSettings = FAST_WALK
 
 
+# The shim looks for the end of the worker every 0.1 s and then writes one line.
+REPORT_WRITTEN_S = 0.5
+
+
 class LateWatch:
     """A confinement whose supervisor reaches its watch loop late, as on a busy machine.
 
-    The delay sits in `on_started`, which runs after the shim is started and before its reports
-    are read: a fast worker has been reported as started and as ended by then.
+    `lateness` sits in `on_started`, which runs after the shim is started and before its reports
+    are read, and returns when the watch may begin.
     """
 
-    def __init__(self, inner: Confinement, delay_s: float) -> None:
+    def __init__(self, inner: Confinement, lateness: Callable[[ProcessIdentity], None]) -> None:
         """Wrap a confinement."""
         self._inner = inner
-        self._delay_s = delay_s
+        self._lateness = lateness
 
     def run(  # noqa: PLR0913, PLR0917 - the port signature
         self,
@@ -81,13 +86,30 @@ class LateWatch:
         should_stop: Callable[[], bool],
         mode: TaskMode,
     ) -> ExecutionOutcome:
-        """Run as `inner` does, with the watch starting `delay_s` late."""
+        """Run as `inner` does, with the watch starting late."""
 
         def late(identity: ProcessIdentity) -> None:
             on_started(identity)
-            time.sleep(self._delay_s)
+            self._lateness(identity)
 
         return self._inner.run(command, workspace, egress, limits, late, should_stop, mode)
+
+
+def until_the_worker_has_ended(
+    table: LibprocProcessTable, last_act: Path, bound_s: float = 60.0
+) -> Callable[[ProcessIdentity], None]:
+    """Hold the watch until the worker has written `last_act` and only the shim is left."""
+
+    def hold(identity: ProcessIdentity) -> None:
+        deadline = time.monotonic() + bound_s
+        while not (last_act.exists() and table.group_members(identity.pgid) == [identity.pgid]):
+            if time.monotonic() > deadline:
+                message = f"the worker did not end within {bound_s} s"
+                raise AssertionError(message)
+            time.sleep(0.02)
+        time.sleep(REPORT_WRITTEN_S)
+
+    return hold
 
 
 def nobody_protected(_marker: str) -> frozenset[ProcessKey]:

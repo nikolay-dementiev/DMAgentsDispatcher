@@ -99,6 +99,7 @@ class BackgroundCase(skeleton.SkeletonCase):
             "done\n"
             "printf '%s\\n' x > done.txt\n" + skeleton.success_json("held and done")
         )
+        self.addCleanup(self.release)  # a failed test must not leave the worker polling
 
     def release(self) -> None:
         """Let the held worker end."""

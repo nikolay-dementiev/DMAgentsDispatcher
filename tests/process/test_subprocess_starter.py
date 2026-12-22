@@ -263,6 +263,12 @@ class SubprocessStarterTests(HardTimeoutCase):
                 process.kill_group()
 
         self.addCleanup(stop)
+
+        def close_input() -> None:
+            with contextlib.suppress(ValueError):  # the test has sent and closed it already
+                process.send("")
+
+        self.addCleanup(close_input)
         return process
 
     def test_lines_written_at_once_are_each_offered(self) -> None:
@@ -276,9 +282,10 @@ class SubprocessStarterTests(HardTimeoutCase):
 
     def test_part_of_a_line_is_never_a_line(self) -> None:
         """While the child lives it is not offered; at the end of the stream it is dropped."""
-        process = self.piped("import os, time\nos.write(1, b'go\\nEXIT 1')\ntime.sleep(2)")
+        process = self.piped("import os, time\nos.write(1, b'go\\nEXIT 1')\nos.read(0, 1)")
         self.assertEqual(process.stdout.read_line(30.0), "go\n", msg="a whole line")
         self.assertIsNone(process.stdout.read_line(0.1), msg="the rest is not complete")
+        process.send("")  # releases the child
         self.assertEqual(process.stdout.read_line(30.0), "", msg="the end, not a status")
         self.assertEqual(process.stdout.read_line(30.0), "", msg="and it stays the end")
 

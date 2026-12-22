@@ -6,6 +6,7 @@ scrubbed captures in `tests/fixtures`); the file system judges the confinement, 
 
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -58,7 +59,7 @@ class ConfinedInspectionTests(HardTimeoutCase):
             kill_wait_s=1.0,
         )
         return ConfinedLoginInspector(
-            confinement=LateWatch(confinement, watch_late_s),
+            confinement=LateWatch(confinement, lambda _identity: time.sleep(watch_late_s)),
             ids=UuidRunIds(),
             scratch_root=str(self.scratch),
             limits=limits,
