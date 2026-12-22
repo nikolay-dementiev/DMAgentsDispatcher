@@ -1,8 +1,10 @@
 """Tests of the resolution of a quarantined run: re-check, settle, release and verify."""
 
+import json
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from agents_dispatcher.adapters.system.json_report import JsonReportAmender, report_text
 from agents_dispatcher.application.errors import (
     DecisionLogError,
     QuarantineStateError,
@@ -10,7 +12,7 @@ from agents_dispatcher.application.errors import (
     UnknownRunError,
     WorkspaceError,
 )
-from agents_dispatcher.application.ports import AbsenceResult, HeldRun
+from agents_dispatcher.application.ports import AbsenceResult, HeldRun, ReportAmender
 from agents_dispatcher.application.quarantine_resolution import (
     Resolution,
     ResolutionOutcome,
@@ -18,6 +20,7 @@ from agents_dispatcher.application.quarantine_resolution import (
 )
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunState, Survivor, TerminalReason
+from tests.support.cli_book import make_report
 from tests.support.quarantine_spies import (
     ALIVE,
     GONE,
@@ -49,7 +52,7 @@ class Rig:
     warnings: list[str]
 
 
-def make_rig(run: HeldRun | None = None) -> Rig:
+def make_rig(run: HeldRun | None = None, amender: ReportAmender | None = None) -> Rig:
     """Build the use case over spies holding the default quarantined write run."""
     journal = Journal()
     ledger = SpyLedger(journal)
@@ -63,7 +66,7 @@ def make_rig(run: HeldRun | None = None) -> Rig:
         ledger=ledger,
         look=look,
         workspace=kept,
-        amender=SpyAmender(),
+        amender=amender or SpyAmender(),
         events=events,
         epoch_s=lambda: VERIFIED_AT,
         stamp=lambda _epoch: STAMP,
@@ -187,6 +190,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(released_at, VERIFIED_AT, msg="time of the release")
         self.assertEqual(rig.journal.events, ["ledger.release"], msg="nothing else happened")
         self.assertTrue(record.report_json.endswith("resolved=False"), msg="the problem stays open")
+
+    def test_the_report_of_a_released_run_says_failed_like_its_record(self) -> None:
+        """A worker that had succeeded is not reported as completed after a release."""
+        rig = make_rig(amender=JsonReportAmender())
+        report = report_text(make_report(TerminalReason.COMPLETED))
+        rig.ledger.kept[RUN_ID] = replace(KEPT, report_json=report)
+        rig.use_case.release(RUN_ID, confirm=RUN_ID.value)
+        record, _, _ = rig.ledger.released[0]
+        self.assertEqual(json.loads(record.report_json)["terminal_reason"], "FAILED")
 
     def test_the_release_is_written_to_the_log_with_the_run_and_the_time(self) -> None:
         """The owner can find out later who let the run go."""
