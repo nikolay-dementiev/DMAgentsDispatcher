@@ -222,7 +222,7 @@ class ReadmeTests(unittest.TestCase):
             "the last one wins",
             "not a parsing contract",
             "`agentsd help`",
-            "an `error` member",
+            "`result` holds either `success`",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
@@ -241,12 +241,11 @@ class ReadmeTests(unittest.TestCase):
         """The extra member, its commands and which failures have none, for both front ends."""
         for phrase in (
             "When `start` or `run` fails after the run was recorded",
-            "a `run_id` member beside `error`",
+            "the error has a `run_id` member",
             "`agentsd status <run id>` shows that run",
-            "also carries `run_id`",
             "A failure that recorded no run",
             "the line on standard error names the commands",
-            "A `route` or `start` call that fails after its run was recorded carries `run_id`",
+            "call that fails after its run was recorded has `run_id` in the error",
             "whether that call succeeded or failed",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
@@ -259,7 +258,7 @@ class ReadmeTests(unittest.TestCase):
             "`MCP_UNAVAILABLE`",
             "`INTERRUPTED`",
             "`NO_STORED_REPORT`",
-            "prints the same failure object",
+            "The command line answers with the same object",
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
