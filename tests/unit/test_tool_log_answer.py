@@ -147,7 +147,8 @@ class LogToolOverFilesTests(unittest.TestCase):
         self.assertEqual(len(outcome.payload["attention"]), 20, "a full list")  # type: ignore[arg-type]
         self.assertGreater(len(outcome.payload["warnings"]), 60, "full warnings")  # type: ignore[arg-type]
         frame = encode_frame(_result_for(1, outcome))
-        self.assertLessEqual(len(frame), SETTINGS.mcp.frame_out_bytes, "it fits the frame")
+        floor = 12 * SETTINGS.mcp.log_answer_bytes + 256 * 1024  # the smallest frame allowed
+        self.assertLessEqual(len(frame), floor, "it fits the smallest frame")
 
     def test_going_back_with_until_reaches_every_older_record_once(self) -> None:
         """Each call returns the newest page; `until` at the oldest time received moves back."""
