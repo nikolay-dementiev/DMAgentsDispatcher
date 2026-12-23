@@ -119,14 +119,17 @@ def sighting_due(last: Sighting | None, now: Sighting, interval_s: float) -> boo
 
 
 def verified_age(since: float, seen: Sequence[Sighting]) -> float | None:
-    """Return the age of what ended at wall time `since`; None when no sighting precedes it.
+    """Return the age of what ended at wall time `since`; None when there is no sighting at all.
 
     `seen` is in the order of writing. The age counts from the last one not later than the end.
+    Every end writes its own sighting, so when there is none the end is older than the table, and
+    the age counts from the first one.
     """
-    before = [index for index, sighting in enumerate(seen) if sighting.wall_s <= since]
-    if not before:
+    if not seen:
         return None
-    return sum((gap_s(*pair) for pair in pairwise(seen[before[-1] :])), 0.0)
+    before = [index for index, sighting in enumerate(seen) if sighting.wall_s <= since]
+    start = before[-1] if before else 0
+    return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
 
 
 def only_copy(facts: RunFacts) -> bool:
