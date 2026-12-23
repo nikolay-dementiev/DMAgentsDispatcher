@@ -239,6 +239,13 @@ class SeenStateTests(unittest.TestCase):
         )
         self.assertTrue(held.exists(), msg="named but not removed")
 
+    def test_the_log_folder_itself_stays_also_inside_a_folder_named_runs(self) -> None:
+        """Only the folder of a run goes with its last file."""
+        folder = self.folder / "runs" / "logs"
+        make(folder / "agentsd-2026-10-01.log", OLD)
+        apply_retention(str(folder), lambda _states: lambda _state: True)
+        self.assertTrue(folder.is_dir(), msg="kept")
+
     def test_a_file_that_changed_after_it_was_looked_at_stays(self) -> None:
         """Written again between the decision and the removal."""
         path = make(self.folder / "agentsd-2026-10-01.log", OLD)
