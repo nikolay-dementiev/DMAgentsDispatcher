@@ -5,6 +5,7 @@ runs, so an account that starts runs through only one of them still has its log 
 """
 
 import time
+from collections.abc import Callable
 
 from agents_dispatcher.adapters.system.decision_log import RecordWriter, write_record
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
@@ -12,6 +13,7 @@ from agents_dispatcher.adapters.system.work_log_maintenance import run_retention
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.composition.account_store import open_account_store
+from agents_dispatcher.domain.retention import judge_file
 
 
 def runs_to_keep(settings: Settings) -> frozenset[str] | None:
@@ -27,6 +29,16 @@ def runs_to_keep(settings: Settings) -> frozenset[str] | None:
     except (RunStoreError, OSError):
         return None
     return frozenset(unfinished | awaiting)
+
+
+def log_expiry(settings: Settings) -> Callable[[float], bool]:
+    """Return the decision for a log file; without the sightings no file is old enough."""
+    try:
+        seen = open_account_store(settings).sightings()
+    except (RunStoreError, OSError):
+        return lambda _: False
+    now = time.time()
+    return lambda written_at: judge_file(written_at, settings.retention_log_s, seen, now).removable
 
 
 def apply_account_retention(settings: Settings, log: RecordWriter) -> None:
@@ -48,8 +60,7 @@ def apply_account_retention(settings: Settings, log: RecordWriter) -> None:
         )
     run_retention(
         settings.logging_directory,
-        settings.retention_log_s,
-        time.time(),
+        log_expiry(settings),
         log,
         runs_to_keep(settings),
     )

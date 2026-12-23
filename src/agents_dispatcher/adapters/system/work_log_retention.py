@@ -11,6 +11,7 @@ import errno
 import os
 import re
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,11 +30,10 @@ class RetentionReport:
 
 def apply_retention(
     directory: str,
-    now_s: float,
-    retention_s: float,
+    expired: Callable[[float], bool],
     kept_runs: frozenset[str] | None = frozenset(),
 ) -> RetentionReport:
-    """Remove the work-log files below `directory` that are older than `retention_s`.
+    """Remove the work-log files below `directory` whose last change `expired` says is too old.
 
     The folder of a run named in `kept_runs` (a run that is not over, or is in quarantine) is
     never touched: its log is what a later cleanup reads. `None` means the kept runs could not be
@@ -44,9 +44,9 @@ def apply_retention(
     for entry in _entries(Path(directory), failed):
         if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
             if kept_runs is not None:
-                _run_folders(Path(entry.path), now_s, retention_s, kept_runs, removed, failed)
+                _run_folders(Path(entry.path), expired, kept_runs, removed, failed)
         elif DAILY_NAME.fullmatch(entry.name):
-            _remove_if_old(entry, now_s, retention_s, removed, failed)
+            _remove_if_old(entry, expired, removed, failed)
     return RetentionReport(tuple(removed), tuple(failed))
 
 
@@ -62,10 +62,9 @@ def _entries(folder: Path, failed: list[tuple[Path, str]]) -> list[os.DirEntry[s
         return []
 
 
-def _run_folders(  # noqa: PLR0913, PLR0917 - the folder, the clock, the bound, what is kept, two reports
+def _run_folders(
     runs: Path,
-    now_s: float,
-    retention_s: float,
+    expired: Callable[[float], bool],
     kept_runs: frozenset[str],
     removed: list[Path],
     failed: list[tuple[Path, str]],
@@ -77,15 +76,14 @@ def _run_folders(  # noqa: PLR0913, PLR0917 - the folder, the clock, the bound, 
         before = len(removed)
         for entry in _entries(Path(folder.path), failed):
             if RUN_NAME.fullmatch(entry.name):
-                _remove_if_old(entry, now_s, retention_s, removed, failed)
+                _remove_if_old(entry, expired, removed, failed)
         if len(removed) > before:
             _remove_if_empty(Path(folder.path), failed)
 
 
 def _remove_if_old(
     entry: os.DirEntry[str],
-    now_s: float,
-    retention_s: float,
+    expired: Callable[[float], bool],
     removed: list[Path],
     failed: list[tuple[Path, str]],
 ) -> None:
@@ -93,7 +91,7 @@ def _remove_if_old(
     path = Path(entry.path)
     try:
         status = entry.stat(follow_symlinks=False)
-        if not stat.S_ISREG(status.st_mode) or now_s - status.st_mtime <= retention_s:
+        if not stat.S_ISREG(status.st_mode) or not expired(status.st_mtime):
             return
         path.unlink()
     except FileNotFoundError:
