@@ -76,7 +76,6 @@ class VerifiedAgeTests(unittest.TestCase):
         later = Sighting(END + DAY, "one", 100.0 + 3600)
         older = Sighting(END - DAY, "one", 50.0)
         self.assertEqual(verified_age(end, [older, forced, later]), 3600.0, msg="real time only")
-        self.assertIsNone(verified_age(end, [older, later]), msg="no row before the end: kept")
 
     def test_after_a_reboot_with_a_right_clock(self) -> None:
         """The wall difference counts up to a day; the uptime counts when it is longer."""
@@ -108,9 +107,16 @@ class VerifiedAgeTests(unittest.TestCase):
         rows = [seen_at(-2 * DAY, 0), seen_at(-10, 2 * DAY), seen_at(100, 2 * DAY + 110)]
         self.assertEqual(self.age(*rows), 110.0, msg="from the row just before the end")
 
-    def test_an_end_before_the_first_row_has_no_age(self) -> None:
-        """A run older than the table of sightings."""
-        self.assertIsNone(self.age(seen_at(DAY, 10), seen_at(2 * DAY, 20)), msg="kept")
+    def test_a_run_that_ended_before_the_first_row_counts_from_it(self) -> None:
+        """Older than the table of sightings: it goes, but not before its time from that row."""
+        rows = (seen_at(30 * DAY, 10), seen_at(37 * DAY, 10 + 7 * DAY))
+        self.assertEqual(self.age(*rows), 7 * DAY, msg="from the first row, not from the end")
+        self.assertEqual(self.age(rows[0]), 0.0, msg="nothing has passed since it")
+
+    def test_a_first_row_whose_wall_clock_was_a_year_ahead(self) -> None:
+        """The wall time of that row plays no part in one boot."""
+        rows = (seen_at(365 * DAY, 10), seen_at(2 * DAY, 10 + DAY))
+        self.assertEqual(self.age(*rows), DAY, msg="what the continuous clock says")
 
     def test_an_end_in_the_future_has_age_zero(self) -> None:
         """It lies after the newest row."""
