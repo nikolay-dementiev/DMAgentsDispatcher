@@ -105,8 +105,12 @@ def gap_s(earlier: Sighting, later: Sighting) -> float:
 
 
 def sighting_due(last: Sighting | None, now: Sighting, interval_s: float) -> bool:
-    """Say whether `now` is to be written: an interval has passed, or the clock was set."""
-    if last is None or gap_s(last, now) >= interval_s:
+    """Say whether `now` is to be written: an interval has passed, or the clock was set.
+
+    Any step back is recorded: an end stamped before the last row would otherwise be counted from
+    an older one.
+    """
+    if last is None or now.wall_s < last.wall_s or gap_s(last, now) >= interval_s:
         return True
     if last.boot_id is None or last.boot_id != now.boot_id:
         return False
