@@ -132,6 +132,32 @@ def verified_age(since: float, seen: Sequence[Sighting]) -> float | None:
     return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
 
 
+def written_age(written_at: float, seen: Sequence[Sighting]) -> float | None:
+    """Return the age of a file last written at wall time `written_at`; None without a sighting.
+
+    A file writes no sighting of its own, so its age counts from the first one after the last row
+    that is older than the file: never more than what has passed since it was written.
+    """
+    if not seen:
+        return None
+    older = [index for index, sighting in enumerate(seen) if sighting.wall_s < written_at]
+    start = older[-1] + 1 if older else 0
+    return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
+
+
+def judge_file(written_at: float, needed: float, seen: Sequence[Sighting], now: float) -> Verdict:
+    """Return whether a file may be removed: old enough by the wall clock and by verified time."""
+    if written_at > now:
+        return Verdict(removable=False, because=Because.END_IN_FUTURE)
+    age = written_age(written_at, seen)
+    if age is None:
+        return Verdict(removable=False, because=Because.NO_AGE)
+    missing = max(needed - age, needed - (now - written_at))
+    if missing > 0:
+        return Verdict(removable=False, because=Because.NOT_YET, not_before=now + missing)
+    return Verdict(removable=True, because=Because.EXPIRED)
+
+
 def only_copy(facts: RunFacts) -> bool:
     """Say whether the folder may hold work that exists nowhere else; doubt says it does."""
     return (
