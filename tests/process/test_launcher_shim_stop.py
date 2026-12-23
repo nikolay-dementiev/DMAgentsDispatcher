@@ -1,11 +1,10 @@
 """The shim's stop keeps its time bound when `ps` is silent or cannot be started.
 
 `_stop_group` is called here in-process with its signals recorded instead of sent; the fake `ps`
-is a real child process.
+is a real child process that never prints.
 """
 
 import signal
-import sys
 import tempfile
 import time
 import unittest
@@ -13,12 +12,22 @@ from pathlib import Path
 from unittest import mock
 
 from agents_dispatcher.adapters.system import launcher_shim
+from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.hard_timeout import HardTimeoutCase
 
 GRACE_S = 0.5
 SLOW_S = 30
 MARGIN_S = 3.0  # far below SLOW_S, far above what a loaded machine needs to start a process
 GROUP = 4_000_000  # never signalled: killpg is replaced
+PS_SOURCE = SourceRef(
+    kind="spec_excerpt",
+    cli_name="ps",
+    cli_version="27.2.1",  # the macOS release whose manual this is
+    excerpt=(
+        "-o      Display information associated with the space or comma separated "
+        "list of keywords specified."
+    ),
+)
 
 
 class _EndedWorker:
@@ -57,12 +66,9 @@ class ShimStopTests(HardTimeoutCase):
         """The look that never answers counts as "someone is still there"."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        fake = Path(folder.name) / "ps"
-        fake.write_text(
-            f"#!{sys.executable}\nimport time\ntime.sleep({SLOW_S})\n", encoding="utf-8"
-        )
-        fake.chmod(0o700)
-        sent, reports, began = self.stop_with(str(fake))
+        fake = FakeExecutable("ps", f"exec /bin/sleep {SLOW_S}\n", PS_SOURCE)
+        fake_path = fake.write_to(Path(folder.name))
+        sent, reports, began = self.stop_with(str(fake_path))
         self.assert_killed_in_time(sent, began)
         looks = [line.split() for line in reports if line.startswith("PS ")]
         self.assertEqual([look[2] for look in looks], ["-9"] * len(looks), msg="each was killed")
