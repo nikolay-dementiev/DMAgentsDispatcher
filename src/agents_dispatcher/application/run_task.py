@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from agents_dispatcher.application.cleanup_notes import unreadable_notes
+from agents_dispatcher.application.cleanup_notes import told, unreadable_notes
 from agents_dispatcher.application.errors import (
     DecisionLogError,
     LaunchError,
@@ -129,10 +129,14 @@ def _launch_not_made() -> ExecutionOutcome:
     return ExecutionOutcome(exit_status=None, stdout="")
 
 
-def _result_note(delivery: _Delivery, *, held: bool, read_only: bool) -> tuple[str, ...]:
+def _result_note(
+    delivery: _Delivery, outcome: ExecutionOutcome, *, held: bool, read_only: bool
+) -> tuple[str, ...]:
     """Return the one sentence that says what became of the result, when a branch does not."""
-    if held:
+    if held and outcome.unresolved:
         return ("result not sealed: a worker process is still alive",)
+    if held:
+        return ("result not sealed: the run could not be shown empty",)
     if read_only:
         return ("read task: no result branch",)
     if delivery.failure is not None:
@@ -231,6 +235,10 @@ class RunTask:
                     )
                     cleanup.keep_sandbox = False
                     return report
+                except Exception as error:  # noqa: BLE001 - nothing of a worker exists yet
+                    job = _Job(spec, run_id, prepared, limits, "unknown", routing)
+                    cause = f"the version of the worker could not be read: {told(error)}"
+                    return self._never_started(job, cleanup, cause)
                 job = _Job(spec, run_id, prepared, limits, cli_version, routing)
                 try:
                     self._store.record_workspace(
@@ -290,15 +298,23 @@ class RunTask:
     def _ended_before_launch(self, job: "_Job") -> RunReport | None:
         """End the run when something rules out the worker: a stop, the log, the account look."""
         run_id = job.run_id
-        if self._stops.stop_requested(run_id):
+        try:
+            stop = self._stops.stop_requested(run_id)
+        except RunStoreError as error:  # a stop may be waiting: nothing is started
+            return self._launch_refused(job, f"a stop request could not be read: {error}")
+        if stop:
             return self._stopped_early(job)
         unwritable = self._log_guard.unavailable(run_id)
         if unwritable is not None:
             return self._launch_refused(
                 job, unwritable, TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
             )
+        return self._refused_by_account(job)
+
+    def _refused_by_account(self, job: "_Job") -> RunReport | None:
+        """End the run when the look at the account before the launch rules it out."""
         try:
-            refusal = self._watch.before_launch(run_id, job.routing)
+            refusal = self._watch.before_launch(job.run_id, job.routing)
         except (DecisionLogError, WorkLogError) as error:
             return self._launch_refused(
                 job, str(error), TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
@@ -369,7 +385,7 @@ class RunTask:
             result_text=result_text,
             notes=(
                 *self._notes(prepared, launch_error),
-                *_result_note(delivery, held=held, read_only=read_only),
+                *_result_note(delivery, outcome, held=held, read_only=read_only),
                 *self._end_notes(job, outcome),
                 *_outcome_notes(outcome),
                 *job.faults,
@@ -412,7 +428,7 @@ class RunTask:
         try:
             return self._worker.parse(outcome)
         except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
-            job.faults.append(f"the output of the worker could not be read: {error!r}")
+            job.faults.append(f"the output of the worker could not be read: {told(error)}")
             return None
 
     def _mark(self, job: "_Job", state: RunState) -> None:
@@ -477,6 +493,8 @@ class RunTask:
             notes=(
                 *job.prepared.notes,
                 f"{prefix}{reason}",
+                *(f"proxy: {fault}" for fault in self._egress.faults()),
+                *job.faults,
             ),
             routing=job.routing,
         )
@@ -488,7 +506,7 @@ class RunTask:
 
     def _stopped_early(self, job: "_Job") -> RunReport:
         """End a run that was asked to stop before its worker started: nothing to seal."""
-        self._store.set_state(job.run_id, RunState.STOPPING)
+        self._mark(job, RunState.STOPPING)
         report = RunReport(
             run_id=job.run_id,
             state=RunState.TERMINAL,
@@ -510,6 +528,7 @@ class RunTask:
                 *job.prepared.notes,
                 "stopped before the worker started",
                 *self._stop_notes(job.run_id),
+                *job.faults,
             ),
             routing=job.routing,
         )
@@ -531,7 +550,10 @@ class RunTask:
 
     def _stop_notes(self, run_id: RunId) -> tuple[str, ...]:
         """Return the note that says why the run was stopped, when a reason was given."""
-        reason = self._stops.stop_reason(run_id)
+        try:
+            reason = self._stops.stop_reason(run_id)
+        except RunStoreError as error:  # only a note: it must not take the end of the run away
+            return (f"the reason of the stop could not be read: {error}",)
         return (f"stopped: {reason}",) if reason else ()
 
     def _notes(
@@ -551,7 +573,7 @@ class RunTask:
         except WorkLogError as error:
             return self._launch_lost_to_the_log(job, error)
         except Exception as error:
-            message = f"the proxy could not be started: {error}"
+            message = f"the proxy could not be started: {told(error)}"
             raise _NotStartedError(message) from error
         try:
             return self._launch(job, endpoint)
@@ -559,7 +581,7 @@ class RunTask:
             try:
                 self._egress.stop()
             except Exception as error:  # noqa: BLE001 - the run's own end is what is told
-                job.faults.append(f"the proxy could not be stopped: {error!r}")
+                job.faults.append(f"the proxy could not be stopped: {told(error)}")
 
     def _launch(
         self, job: "_Job", endpoint: EgressEndpoint
@@ -576,7 +598,7 @@ class RunTask:
             except (WorkLogError, LaunchError):
                 raise
             except Exception as error:
-                message = f"the launch could not be prepared: {error}"
+                message = f"the launch could not be prepared: {told(error)}"
                 raise _NotStartedError(message) from error
             outcome = self._confinement.run(
                 command,

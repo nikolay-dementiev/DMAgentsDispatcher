@@ -28,6 +28,7 @@ from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProviderProfile,
     render_profile,
 )
+from agents_dispatcher.application.cleanup_notes import told
 from agents_dispatcher.application.containment import (
     CleanupResult,
     CleanupVerdict,
@@ -170,7 +171,7 @@ def _broken(error: Exception) -> _WatchEnd:
     """Return the end of a watch that `error` broke: nothing is known about the worker's end."""
     if isinstance(error, WorkLogError):
         return _WatchEnd(log_unavailable=str(error))
-    return _WatchEnd(observation_lost=f"{WATCH_FAILED}: {error!r}")
+    return _WatchEnd(observation_lost=f"{WATCH_FAILED}: {told(error)}")
 
 
 def _output_size(logs: Path) -> int:
@@ -238,9 +239,13 @@ class SeatbeltConfinement:
         """
         marker = workspace.run_id.value
         self._require_executable(command)
-        logs = self._prepare_logs(workspace, command)
         before_start = time.time()
-        launched = self._start_shim(command, workspace, egress, logs, marker, mode)
+        try:
+            logs = self._prepare_logs(workspace, command)
+            launched = self._start_shim(command, workspace, egress, logs, marker, mode)
+        except (OSError, ValueError) as error:  # before the launcher has the specification
+            message = f"the launch could not be prepared: {error!r}"
+            raise LaunchError(message) from error
         shim = launched.shim
         try:
             facts = self._facts(shim.pid, before_start, marker, workspace)
@@ -263,7 +268,7 @@ class SeatbeltConfinement:
         try:
             result = self._sweep(facts, observer, logs)
         except Exception as error:  # noqa: BLE001 - told in the outcome
-            faults.append(f"the cleanup of the run did not finish: {error!r}")
+            faults.append(f"the cleanup of the run did not finish: {told(error)}")
             _note(logs, f"{faults[-1]}\n")
         finally:
             if watched.gone:  # nothing else ends the worker, so it has ended only now
@@ -276,7 +281,11 @@ class SeatbeltConfinement:
         )
         # No report of a start and the run shown empty: nothing was started.
         if watched.unstarted is not None and nobody and launched.worker.started_at is None:
-            raise watched.unstarted
+            if not faults:
+                raise watched.unstarted
+            # The sandbox of a run that started nothing is removed, and the notes in it with it.
+            message = "; ".join((str(watched.unstarted), *faults))
+            raise LaunchError(message) from watched.unstarted
         return self._outcome(logs, watched.end, result, faults)
 
     def _give_up(self, launched: _Launched, logs: Path, error: Exception) -> ExecutionOutcome:
@@ -288,7 +297,7 @@ class SeatbeltConfinement:
             ],
             logs,
         )
-        first = f"the facts of the run could not be read: {error!r}"
+        first = f"the facts of the run could not be read: {told(error)}"
         _note(logs, f"{first}\n")
         return self._outcome(logs, _broken(error), None, [first, *faults])
 
@@ -316,7 +325,7 @@ class SeatbeltConfinement:
             lost = f"the worker could not be launched: {error}"
             watched.end = _WatchEnd(observation_lost=lost)
         except Exception as error:  # noqa: BLE001 - told in the outcome
-            watched.faults.append(f"{WATCH_FAILED}: {error!r}")
+            watched.faults.append(f"{WATCH_FAILED}: {told(error)}")
             _note(logs, f"{watched.faults[-1]}\n")
             watched.end = _broken(error)
         finally:
@@ -378,7 +387,7 @@ class SeatbeltConfinement:
             try:
                 step()
             except Exception as error:  # noqa: BLE001 - told in the outcome, and noted
-                faults.append(f"a step of ending the run failed: {error!r}")
+                faults.append(f"a step of ending the run failed: {told(error)}")
                 _note(logs, f"{faults[-1]}\n")
         return faults
 
@@ -496,9 +505,10 @@ class SeatbeltConfinement:
         launched = _Launched(shim, shim_spec, write_end, worker)
         try:
             shim.send(json.dumps(spec))
-        except (ProcessStartError, LaunchError) as error:
-            self._run_each([lambda: self._stop(launched, logs)], logs)  # keeps this error first
+        except (ProcessStartError, LaunchError, OSError) as error:
+            faults = self._run_each([lambda: self._stop(launched, logs)], logs)
             message = f"cannot hand the specification to the launcher shim: {error}"
+            message = "; ".join((message, *faults))
             raise LaunchError(message) from error
         return launched
 
@@ -686,14 +696,16 @@ class SeatbeltConfinement:
             os.close(launched.control)
         patience = self._config.term_grace_s + self._config.kill_wait_s + SHIM_EXIT_MARGIN_S
         deadline = time.monotonic() + patience
-        for line in self._drain(shim, deadline):
-            self._record_table_look(launched, line, logs)
         try:
             try:
-                self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
-            except ProcessStartError:
-                shim.kill_group()
-                self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
+                for line in self._drain(shim, deadline):
+                    self._record_table_look(launched, line, logs)
+            finally:  # the launcher is waited for, whatever became of its reports
+                try:
+                    self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
+                except ProcessStartError:
+                    shim.kill_group()
+                    self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
         finally:
             shim.stdout.close()
 

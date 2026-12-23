@@ -569,11 +569,11 @@ class FailurePathTests(unittest.TestCase):
         """A crash inside the use case must not leave the run looking owned."""
         rig = make_rig()
 
-        def broken() -> str:
-            message = "cannot read the CLI version"
+        def broken(*_args: object) -> None:
+            message = "the end cannot be stored"
             raise RuntimeError(message)
 
-        rig.worker.cli_version = broken  # type: ignore[method-assign]
+        rig.store.finish = broken  # type: ignore[assignment, method-assign]
         with self.assertRaises(RuntimeError):
             rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
         self.assertEqual(

@@ -198,7 +198,7 @@ a letter, at most 32 characters. Shipped: `audit` (read) and `implement` (write)
   branch now needs `--task-type implement`.
 - A **read task** runs in the same detached worktree at `HEAD`, but the Seatbelt profile
   denies every write to it, whatever the worker CLI is told. The worker may write only its
-  temporary area inside the run sandbox, which is not preserved. The worker CLI is also
+  temporary area inside the run sandbox, which is removed unless the run folder is kept. The worker CLI is also
   started with its file-editing tools denied; a shell command still works and is still
   confined. A read task has no result branch (`branch: null`, `commits_on_branch: 0`); the
   worker's final text in `result_text` is the output. Uncommitted changes in the repository
@@ -518,7 +518,8 @@ A fault of the dispatcher around a worker does not hide how the run ended. A run
 the watch had already seen (the worker's exit, a limit, a stop) and the report notes the fault. A
 finished write task whose result could not be committed to its branch has not delivered it: it
 ends with exit code 10, or 18 when the work log was the cause; a limit or a stop stays the reason.
-A step that fails before the worker starts ends the run with exit code 10. Exit code 14 is left
+A step that fails before the worker starts ends the run with exit code 10, or 17 when the
+launch itself fails. Exit code 14 is left
 for a run that nobody could finish. Unless the run ended properly and nothing in it is needed,
 the run folder is kept, and the report names it.
 

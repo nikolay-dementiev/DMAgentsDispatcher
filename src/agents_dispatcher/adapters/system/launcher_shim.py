@@ -142,6 +142,8 @@ def _others_in_group(group: int, wait_s: float) -> bool:
         _report(f"PS {listing.pid} {-signal.SIGKILL} {time.monotonic() - began:.3f}")
         return True
     _report(f"PS {listing.pid} {listing.returncode} {time.monotonic() - began:.3f}")
+    if listing.returncode != 0:
+        return True  # a look that failed says nothing about the group
     mine = {os.getpid(), listing.pid}
     for line in output.splitlines():
         fields = line.split()
