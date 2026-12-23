@@ -37,7 +37,8 @@ class SqliteRunLister:
             with closing(open_read_only(self._path, self._busy_s)) as connection:
                 select = run_select(connection)
                 if select is None:
-                    return ()
+                    message = f"run store: {self._path} has no run table"
+                    raise RunStoreError(message)
                 if query.caller_ref is not None and select == RUN_SELECT_WITHOUT_CALLER_REF:
                     return ()
                 filters, values = _where(query)
