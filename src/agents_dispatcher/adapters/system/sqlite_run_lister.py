@@ -35,17 +35,12 @@ class SqliteRunLister:
             if not store_exists(self._path):
                 return ()
             with closing(open_read_only(self._path, self._busy_s)) as connection:
-                names = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
-                known = "caller_ref" in names
-                if query.caller_ref is not None and names and not known:
+                select = run_select(connection)
+                if select is None:
+                    return ()
+                if query.caller_ref is not None and select == RUN_SELECT_WITHOUT_CALLER_REF:
                     return ()
                 filters, values = _where(query)
-                if not known:
-                    select = RUN_SELECT_WITHOUT_CALLER_REF
-                elif "kept_reason" not in names:
-                    select = RUN_SELECT_BEFORE_KEPT_REASON
-                else:
-                    select = RUN_SELECT
                 statement = f"{select}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
                 rows = connection.execute(statement, (*values, query.limit)).fetchall()
             return tuple(_listed(row) for row in rows)
@@ -87,6 +82,19 @@ def store_exists(path: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def run_select(connection: sqlite3.Connection) -> str | None:
+    """Return the statement that reads this file's runs, or None when it has no run table.
+
+    A reader migrates nothing, so a column an older file lacks is read as NULL.
+    """
+    names = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+    if not names:
+        return None
+    if "caller_ref" not in names:
+        return RUN_SELECT_WITHOUT_CALLER_REF
+    return RUN_SELECT if "kept_reason" in names else RUN_SELECT_BEFORE_KEPT_REASON
 
 
 def open_read_only(path: str, busy_s: float) -> sqlite3.Connection:
