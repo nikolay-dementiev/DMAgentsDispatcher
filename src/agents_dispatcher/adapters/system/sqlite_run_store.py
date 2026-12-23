@@ -18,6 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agents_dispatcher.adapters.system.sqlite_sightings import (
+    CREATE_SEEN,
+    AccountClock,
+    read_sightings,
+    write_due,
+)
 from agents_dispatcher.application.errors import CapacityContendedError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
@@ -26,6 +32,7 @@ from agents_dispatcher.application.ports import (
     ProcessIdentity,
     RunSnapshot,
 )
+from agents_dispatcher.domain.retention import KeptReason, Sighting
 from agents_dispatcher.domain.routing import Evaluation, RunRouting, TaskMode
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -43,7 +50,7 @@ from agents_dispatcher.domain.views import (
     stop_disposition,
 )
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 # Columns added after version 1, with the version that added them; an older store gains them by
 # ALTER TABLE. A routing column's default is what a run stored before routing existed was.
 _ADDED_COLUMNS = (
@@ -62,8 +69,10 @@ _ADDED_COLUMNS = (
     ("pending_json", "TEXT"),
     ("path_until", "REAL"),
     ("caller_ref", "TEXT"),
+    ("kept_reason", "TEXT"),
+    ("text_removed_at", "REAL"),
 )
-_ALTERABLE_VERSIONS = (2, 3, 4, 5, 6)
+_ALTERABLE_VERSIONS = (2, 3, 4, 5, 6, 7)
 BACKUP_SUFFIX = ".v1.bak"
 M1_LOCK_NAME = "supervisor.lock"
 _SYNCHRONOUS_EXTRA = 3
@@ -108,7 +117,9 @@ _RUNS = """CREATE TABLE runs (
         release_note TEXT,
         pending_json TEXT,
         path_until REAL,
-        caller_ref TEXT
+        caller_ref TEXT,
+        kept_reason TEXT,
+        text_removed_at REAL
     )"""
 _MARKS = (
     "CREATE TABLE IF NOT EXISTS provider_marks ("
@@ -166,6 +177,7 @@ class StoredRun:
     release_note: str | None
     path_until: float | None
     caller_ref: str | None
+    kept_reason: KeptReason | None
 
 
 _COLUMNS = (
@@ -174,11 +186,14 @@ _COLUMNS = (
     " commits_on_branch, worker_exit_status, duration_s, hard_s, memory_bytes,"
     " supervisor_pid, supervisor_start_time, stop_requested_at, stop_reason, report_json,"
     " revision, fault, task_type, mode, provider, model, effort, route_json,"
-    " quarantined_at, released_at, absence_verified_at, release_note, path_until, caller_ref"
+    " quarantined_at, released_at, absence_verified_at, release_note, path_until, caller_ref,"
+    " kept_reason"
 )
 RUN_SELECT = f"SELECT {_COLUMNS} FROM runs"  # noqa: S608 - constant column list
-# For a reader that does not migrate: a store older than version 7 has no caller reference.
-RUN_SELECT_WITHOUT_CALLER_REF = RUN_SELECT.replace(" caller_ref", " NULL")
+# For a reader that does not migrate: a store older than version 8 has no kept reason, and one
+# older than version 7 has no caller reference either.
+RUN_SELECT_BEFORE_KEPT_REASON = RUN_SELECT.replace(" kept_reason", " NULL")
+RUN_SELECT_WITHOUT_CALLER_REF = RUN_SELECT_BEFORE_KEPT_REASON.replace(" caller_ref", " NULL")
 
 
 def stored_run(row: tuple[Any, ...]) -> StoredRun:
@@ -222,6 +237,7 @@ def stored_run(row: tuple[Any, ...]) -> StoredRun:
         release_note=row[35],
         path_until=row[36],
         caller_ref=row[37],
+        kept_reason=KeptReason(row[38]) if row[38] else None,
     )
 
 
@@ -260,7 +276,7 @@ def _default_connect(path: str) -> sqlite3.Connection:
 class SqliteRunStore:
     """A `RunStore` backed by a private SQLite file."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the file, its two clocks, its wait and two test seams
         self,
         path: str,
         *,
@@ -268,15 +284,18 @@ class SqliteRunStore:
         busy_s: float,
         connect: Callable[[str], sqlite3.Connection] = _default_connect,
         warn: Callable[[str], None] = write_warning,
+        account_clock: AccountClock | None = None,
     ) -> None:
         """Create the private file and the schema, or verify an existing store.
 
-        `busy_s` is the `storage.sqlite_busy_s` setting; there is no default here.
+        `busy_s` is the `storage.sqlite_busy_s` setting; there is no default here. With an
+        `account_clock`, every write that ends a run also notes that the account was seen.
         """
         self._path = path
         self._epoch_s = epoch_s
         self._busy_ms = round(busy_s * 1000)
         self._connect = connect
+        self._account_clock = account_clock
         _create_private_file(path)
         _remove_unheld_m1_lock(path, warn)
         with self._write() as connection:
@@ -441,12 +460,14 @@ class SqliteRunStore:
 
     def finish(self, run_id: RunId, record: FinishRecord) -> None:
         """Store the terminal outcome, the report and the state TERMINAL in one write."""
-        self._update(run_id, *self._finish_assignments(record))
+        with self._write() as connection:
+            assignments, values = self._ending(connection, record)
+            self._update_unfinished(connection, run_id, assignments, values)
 
     def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
         """Close a run nobody took over; False when it is no longer ACCEPTED."""
-        assignments, values = self._finish_assignments(record)
         with self._write() as connection:
+            assignments, values = self._ending(connection, record)
             cursor = connection.execute(
                 f"UPDATE runs SET {assignments}, revision = revision + 1"  # noqa: S608
                 " WHERE run_id = ? AND state = ?",
@@ -454,13 +475,35 @@ class SqliteRunStore:
             )
             return cursor.rowcount == 1
 
-    def _finish_assignments(self, record: FinishRecord) -> tuple[str, tuple[object, ...]]:
+    def note_seen(self) -> None:
+        """Record that the account was seen now, when a row is due."""
+        if self._account_clock is None:
+            message = "run store: opened without an account clock, nothing can be noted"
+            raise RunStoreError(message)
+        with self._write() as connection:
+            write_due(connection, self._account_clock)
+
+    def sightings(self) -> list[Sighting]:
+        """Return the times the account was seen, in the order of writing."""
+        with self._read() as connection:
+            return read_sightings(connection)
+
+    def _note(self, connection: sqlite3.Connection, ended_at: float) -> None:
+        """Note the account as seen inside the write that ends something."""
+        if self._account_clock is not None:
+            write_due(connection, self._account_clock, ended_at=ended_at)
+
+    def _ending(
+        self, connection: sqlite3.Connection, record: FinishRecord
+    ) -> tuple[str, tuple[object, ...]]:
         """Return the column assignments and values that make a run TERMINAL."""
+        ended_at = self._epoch_s()
+        self._note(connection, ended_at)
         return (
             (
                 "state = ?, terminal_reason = ?, result_branch = ?, commits_on_branch = ?,"
                 " limit_hit = ?, worker_exit_status = ?, duration_s = ?, finished_at = ?,"
-                " report_json = ?"
+                " report_json = ?, kept_reason = ?"
             ),
             (
                 RunState.TERMINAL.name,
@@ -470,8 +513,9 @@ class SqliteRunStore:
                 record.limit_hit.name if record.limit_hit else None,
                 record.worker_exit_status,
                 record.duration_s,
-                self._epoch_s(),
+                ended_at,
                 record.report_json,
+                record.kept_reason.value if record.kept_reason else None,
             ),
         )
 
@@ -577,6 +621,7 @@ class SqliteRunStore:
     def mark_verified(self, run_id: RunId, *, verified_at: float) -> None:
         """Note that a released run's processes were shown gone; its survivors are dropped."""
         with self._write() as connection:
+            self._note(connection, verified_at)
             cursor = connection.execute(
                 "UPDATE runs SET absence_verified_at = ?, revision = revision + 1"
                 " WHERE run_id = ? AND state = ? AND released_at IS NOT NULL"
@@ -608,8 +653,8 @@ class SqliteRunStore:
         drop_survivors: bool,
     ) -> None:
         """Make a QUARANTINED run TERMINAL; the kept outcome is replaced by `record`."""
-        assignments, values = self._finish_assignments(record)
         with self._write() as connection:
+            assignments, values = self._ending(connection, record)
             cursor = connection.execute(
                 f"UPDATE runs SET {assignments}, {extra}, pending_json = NULL,"  # noqa: S608
                 " revision = revision + 1 WHERE run_id = ? AND state = ?",
@@ -718,16 +763,26 @@ class SqliteRunStore:
     def _update(self, run_id: RunId, assignments: str, values: tuple[object, ...]) -> None:
         """Update one unfinished run; an unknown or finished run is an error."""
         with self._write() as connection:
-            cursor = connection.execute(
-                f"UPDATE runs SET {assignments}, revision = revision + 1"  # noqa: S608
-                " WHERE run_id = ? AND state != ?",
-                (*values, run_id.value, RunState.TERMINAL.name),
-            )
-            if cursor.rowcount == 1:
-                return
-            known = connection.execute(
-                "SELECT 1 FROM runs WHERE run_id = ?", (run_id.value,)
-            ).fetchone()
+            self._update_unfinished(connection, run_id, assignments, values)
+
+    def _update_unfinished(
+        self,
+        connection: sqlite3.Connection,
+        run_id: RunId,
+        assignments: str,
+        values: tuple[object, ...],
+    ) -> None:
+        """Update one unfinished run inside a write that is already open."""
+        cursor = connection.execute(
+            f"UPDATE runs SET {assignments}, revision = revision + 1"  # noqa: S608
+            " WHERE run_id = ? AND state != ?",
+            (*values, run_id.value, RunState.TERMINAL.name),
+        )
+        if cursor.rowcount == 1:
+            return
+        known = connection.execute(
+            "SELECT 1 FROM runs WHERE run_id = ?", (run_id.value,)
+        ).fetchone()
         reason = "is already finished" if known else "is unknown"
         message = f"run store: run {run_id.value} {reason}"
         raise RunStoreError(message)
@@ -816,6 +871,7 @@ class SqliteRunStore:
             connection.execute(_RUNS)
             connection.execute(_MARKS)
             connection.execute(_SURVIVORS)
+            connection.execute(CREATE_SEEN)
             connection.execute("INSERT INTO schema_meta (version) VALUES (?)", (SCHEMA_VERSION,))
             return
         found = row[0]
@@ -825,6 +881,7 @@ class SqliteRunStore:
             self._add_missing_columns(connection)
             connection.execute(_MARKS)
             connection.execute(_SURVIVORS)
+            connection.execute(CREATE_SEEN)
             connection.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
         elif found > SCHEMA_VERSION:
             message = (
@@ -858,6 +915,7 @@ class SqliteRunStore:
         connection.execute("DROP TABLE runs_v1")
         connection.execute(_MARKS)
         connection.execute(_SURVIVORS)
+        connection.execute(CREATE_SEEN)
         connection.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
 
 

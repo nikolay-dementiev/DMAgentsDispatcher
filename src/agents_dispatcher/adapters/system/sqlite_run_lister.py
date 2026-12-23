@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from agents_dispatcher.adapters.system.sqlite_run_store import (
     RUN_SELECT,
+    RUN_SELECT_BEFORE_KEPT_REASON,
     RUN_SELECT_WITHOUT_CALLER_REF,
     shown_branch,
     stored_run,
@@ -39,7 +40,12 @@ class SqliteRunLister:
                 if query.caller_ref is not None and names and not known:
                     return ()
                 filters, values = _where(query)
-                select = RUN_SELECT if known else RUN_SELECT_WITHOUT_CALLER_REF
+                if not known:
+                    select = RUN_SELECT_WITHOUT_CALLER_REF
+                elif "kept_reason" not in names:
+                    select = RUN_SELECT_BEFORE_KEPT_REASON
+                else:
+                    select = RUN_SELECT
                 statement = f"{select}{filters} ORDER BY started_at DESC, run_id DESC LIMIT ?"
                 rows = connection.execute(statement, (*values, query.limit)).fetchall()
             return tuple(_listed(row) for row in rows)

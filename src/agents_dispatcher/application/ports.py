@@ -11,6 +11,7 @@ from typing import Protocol
 
 from agents_dispatcher.domain.attribution import LoggedProcess, ProcessRow, Refusal
 from agents_dispatcher.domain.process import ProcessKey
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.routing import (
     Decision,
     Problem,
@@ -148,6 +149,7 @@ class FinishRecord:
     worker_exit_status: int | None
     duration_s: float
     report_json: str
+    kept_reason: KeptReason | None = None
 
 
 class IdGenerator(Protocol):
