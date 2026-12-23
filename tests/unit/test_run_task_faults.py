@@ -222,6 +222,16 @@ class AfterTheWorkerTests(RunCase):
             self.supervise()
         self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
 
+    def test_an_error_the_confinement_should_never_raise_keeps_the_sandbox(self) -> None:
+        """The run stays unfinished for the orphan sweep; nothing of the worker is lost."""
+        failing = refusing(RuntimeError("not in the contract"))
+        with (
+            mock.patch.object(self.rig.confinement, "run", failing),
+            self.assertRaises(RuntimeError, msg="the supervisor ends with the error"),
+        ):
+            self.supervise()
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
+
     def test_a_clean_run_removes_its_sandbox(self) -> None:
         """The default turned round must not keep everything."""
         self.outcome_is(FINISHED)
