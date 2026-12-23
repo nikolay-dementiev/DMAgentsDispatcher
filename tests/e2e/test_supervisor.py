@@ -416,6 +416,7 @@ class StopThroughTheStoreTests(SupervisorCase):
             },
         )
         self.addCleanup(process.wait)
+        self.addCleanup(process.kill)  # runs before the wait
         if process.stdin is not None:
             process.stdin.write(TASK)
             process.stdin.close()

@@ -39,11 +39,11 @@ class ListingWithAPassingProcess:
 
 
 def foreign_pid(table: LibprocProcessTable | ListingWithAPassingProcess) -> int | None:
-    """Return a process of another user, or None."""
+    """Return the oldest process of another user but launchd, which lives as long as the machine."""
     foreign = [
         pid for pid in (table.listing() or []) if pid > 1 and table.basics(pid) is Absence.DENIED
     ]
-    return foreign[0] if foreign else None
+    return min(foreign, default=None)
 
 
 class RealWorldCase(HardTimeoutCase):

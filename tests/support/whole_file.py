@@ -13,6 +13,6 @@ def python_writer(path: str, text: str, *, before_write: str = "pass") -> str:
     before anything is written to it, so a test can make the writer slow there.
     """
     return (
-        f"_whole = {path}; _out = open(_whole, 'w'); {before_write}; "
-        f"_out.write({text}); _out.close()"
+        f"_whole = {path}; _out = open(_whole + '.new', 'w'); {before_write}; "
+        f"_out.write({text}); _out.close(); __import__('os').replace(_whole + '.new', _whole)"
     )
