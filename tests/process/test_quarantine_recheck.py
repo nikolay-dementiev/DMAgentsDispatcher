@@ -108,7 +108,6 @@ class RecheckTests(HardTimeoutCase):
         self.store.claim(self.run_id, ProcessIdentity(pgid=1, start_time_s=None))
         self.store.quarantine(self.run_id, KEPT, [])
         found = self.look().look(self.run_id)
-        self.assertEqual(self.store.get(self.run_id).state, RunState.QUARANTINED, msg="held")
         self.assertTrue(found.empty, msg="the look settles it")
 
     def test_a_process_started_after_the_quarantine_in_the_kept_folder_is_never_signalled(

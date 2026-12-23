@@ -8,12 +8,18 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
+from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskWatch
 from agents_dispatcher.adapters.system.seatbelt_confinement import SeatbeltConfinement
 from agents_dispatcher.application.containment import ContainmentCleanup
-from agents_dispatcher.application.errors import ProcessStartError, RunStoreError, WorkLogError
+from agents_dispatcher.application.errors import (
+    LaunchError,
+    ProcessStartError,
+    RunStoreError,
+    WorkLogError,
+)
 from agents_dispatcher.domain.run import LimitKind, Limits
-from tests.process.test_launcher_death import LauncherCase
+from tests.process.test_launcher_death import DIE, LAUNCHED, LauncherCase
 
 
 def raising(error: Exception) -> Callable[..., None]:
@@ -44,6 +50,7 @@ class WatchFaultTests(LauncherCase):
             outcome = self.execute("import time; time.sleep(60)")
         self.assertIn("no thread", outcome.observation_lost or "", msg="the loss is named")
         self.assertEqual(outcome.unresolved, (), msg="nobody is left")
+        self.assertFalse(outcome.cleanup_uncertain, msg="and the sweep showed it")
 
     def test_a_stop_poll_that_fails_is_a_lost_observation(self) -> None:
         """The first error is the reason; the worker and its child are ended."""
@@ -70,6 +77,55 @@ class WatchFaultTests(LauncherCase):
         outcome = self.execute("import time; time.sleep(60)", should_stop=poll)
         self.assertEqual(outcome.log_unavailable, "disk full", msg="the cause")
         self.assertIsNone(outcome.observation_lost, msg="one reason only")
+
+
+class NotStartedFaultTests(LauncherCase):
+    """Before the launcher has the specification, a fault is a launch error."""
+
+    def test_a_brief_that_cannot_be_written_is_a_launch_error(self) -> None:
+        """A full disk before anything runs."""
+        fault = OSError("no space left")
+        with (
+            mock.patch.object(SeatbeltConfinement, "_prepare_logs", raising(fault)),
+            self.assertRaisesRegex(LaunchError, "no space left", msg="told as not started"),
+        ):
+            self.execute("pass")
+
+    def test_a_launch_error_after_the_launcher_started_carries_what_failed_with_it(
+        self,
+    ) -> None:
+        """The sandbox of such a run is removed, so the notes in it are not enough."""
+        stop = DiskWatch.stop
+
+        def stop_then_fail(watch: DiskWatch) -> None:
+            stop(watch)
+            message = "the walk would not stop"
+            raise OSError(message)
+
+        with (
+            mock.patch.object(launcher_shim, "__file__", self.shim_that(LAUNCHED, DIE)),
+            mock.patch.object(DiskWatch, "stop", stop_then_fail),
+            self.assertRaisesRegex(LaunchError, "would not stop", msg="the fault is carried"),
+        ):
+            self.execute("pass")
+
+    def test_a_look_that_cannot_be_recorded_still_reaps_the_launcher(self) -> None:
+        """The reports of the stop are read before the launcher is reaped."""
+        reap = SeatbeltConfinement._reap  # noqa: SLF001 - the step that must still run
+        reaped: list[bool] = []
+
+        def seen(*args: object) -> None:
+            reaped.append(True)
+            reap(*args)  # type: ignore[arg-type]
+
+        fault = OSError("the pipe broke")
+        with (
+            mock.patch.object(SeatbeltConfinement, "_drain", raising(fault)),
+            mock.patch.object(SeatbeltConfinement, "_reap", seen),
+        ):
+            outcome = self.execute("print('done')")
+        self.assertTrue(reaped, msg="the launcher was waited for")
+        self.assertIn("the pipe broke", " ".join(outcome.faults), msg="and the fault is told")
 
 
 class EndingFaultTests(LauncherCase):

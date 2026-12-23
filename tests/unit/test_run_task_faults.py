@@ -127,6 +127,21 @@ class NotStartedTests(RunCase):
         with mock.patch.object(self.rig.worker, "command", refusing(OSError("no home"))):
             self.assert_refused(self.supervise(), "no home")
 
+    def test_a_worker_version_that_cannot_be_read(self) -> None:
+        """The adapter raises before anything of the worker exists."""
+        self.rig.worker.version_error = RuntimeError("--version timed out")
+        self.assert_refused(self.supervise(), "--version timed out")
+
+    def test_a_refused_launch_still_tells_what_the_proxy_did(self) -> None:
+        """A second fault is not lost behind the first."""
+        with (
+            mock.patch.object(self.rig.worker, "command", refusing(OSError("no home"))),
+            mock.patch.object(self.rig.egress, "stop", refusing(OSError("still open"))),
+        ):
+            report = self.supervise()
+        self.assert_noted(report, "no home")
+        self.assert_noted(report, "still open")
+
     def test_a_store_that_refuses_the_end_too_leaves_the_run_unfinished_and_kept(self) -> None:
         """Then the orphan sweep tells it; the sandbox stays."""
         with (
@@ -136,6 +151,34 @@ class NotStartedTests(RunCase):
         ):
             self.supervise()
         self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
+
+
+class UnreadStopTests(RunCase):
+    """A store that cannot be asked about a stop does not take the end of the run away."""
+
+    def test_a_reason_of_a_stop_that_cannot_be_read_is_a_note(self) -> None:
+        """The run stays STOPPED."""
+        self.outcome_is(ExecutionOutcome(exit_status=None, stdout="", stopped=True))
+        with mock.patch.object(self.rig.stops, "stop_reason", refusing(RunStoreError(GONE))):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="reason")
+        self.assert_noted(report, GONE)
+
+    def test_a_stop_before_the_launch_that_cannot_be_marked_is_still_a_stop(self) -> None:
+        """The passing state is not needed to end the run."""
+        self.rig.stops.requested_now = True
+        failing = refusing(RunStoreError(GONE), when=RunState.STOPPING)
+        with mock.patch.object(self.rig.store, "set_state", failing):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="reason")
+        self.assert_noted(report, GONE)
+
+    def test_a_stop_request_that_cannot_be_read_before_the_launch_refuses_it(self) -> None:
+        """Nothing is started while a stop may be waiting."""
+        with mock.patch.object(self.rig.stops, "stop_requested", refusing(RunStoreError(GONE))):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assertNotIn("confinement.run", self.rig.journal.events, msg="nothing was started")
 
 
 class AfterTheWorkerTests(RunCase):
@@ -212,6 +255,12 @@ class AfterTheWorkerTests(RunCase):
             ExecutionOutcome(exit_status=0, stdout="{}", unresolved=(left,), cleanup_uncertain=True)
         )
         self.assert_folder_kept(self.supervise())
+
+    def test_a_held_run_with_nobody_seen_does_not_claim_a_live_process(self) -> None:
+        """The table could not be shown empty; no survivor is named."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="{}", cleanup_uncertain=True))
+        report = self.supervise()
+        self.assert_noted(report, "result not sealed: the run could not be shown empty")
 
     def test_an_end_that_cannot_be_stored_keeps_the_sandbox(self) -> None:
         """`finish` fails: the result is still in the folder."""

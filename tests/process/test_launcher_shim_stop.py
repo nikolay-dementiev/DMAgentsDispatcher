@@ -74,6 +74,14 @@ class ShimStopTests(HardTimeoutCase):
         self.assertEqual([look[2] for look in looks], ["-9"] * len(looks), msg="each was killed")
         self.assertTrue(looks, msg="the silent look is reported")
 
+    def test_a_ps_that_fails_does_not_say_that_the_group_is_empty(self) -> None:
+        """No output from a failed look is no answer."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        fake = FakeExecutable("ps", "exit 1\n", PS_SOURCE)
+        sent, _reports, began = self.stop_with(str(fake.write_to(Path(folder.name))))
+        self.assert_killed_in_time(sent, began)
+
     def test_a_ps_that_cannot_be_started_still_ends_in_a_kill(self) -> None:
         """An error here must not end the shim before the group got SIGKILL."""
         sent, _reports, began = self.stop_with("/nonexistent/ps")
