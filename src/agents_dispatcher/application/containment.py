@@ -34,6 +34,7 @@ from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import Survivor
 
 ROUND_PAUSE_S = 0.1  # between rounds of one cleanup: the processes were just signalled
+RETRY_S = 0.1  # before a watch looks again after a look that could not read everything
 
 
 class CleanupVerdict(Enum):
@@ -236,6 +237,10 @@ class RunObserver:
         start = clock.now()
         self._complete_look = start
         self._complete_paths = start
+        self._incomplete = False  # whether the last look could not read everything
+        self._owed_paths = False  # a due path look failed: the next look reads them once more
+        self._unread = 0
+        self._took = 0.0
         self._weight = 0
         self._descriptors = 0
 
@@ -247,7 +252,8 @@ class RunObserver:
     def memory(self) -> int:
         """Return the footprint in bytes of the tracked tree, looking again when one is due."""
         now = self._clock.now()
-        if self._last_look is None or now - self._last_look >= self._settings.process_interval_s:
+        interval = RETRY_S if self._incomplete else self._settings.process_interval_s
+        if self._last_look is None or now - self._last_look >= interval:
             self._look(now)
         return self._weight
 
@@ -260,8 +266,17 @@ class RunObserver:
         ):
             age = now - last
             if age > maximum:
-                return f"no complete {name} look for {age:.1f} s (maximum {maximum:g} s)"
+                said = f"no complete {name} look for {age:.1f} s (maximum {maximum:g} s)"
+                return f"{said}; {self._last_look_said()}"
         return None
+
+    def _last_look_said(self) -> str:
+        """Return what was wrong with the last look: what it could not read, or how long it took."""
+        if not self._incomplete:
+            return f"the last look took {self._took:.1f} s"
+        if not self._unread:
+            return "the process table could not be listed"
+        return f"the last look could not read {self._unread} processes"
 
     def descriptors(self) -> int:
         """Return the open descriptors summed over the tracked tree, looking again when due."""
@@ -270,9 +285,16 @@ class RunObserver:
 
     def _look(self, now: float) -> None:
         """Read the table, attribute, remember and weigh."""
-        paths = self._last_paths is None or now - self._last_paths >= self._settings.path_interval_s
-        snapshot = self._census.look(paths=paths, marker_since=self._facts.shim.start_time)
+        due = self._last_paths is None or now - self._last_paths >= self._settings.path_interval_s
+        paths = due or self._owed_paths
+        snapshot = self._census.look(
+            paths=paths, marker_since=self._facts.shim.start_time, newer_only=True
+        )
         self._last_look = now
+        self._took = self._clock.now() - now
+        self._incomplete = not snapshot.complete
+        self._unread = snapshot.unread
+        self._owed_paths = due and not snapshot.complete  # once, so cheap looks still get through
         if paths:
             self._last_paths = now
         if snapshot.complete:
