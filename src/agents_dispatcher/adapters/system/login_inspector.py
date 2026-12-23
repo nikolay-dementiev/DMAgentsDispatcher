@@ -184,6 +184,11 @@ class ConfinedLoginInspector:
             )
         except LaunchError as error:
             return NotCaptured(f"the status command could not start: {error}")
+        fault = (
+            outcome.observation_lost or outcome.log_unavailable or next(iter(outcome.faults), None)
+        )
+        if fault is not None:
+            return NotCaptured(f"the status command could not be followed to its end: {fault}")
         if outcome.limit_hit is not None or outcome.survivors:
             return NotCaptured("the status command hit a limit or left processes behind")
         return Captured(outcome.exit_status, outcome.stdout)
