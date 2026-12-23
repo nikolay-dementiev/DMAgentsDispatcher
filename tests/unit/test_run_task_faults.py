@@ -5,7 +5,12 @@ from collections.abc import Callable
 from dataclasses import replace
 from unittest import mock
 
-from agents_dispatcher.application.errors import RunStoreError, WorkLogError, WorkspaceError
+from agents_dispatcher.application.errors import (
+    DecisionLogError,
+    RunStoreError,
+    WorkLogError,
+    WorkspaceError,
+)
 from agents_dispatcher.application.ports import ExecutionOutcome
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -56,6 +61,36 @@ class RunCase(unittest.TestCase):
         """Assert that the sandbox stays and the report says where it is."""
         self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
         self.assert_noted(report, "the run folder is kept: ")
+
+
+class StuckSandboxTests(RunCase):
+    """A sandbox that cannot be removed is told in the log; the run ends as it ended."""
+
+    REFUSED = "Permission denied: 'mod'"
+
+    def stuck(self, error: Exception) -> RunReport:
+        """Supervise a finished run whose sandbox refuses to go."""
+        self.outcome_is(FINISHED)
+        self.rig.workspace.retire_error = error
+        return self.supervise()
+
+    def test_the_end_of_the_run_stays_and_the_log_names_the_folder(self) -> None:
+        """Nothing fails after the run is over."""
+        for error in (PermissionError(13, self.REFUSED), WorkspaceError("git says no")):
+            with self.subTest(error=type(error).__name__):
+                self.rig = make_rig()
+                report = self.stuck(error)
+                self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="end")
+                (run_id, folder, reason), *rest = self.rig.residuals.folders
+                self.assertEqual((run_id, rest), (RUN_ID, []), msg="told once")
+                self.assertTrue(folder.endswith(RUN_ID.sandbox_name), msg=folder)
+                self.assertIn(str(error), reason, msg="why")
+
+    def test_a_log_that_cannot_take_it_is_not_silent(self) -> None:
+        """With no place to tell it, the failure goes to the supervisor's last boundary."""
+        self.rig.residuals.failure = DecisionLogError(NO_DISK)
+        with self.assertRaisesRegex(DecisionLogError, NO_DISK):
+            self.stuck(PermissionError(13, self.REFUSED))
 
 
 class UndeliveredResultTests(RunCase):
