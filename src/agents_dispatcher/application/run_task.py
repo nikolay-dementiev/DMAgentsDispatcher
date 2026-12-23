@@ -247,9 +247,16 @@ class RunTask:
                     return self._never_started(job, cleanup, cause)
                 return self._drive(job, cleanup)
             finally:
-                self._workspace.retire(prepared, keep_sandbox=cleanup.keep_sandbox)
+                self._retire(run_id, prepared, keep_sandbox=cleanup.keep_sandbox)
         finally:
             ownership.release()
+
+    def _retire(self, run_id: RunId, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
+        """Remove what the run no longer needs; a folder that stays does not change its end."""
+        try:
+            self._workspace.retire(prepared, keep_sandbox=keep_sandbox)
+        except Exception as error:  # noqa: BLE001 - the run is over; the log names the folder
+            self._residuals.folder_kept(run_id, prepared.sandbox_dir, told(error))
 
     def _limits(self, spec: TaskSpec) -> Limits:
         """Resolve the limits of a run: the spec's, else the configured defaults."""

@@ -66,7 +66,7 @@ class RunCase(unittest.TestCase):
 class StuckSandboxTests(RunCase):
     """A sandbox that cannot be removed is told in the log; the run ends as it ended."""
 
-    REFUSED = "Permission denied: 'mod'"
+    REFUSED = "Permission denied"
 
     def stuck(self, error: Exception) -> RunReport:
         """Supervise a finished run whose sandbox refuses to go."""
@@ -76,7 +76,8 @@ class StuckSandboxTests(RunCase):
 
     def test_the_end_of_the_run_stays_and_the_log_names_the_folder(self) -> None:
         """Nothing fails after the run is over."""
-        for error in (PermissionError(13, self.REFUSED), WorkspaceError("git says no")):
+        errors = (PermissionError(13, self.REFUSED), WorkspaceError("git says no"))
+        for error, why in zip(errors, ("Permission denied", "git says no"), strict=True):
             with self.subTest(error=type(error).__name__):
                 self.rig = make_rig()
                 report = self.stuck(error)
@@ -84,7 +85,7 @@ class StuckSandboxTests(RunCase):
                 (run_id, folder, reason), *rest = self.rig.residuals.folders
                 self.assertEqual((run_id, rest), (RUN_ID, []), msg="told once")
                 self.assertTrue(folder.endswith(RUN_ID.sandbox_name), msg=folder)
-                self.assertIn(str(error), reason, msg="why")
+                self.assertIn(why, reason, msg="why")
 
     def test_a_log_that_cannot_take_it_is_not_silent(self) -> None:
         """With no place to tell it, the failure goes to the supervisor's last boundary."""

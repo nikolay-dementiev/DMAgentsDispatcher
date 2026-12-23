@@ -962,6 +962,10 @@ class ResidualLog(Protocol):
         """Write one line saying that no sign of life of the run could be found."""
         ...
 
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Write one line naming a run folder that could not be removed, and why."""
+        ...
+
 
 class QuarantineEvents(Protocol):
     """The SDK log of the quarantine commands."""

@@ -86,6 +86,9 @@ class RecordingResiduals:
             raise DecisionLogError(self.fail_held_with)
         self.held_calls.append((run_id, names))
 
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Ignore it; a sweep removes no folder."""
+
     def unseen(self, run_id: RunId) -> None:
         """Keep the run whose sign of life could not be found."""
         if self.fail_unseen_with is not None:

@@ -20,6 +20,12 @@ def tool(*argv: str) -> None:
     subprocess.run(argv, check=True)  # noqa: S603 - fixed argv
 
 
+def listed(options: str, path: Path) -> str:
+    """Return what `ls` says of `path`, flags and access list included."""
+    argv = ["/bin/ls", options, str(path)]
+    return subprocess.run(argv, check=True, capture_output=True, text=True).stdout  # noqa: S603
+
+
 def deny(path: Path, rights: str) -> None:
     """Add an access list entry that denies `rights` to everyone."""
     tool("/bin/chmod", "+a", f"everyone deny {rights}", str(path))
@@ -120,7 +126,7 @@ class BesideTheSandboxTests(LeftoverCase):
         (self.left / "pkg").chmod(0o555)
         self.assert_removed()
         self.assertEqual(stat.S_IMODE(self.theirs.stat().st_mode), 0o500, msg="mode kept")
-        self.assertTrue(self.note.stat().st_flags & stat.UF_IMMUTABLE, msg="flag kept")
+        self.assertIn("uchg", listed("-lOd", self.note), msg="flag kept")
         self.assertEqual(self.note.read_text(encoding="utf-8"), "user text", msg="content")
 
     def test_a_hard_link_to_a_file_of_the_user_keeps_its_access_list(self) -> None:
@@ -129,10 +135,7 @@ class BesideTheSandboxTests(LeftoverCase):
         deny(self.note, "writeattr")
         (self.left / "pkg").chmod(0o555)
         self.assert_removed()
-        listed = subprocess.run(  # noqa: S603 - fixed argv
-            ["/bin/ls", "-le", str(self.note)], check=True, capture_output=True, text=True
-        )
-        self.assertIn("deny writeattr", listed.stdout, msg="the access list is untouched")
+        self.assertIn("deny writeattr", listed("-le", self.note), msg="access list untouched")
 
 
 class OrdinarySandboxTests(LeftoverCase):

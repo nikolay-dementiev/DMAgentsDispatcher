@@ -7,12 +7,12 @@ by `GitCli` on every call.
 
 import os
 import re
-import shutil
 import stat
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.git_cli import GitCli
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
+from agents_dispatcher.adapters.system.tree_removal import remove_tree
 from agents_dispatcher.application.errors import WorkspaceError, WorkspaceNotGitError
 from agents_dispatcher.application.ports import PreparedWorkspace, ProcessStarter, SealedResult
 from agents_dispatcher.domain.run import RunId
@@ -220,7 +220,7 @@ class GitWorkspace:
             message = f"{sandbox} is a link, not the sandbox of a run; nothing was removed"
             raise WorkspaceError(message)
         if sandbox.exists():
-            shutil.rmtree(sandbox)
+            remove_tree(sandbox)
         common = (
             self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
             .stdout.decode("utf-8")

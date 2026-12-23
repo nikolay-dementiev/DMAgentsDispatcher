@@ -76,7 +76,7 @@ class OwnPathTests(AccountLayoutCase):
 
     def test_mkdir_with_parents_below_tmpdir(self) -> None:
         """`mkdir -p` asks about every folder on the way down."""
-        self.assert_shell_works(f"mkdir -p '{self.sandbox}/tmp/a/b'")
+        self.assert_shell_works(f"mkdir -p '{self.sandbox}/tmp/a/b'")  # noqa: S108
 
     def test_mkdir_with_parents_below_the_worktree(self) -> None:
         """The same in the worktree."""

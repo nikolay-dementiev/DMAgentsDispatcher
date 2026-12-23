@@ -147,16 +147,15 @@ class PlantedLinkTests(OwnRecordCase):
     """A worker may write in its sandbox, so it may leave a link to something of the user there."""
 
     def test_a_link_in_place_of_the_worktree_never_reaches_the_users_folder(self) -> None:
-        """The sandbox cannot be removed, and what the link names must survive that."""
+        """The link is the worker's own, so it goes; what it names must survive that."""
         prepared = self.workspace.prepare(self.repo, RUN_ID)
         (self.root / "away").rename(self.mine)
         (self.mine / "unsaved.txt").write_text("work\n", encoding="utf-8")
         shutil.rmtree(prepared.worktree_dir)
         Path(prepared.worktree_dir).symlink_to(self.mine)
         set_flag("uchg", prepared.worktree_dir)
-        self.addCleanup(set_flag, "nouchg", prepared.worktree_dir)
-        with self.assertRaises(OSError, msg="the removal that failed is told"):
-            self.workspace.retire(prepared, keep_sandbox=False)
+        self.workspace.retire(prepared, keep_sandbox=False)
+        self.assertFalse(Path(prepared.sandbox_dir).exists(), msg="the sandbox is gone")
         self.assertEqual(
             (self.mine / "unsaved.txt").read_text(encoding="utf-8"), "work\n", msg="kept"
         )
