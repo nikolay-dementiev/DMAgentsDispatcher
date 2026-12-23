@@ -590,8 +590,9 @@ env -i HOME="$HOME" PATH="$PATH" agentsd run --repo <path> --task "<text>"
 The project uses `uv` and Python 3.12 or newer. The test suite is run on
 Python 3.12, 3.13 and 3.14; 3.14 is the default interpreter of the project
 environment. GitHub runs these checks on every pull request and every push to
-`main`: lint, format, types and the build on Linux, the tests on macOS (3.12 and
-3.13 on macOS 26, 3.14 on macOS 27). Run them from the repository root:
+`main`: lint, format, types and the build on Linux, the tests on macOS 27. The
+tests also run with 3.12 on macOS 26 after every merge to `main` and once a week.
+Run them from the repository root:
 
 ```
 uv sync --locked
