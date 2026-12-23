@@ -83,13 +83,11 @@ class GitWorkspace:
     def _undo_prepare(self, top: str, sandbox: Path, first: BaseException) -> None:
         """Remove what `prepare` made; what cannot be removed is added to the first error."""
         try:
-            shutil.rmtree(sandbox)
-        except OSError as error:
-            first.add_note(f"the folder {sandbox} could not be removed: {error}")
-        try:
-            self._git.run(top, "worktree", "prune")
+            self._remove_own(top, sandbox)
         except Exception as error:  # noqa: BLE001 - the first error is the one raised
-            first.add_note(f"the worktree record of {sandbox} could not be removed: {error}")
+            first.add_note(
+                f"the folder or worktree record of {sandbox} could not be removed: {error}"
+            )
 
     def adopt(self, repo: str, run_id: RunId, base_commit: str) -> PreparedWorkspace:
         """Take over a workspace that another instance prepared, trusting only the repository.
@@ -195,9 +193,34 @@ class GitWorkspace:
             raise _unprepared(prepared)
         del self._repos[prepared.sandbox_dir]
         self._gitdirs.pop(prepared.sandbox_dir, None)
-        if Path(prepared.sandbox_dir).exists():
-            shutil.rmtree(prepared.sandbox_dir)
-        self._git.run(repository, "worktree", "prune")
+        self._remove_own(repository, Path(prepared.sandbox_dir))
+
+    def forget(self, repo: str, run_id: RunId) -> None:
+        """Remove the worktree record of a run whose sandbox is already gone."""
+        try:
+            top = self._repository_root(repo)
+        except WorkspaceNotGitError:
+            return  # no repository is left, so no record of the run is left either
+        self._remove_own(top, Path(self._run_area) / run_id.sandbox_name)
+
+    def _remove_own(self, top: str, sandbox: Path) -> None:
+        """Remove the run's folder and the record of its worktree; nothing of anybody else.
+
+        Never `worktree prune`: that drops the record of every worktree whose folder is away.
+        The record is removed also when the folder could not be, and only when there is one.
+        """
+        worktree = sandbox / "worktree"
+        try:
+            if sandbox.exists():
+                shutil.rmtree(sandbox)
+        finally:
+            common = (
+                self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                .stdout.decode("utf-8")
+                .strip()
+            )
+            if _registered_gitdir(Path(common), worktree) is not None:
+                self._git.run(top, "worktree", "remove", "--force", str(worktree.resolve()))
 
     def _repository_root(self, repo: str) -> str:
         """Return the top-level directory of the repository containing `repo`."""

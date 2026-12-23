@@ -210,7 +210,7 @@ class Workspace(Protocol):
         ...
 
     def retire(self, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
-        """Remove the worktree and prune it; keep the sandbox when asked."""
+        """Remove the sandbox and its own worktree record, no other; keep both when asked."""
         ...
 
 

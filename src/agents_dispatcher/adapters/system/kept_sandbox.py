@@ -30,12 +30,10 @@ class KeptSandbox:
 
     def remove(self, run: HeldRun) -> None:
         """Remove the worktree and the sandbox; nothing to do when both are already gone."""
-        try:
-            workspace, prepared = self._adopt(run)
-        except WorkspaceError:
-            if Path(self._run_area, run.run_id.sandbox_name).exists():
-                raise
+        if not Path(self._run_area, run.run_id.sandbox_name).exists():
+            GitWorkspace(self._run_area, self._starter).forget(run.repo, run.run_id)
             return
+        workspace, prepared = self._adopt(run)
         workspace.retire(prepared, keep_sandbox=False)
 
     def _adopt(self, run: HeldRun) -> tuple[GitWorkspace, PreparedWorkspace]:
