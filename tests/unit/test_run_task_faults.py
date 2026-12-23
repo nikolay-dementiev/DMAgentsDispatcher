@@ -181,6 +181,106 @@ class UnreadStopTests(RunCase):
         self.assertNotIn("confinement.run", self.rig.journal.events, msg="nothing was started")
 
 
+class UnexpectedBeforeStartTests(RunCase):
+    """Before the start, an error of any type refuses the run with its cause."""
+
+    def assert_refused_for(self, report: RunReport, cause: str) -> None:
+        """FAILED with the cause in a note, and no worker."""
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assert_noted(report, cause)
+        self.assertNotIn("confinement.run", self.rig.journal.events, msg="nothing was started")
+
+    def test_a_workspace_that_cannot_be_prepared_for_a_full_disk(self) -> None:
+        """The folder of the sandbox cannot be made."""
+        with mock.patch.object(self.rig.workspace, "prepare", refusing(OSError("disk is full"))):
+            self.assert_refused_for(self.supervise(), "disk is full")
+
+    def test_what_could_not_be_undone_after_a_failed_prepare_is_told(self) -> None:
+        """The adapter adds it to the first error."""
+        error = WorkspaceError("worktree add failed")
+        error.add_note("the folder /state/x could not be removed")
+        with mock.patch.object(self.rig.workspace, "prepare", refusing(error)):
+            report = self.supervise()
+        self.assert_noted(report, "worktree add failed")
+        self.assert_noted(report, "/state/x could not be removed")
+
+    def test_a_record_of_the_workspace_that_fails_in_an_unexpected_way(self) -> None:
+        """Not only the store's own error."""
+        failing = refusing(OSError("no row"))
+        with mock.patch.object(self.rig.store, "record_workspace", failing):
+            self.assert_refused_for(self.supervise(), "no row")
+
+    def test_a_stop_request_that_fails_in_an_unexpected_way(self) -> None:
+        """Nothing is started while a stop may be waiting."""
+        failing = refusing(ValueError("bad row"))
+        with mock.patch.object(self.rig.stops, "stop_requested", failing):
+            self.assert_refused_for(self.supervise(), "bad row")
+
+    def test_a_log_that_cannot_be_checked(self) -> None:
+        """The guard itself fails."""
+        guard = self.rig.task._log_guard  # noqa: SLF001 - the collaborator that fails
+        with mock.patch.object(guard, "unavailable", refusing(OSError("guard broke"))):
+            self.assert_refused_for(self.supervise(), "guard broke")
+
+    def test_a_look_at_the_account_that_fails_in_an_unexpected_way(self) -> None:
+        """Before the launch."""
+        watch = self.rig.task._watch  # noqa: SLF001 - the collaborator that fails
+        with mock.patch.object(watch, "before_launch", refusing(OSError("look broke"))):
+            self.assert_refused_for(self.supervise(), "look broke")
+
+
+class UnexpectedAfterWorkerTests(RunCase):
+    """After the worker, an error of any type is a note or a failed delivery."""
+
+    def assert_ended(self, report: RunReport, reason: TerminalReason, note: str) -> None:
+        """Assert that the run keeps its reason and tells what failed."""
+        self.assertEqual(report.state, RunState.TERMINAL, msg="the run ended")
+        self.assertEqual(report.terminal_reason, reason, msg="reason")
+        self.assert_noted(report, note)
+
+    def test_a_look_at_the_account_after_the_run(self) -> None:
+        """The result is still sealed."""
+        watch = self.rig.task._watch  # noqa: SLF001 - the collaborator that fails
+        with mock.patch.object(watch, "after_run", refusing(OSError("look broke"))):
+            report = self.supervise()
+        self.assert_ended(report, TerminalReason.COMPLETED, "look broke")
+        self.assertIn("workspace.seal", self.rig.journal.events, msg="sealed")
+
+    def test_a_state_that_fails_in_an_unexpected_way(self) -> None:
+        """A passing state."""
+        failing = refusing(OSError("odd store"), when=RunState.FINALIZING)
+        with mock.patch.object(self.rig.store, "set_state", failing):
+            self.assert_ended(self.supervise(), TerminalReason.COMPLETED, "odd store")
+
+    def test_a_reason_of_a_stop_that_fails_in_an_unexpected_way(self) -> None:
+        """The run stays STOPPED."""
+        self.outcome_is(ExecutionOutcome(exit_status=None, stdout="", stopped=True))
+        with mock.patch.object(self.rig.stops, "stop_reason", refusing(ValueError("bad row"))):
+            self.assert_ended(self.supervise(), TerminalReason.STOPPED, "bad row")
+
+    def test_a_list_of_unreadable_processes_that_cannot_be_written(self) -> None:
+        """The SDK log fails in an unexpected way."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="{}", unreadable=("x",)))
+        residuals = self.rig.task._residuals  # noqa: SLF001 - the collaborator that fails
+        with mock.patch.object(residuals, "unreadable", refusing(OSError("log broke"))):
+            self.assert_ended(self.supervise(), TerminalReason.COMPLETED, "log broke")
+
+    def test_a_seal_that_fails_in_an_unexpected_way_is_a_failed_delivery(self) -> None:
+        """The work stays in the kept folder."""
+        with mock.patch.object(self.rig.workspace, "seal", refusing(ValueError("odd name"))):
+            report = self.supervise()
+        self.assert_ended(report, TerminalReason.FAILED, "odd name")
+        self.assert_folder_kept(report)
+
+    def test_a_worker_that_failed_stays_failed_when_the_log_dies_at_the_seal(self) -> None:
+        """The watch had seen the worker fail; the log is a note."""
+        self.outcome_is(ExecutionOutcome(exit_status=1, stdout="{}"))
+        with mock.patch.object(self.rig.workspace, "seal", refusing(WorkLogError("disk full"))):
+            report = self.supervise()
+        self.assert_ended(report, TerminalReason.FAILED, "disk full")
+        self.assert_folder_kept(report)
+
+
 class AfterTheWorkerTests(RunCase):
     """A fault after the worker is a note; the reason stays."""
 
