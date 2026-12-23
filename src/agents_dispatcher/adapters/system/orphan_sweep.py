@@ -247,6 +247,7 @@ class OrphanSweeper:
             *read_notes,
             *self._log_held(run, held),
             *(self._log_failed(run, DecisionLogError(fault)) for fault in result.log_faults),
+            *self._kept_folder(run),
         )
         survivors = tuple(
             f"pid {pid}"
@@ -343,6 +344,11 @@ class OrphanSweeper:
         except DecisionLogError as error:
             return (self._log_failed(run, error),)
         return ()
+
+    def _kept_folder(self, run: StoredRun) -> tuple[str, ...]:
+        """Name the run's sandbox when it is still there: nothing was sealed from it."""
+        sandbox = Path(self._run_area) / run.run_id.sandbox_name
+        return (f"the run folder is kept: {sandbox}",) if sandbox.is_dir() else ()
 
     def _facts(self, run: StoredRun, bound: float) -> RunFacts:
         """Collect what is known about a dead run: no ledger survives, so only what is stored."""
