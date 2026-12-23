@@ -1,6 +1,8 @@
 """Removing a run's worktree touches its own record and no other, against real Git."""
 
+import os
 import shutil
+import stat
 import tempfile
 import unittest
 from contextlib import AbstractContextManager
@@ -139,8 +141,8 @@ class PlantedLinkTests(OwnRecordCase):
         (self.mine / "unsaved.txt").write_text("work\n", encoding="utf-8")
         shutil.rmtree(prepared.worktree_dir)
         Path(prepared.worktree_dir).symlink_to(self.mine)
-        Path(prepared.sandbox_dir).chmod(0o500)
-        self.addCleanup(Path(prepared.sandbox_dir).chmod, 0o700)
+        os.chflags(prepared.worktree_dir, stat.UF_IMMUTABLE, follow_symlinks=False)
+        self.addCleanup(os.chflags, prepared.worktree_dir, 0, follow_symlinks=False)
         with self.assertRaises(OSError, msg="the removal that failed is told"):
             self.workspace.retire(prepared, keep_sandbox=False)
         self.assertEqual(
@@ -207,7 +209,8 @@ class UnremovableRecordTests(OwnRecordCase):
         with self.refuse_to_remove(), self.assertRaises(WorkspaceError) as caught:
             self.workspace.prepare(self.repo, RUN_ID)
         self.assertIn("rev-parse failed", str(caught.exception), msg="the first error")
-        self.assertIn("worktree failed", " ".join(added_notes(caught.exception)), msg="and the note")
+        notes = " ".join(added_notes(caught.exception))
+        self.assertIn("worktree failed", notes, msg="and the note")
 
     def test_a_repository_that_cannot_be_read_is_not_taken_for_a_removed_record(self) -> None:
         """The record may well be there."""

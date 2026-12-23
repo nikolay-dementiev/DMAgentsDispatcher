@@ -197,30 +197,36 @@ class GitWorkspace:
 
     def forget(self, repo: str, run_id: RunId) -> None:
         """Remove the worktree record of a run whose sandbox is already gone."""
+        if not Path(repo).is_dir():
+            return  # the repository is gone, and every record with it
         try:
             top = self._repository_root(repo)
-        except WorkspaceNotGitError:
-            return  # no repository is left, so no record of the run is left either
+        except WorkspaceNotGitError as error:
+            message = f"the worktree record of the run could not be looked for: {error}"
+            raise WorkspaceError(message) from error
         self._remove_own(top, Path(self._run_area) / run_id.sandbox_name)
 
     def _remove_own(self, top: str, sandbox: Path) -> None:
-        """Remove the run's folder and the record of its worktree; nothing of anybody else.
+        """Remove the run's folder and then the record of its worktree; nothing of anybody else.
 
         Never `worktree prune`: that drops the record of every worktree whose folder is away.
-        The record is removed also when the folder could not be, and only when there is one.
+        The worker may write in its sandbox, so a link left there is never followed, and Git is
+        asked to remove a record only when nothing of the run is left on disk: given a path that
+        leads elsewhere, it would delete what is there.
         """
-        worktree = sandbox / "worktree"
-        try:
-            if sandbox.exists():
-                shutil.rmtree(sandbox)
-        finally:
-            common = (
-                self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
-                .stdout.decode("utf-8")
-                .strip()
-            )
-            if _registered_gitdir(Path(common), worktree) is not None:
-                self._git.run(top, "worktree", "remove", "--force", str(worktree.resolve()))
+        if sandbox.is_symlink():
+            message = f"{sandbox} is a link, not the sandbox of a run; nothing was removed"
+            raise WorkspaceError(message)
+        if sandbox.exists():
+            shutil.rmtree(sandbox)
+        common = (
+            self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            .stdout.decode("utf-8")
+            .strip()
+        )
+        worktree = sandbox.parent.resolve() / sandbox.name / "worktree"
+        if _registered_gitdir(Path(common), worktree) is not None:
+            self._git.run(top, "worktree", "remove", "--force", str(worktree))
 
     def _repository_root(self, repo: str) -> str:
         """Return the top-level directory of the repository containing `repo`."""
@@ -358,7 +364,8 @@ def _registered_gitdir(common: Path, worktree: Path) -> Path | None:
     wanted = worktree.resolve() / ".git"
     for admin in sorted((common / "worktrees").glob("*")):
         try:
-            recorded = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+            # a repository may record the path relative to the record itself
+            recorded = admin / (admin / "gitdir").read_text(encoding="utf-8").strip()
         except OSError:
             continue  # a half-made or half-removed record names no worktree
         if recorded.resolve() == wanted:
