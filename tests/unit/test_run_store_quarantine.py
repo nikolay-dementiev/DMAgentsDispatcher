@@ -358,7 +358,7 @@ class MigrationTests(QuarantineStoreCase):
         """The next version is not guessed at."""
         self.make_store()
         with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("UPDATE schema_meta SET version = 8")
+            connection.execute("UPDATE schema_meta SET version = 9")
             connection.commit()
         with self.assertRaises(RunStoreError, msg="newer schema"):
             self.make_store()
