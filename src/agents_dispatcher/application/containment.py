@@ -7,6 +7,7 @@ them. The run counts as empty after `empty_rounds` consecutive complete looks th
 a look that could not read the whole table proves nothing and resets the count.
 """
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -232,7 +233,7 @@ class RunObserver:
         self._clock = clock
         self._settings = settings
         self._facts = facts
-        self._last_look: float | None = None
+        self._next_look: float | None = None
         self._last_paths: float | None = None
         start = clock.now()
         self._complete_look = start
@@ -241,6 +242,7 @@ class RunObserver:
         self._owed_paths = False  # a due path look failed: the next look reads them once more
         self._unread = 0
         self._took = 0.0
+        self._path_said = ""  # what was wrong with the last look that read paths
         self._weight = 0
         self._descriptors = 0
 
@@ -252,8 +254,7 @@ class RunObserver:
     def memory(self) -> int:
         """Return the footprint in bytes of the tracked tree, looking again when one is due."""
         now = self._clock.now()
-        interval = RETRY_S if self._incomplete else self._settings.process_interval_s
-        if self._last_look is None or now - self._last_look >= interval:
+        if self._next_look is None or now >= self._next_look:
             self._look(now)
         return self._weight
 
@@ -267,7 +268,8 @@ class RunObserver:
             age = now - last
             if age > maximum:
                 said = f"no complete {name} look for {age:.1f} s (maximum {maximum:g} s)"
-                return f"{said}; {self._last_look_said()}"
+                told = self._path_said if name == "path" else ""
+                return f"{said}; {told or self._last_look_said()}"
         return None
 
     def _last_look_said(self) -> str:
@@ -279,9 +281,14 @@ class RunObserver:
         return f"the last look could not read {self._unread} processes"
 
     def descriptors(self) -> int:
-        """Return the open descriptors summed over the tracked tree, looking again when due."""
-        self.memory()
+        """Return the descriptors summed over the tracked tree in the look `memory` last took."""
         return self._descriptors
+
+    def next_look_in(self) -> float:
+        """Return the seconds until the next look is due; infinity before the first one."""
+        if self._next_look is None:
+            return math.inf  # nothing is owed yet: the first look follows the first report
+        return max(0.0, self._next_look - self._clock.now())
 
     def _look(self, now: float) -> None:
         """Read the table, attribute, remember and weigh."""
@@ -290,13 +297,20 @@ class RunObserver:
         snapshot = self._census.look(
             paths=paths, marker_since=self._facts.shim.start_time, newer_only=True
         )
-        self._last_look = now
-        self._took = self._clock.now() - now
+        end = self._clock.now()
+        self._took = end - now
         self._incomplete = not snapshot.complete
         self._unread = snapshot.unread
+        # A retry pauses from the end of the look, so a slow one is not followed at once; a
+        # complete look keeps its cadence from the start, which its maximum age is counted from.
+        if snapshot.complete:
+            self._next_look = now + self._settings.process_interval_s
+        else:
+            self._next_look = end + RETRY_S
         self._owed_paths = due and not snapshot.complete  # once, so cheap looks still get through
         if paths:
             self._last_paths = now
+            self._path_said = self._last_look_said()
         if snapshot.complete:
             self._complete_look = now
             if paths:

@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.os_disk_walk import OsDiskWalk
@@ -94,6 +93,18 @@ class GoneTable:
         """Say the process is gone."""
         return Absence.GONE
 
+    def group_members(self, pgid: int) -> list[int]:
+        """Name nobody."""
+        return []
+
+    def footprint(self, pid: int) -> int | None:
+        """Weigh nothing."""
+        return None
+
+    def environment(self, pid: int) -> dict[str, str] | None:
+        """Show nothing."""
+        return None
+
 
 class NoSleeper:
     """Returns at once."""
@@ -144,13 +155,14 @@ class WatchLoopTests(unittest.TestCase):
             new_process_id=lambda: "worker",
             observer=SpyCleanupObserver(),
         )
-        nothing: Callable[[object], None] = lambda _identity: None
+        tree = os.fspath(root / "tree")
+        run_id = RunId("3f2b8c1e-9d4a-4e6b-8a1c-2f5d7e9b0c11")
         outcome = confinement.run(
             WorkerCommand((sys.executable,), {}, "brief", os.fspath(root)),
-            PreparedWorkspace("base", RunId("3f2b8c1e-9d4a-4e6b-8a1c-2f5d7e9b0c11"), os.fspath(root), os.fspath(root / "tree"), "b"),
+            PreparedWorkspace("base", run_id, os.fspath(root), tree, "branch"),
             EgressEndpoint("127.0.0.1", 9),
             Limits(hard_s=600.0, memory_bytes=1 << 40),
-            nothing,
+            lambda _identity: None,
             lambda: False,
             TaskMode.READ,
         )
