@@ -5,11 +5,15 @@ the final drain reads what is left. A character cut between two reads is held un
 """
 
 import codecs
+import errno
 import os
 from collections.abc import Callable
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
+
+# A link (two ways) or something that is no regular file: the next look would find the same.
+REFUSALS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EINVAL, errno.EOPNOTSUPP})
 
 
 class OutputTail:
@@ -47,8 +51,9 @@ class OutputTail:
                 data = handle.read(limit)
         except FileNotFoundError:
             return False  # the worker has not written yet
-        except OSError:
-            self._refused = True  # told once: a watch looks many times a second
+        except OSError as error:
+            # What was put in the file's place stays there: told once, not at every look.
+            self._refused = error.errno in REFUSALS
             raise
         if not data:
             return False
