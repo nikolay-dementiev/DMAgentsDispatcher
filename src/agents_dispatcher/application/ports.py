@@ -111,6 +111,9 @@ class ExecutionOutcome:
     cleanup_uncertain: bool = (
         False  # the table was never shown empty, whether or not a survivor was seen
     )
+    faults: tuple[str, ...] = ()  # everything that failed after the start, the first one first
+    log_unavailable: str | None = None  # set when the work log broke the watch
+    output_unread: bool = False  # the output of the worker could not be read back
 
 
 @dataclass(frozen=True)
@@ -323,7 +326,9 @@ class Confinement(Protocol):
 
         A READ `mode` confines the worker so that it cannot change the worktree at all.
 
-        Raise `LaunchError` when the worker never started.
+        Raise `LaunchError` only when the run is shown to have started nothing. Once the worker
+        may have started, a fault is part of the outcome, not an exception: the caller learns
+        what was seen, what is left and what failed.
         """
         ...
 

@@ -62,9 +62,12 @@ class WatchFaultTests(LauncherCase):
 
     def test_a_watch_broken_by_the_work_log_names_the_log(self) -> None:
         """The caller tells it as an unavailable log, not as a lost observation."""
-        outcome = self.execute(
-            "import time; time.sleep(60)", should_stop=raising(WorkLogError("disk full"))
-        )
+
+        def poll() -> bool:
+            message = "disk full"
+            raise WorkLogError(message)
+
+        outcome = self.execute("import time; time.sleep(60)", should_stop=poll)
         self.assertEqual(outcome.log_unavailable, "disk full", msg="the cause")
         self.assertIsNone(outcome.observation_lost, msg="one reason only")
 
