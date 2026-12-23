@@ -81,9 +81,11 @@ def _lines(items: list[dict[str, object]]) -> list[str]:
     """Return one line per item; log files that stay are counted in one line."""
     logs = [i for i in items if i.get("kind") == LOG_KIND and i.get("action") != "remove"]
     lines = [_line(item) for item in items if item not in logs]
-    if logs:
-        total = _size(sum(_bytes(item) for item in logs))
-        lines.append(f"  log files ({len(logs)})  {total}  not old enough yet")
+    for because in dict.fromkeys(str(item.get("because")) for item in logs):
+        same = [item for item in logs if str(item.get("because")) == because]
+        total = _size(sum(_bytes(item) for item in same))
+        why = "not old enough yet" if because == "not_yet" else _WHY.get(because, because)
+        lines.append(f"  log files ({len(same)})  {total}  {why}")
     return lines
 
 

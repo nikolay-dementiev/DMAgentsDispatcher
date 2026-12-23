@@ -17,6 +17,9 @@ READY = "READY"
 PENDING = "PENDING"
 
 
+_CALENDAR_END_S = 253_402_300_799.0  # the last second of the year 9999
+
+
 def started_payload(summary: RunSummary) -> dict[str, object]:
     """Return what `start` and `route` show for an accepted run."""
     return {"run_id": summary.run_id.value, "state": summary.state.name}
@@ -146,8 +149,15 @@ def _stored_item(item: ReportItem, format_time: Callable[[float], str]) -> dict[
         "because": item.because.value,
         "only_copy": item.only_copy,
         "ended_at": None if item.ended_at is None else format_time(item.ended_at),
-        "removes_at": None if item.not_before is None else format_time(item.not_before),
+        "removes_at": _date_or_none(item.not_before, format_time),
     }
+
+
+def _date_or_none(epoch_s: float | None, format_time: Callable[[float], str]) -> str | None:
+    """Return the date; None when there is none or it lies beyond the calendar."""
+    if epoch_s is None or epoch_s >= _CALENDAR_END_S:
+        return None
+    return format_time(epoch_s)
 
 
 def log_payload(result: LogResult, run_id: str | None) -> dict[str, object]:

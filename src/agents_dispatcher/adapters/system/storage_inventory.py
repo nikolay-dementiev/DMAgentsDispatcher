@@ -98,7 +98,7 @@ class DiskStorageInventory:
     def _found_run(self, run: StoredRun, text: int, failed: list[tuple[str, str]]) -> FoundRun:
         """Return one run with what of its folder is there."""
         folder = os.path.join(self._places.run_area, run.run_id.sandbox_name)  # noqa: PTH118
-        present = _is_folder(folder, failed)
+        present = _is_folder(folder, failed) is not False  # doubt says it is there
         inside = os.path.join(folder, DIAGNOSTICS_FOLDER)  # noqa: PTH118
         facts = RunFacts(
             state=run.state,
@@ -117,7 +117,7 @@ class DiskStorageInventory:
             folder=folder if present else None,
             folder_bytes=_size(folder, failed) if present else 0,
             diagnostics_bytes=(
-                _size(inside, failed) if present and _is_folder(inside, failed) else None
+                _size(inside, failed) if present and _is_folder(inside, failed) is True else None
             ),
         )
 
@@ -178,24 +178,24 @@ def _entries(folder: str, failed: list[tuple[str, str]]) -> list[os.DirEntry[str
         return []
 
 
-def _is_folder(path: str, failed: list[tuple[str, str]]) -> bool:
-    """Say whether a folder, not a link to one, is at `path`; what cannot be seen is named."""
+def _is_folder(path: str, failed: list[tuple[str, str]]) -> bool | None:
+    """Say whether a folder, not a link to one, is at `path`; None and named when unseen."""
     try:
         return stat.S_ISDIR(os.lstat(path).st_mode)
     except FileNotFoundError:
         return False
     except OSError as error:
         failed.append((path, str(error)))
-        return False
+        return None
 
 
 def _size(path: str, failed: list[tuple[str, str]]) -> int:
-    """Return the allocated bytes under `path`; what cannot be measured is named and counts 0."""
-    try:
-        return OsDiskWalk().measure([path]).allocated_bytes
-    except OSError as error:
-        failed.append((path, str(error)))
-        return 0
+    """Return the allocated bytes under `path`; what cannot be read is named and left out."""
+
+    def name(unread: str, error: OSError) -> None:
+        failed.append((unread, str(error)))
+
+    return OsDiskWalk().measure([path], name).allocated_bytes
 
 
 def _written(entry: os.DirEntry[str], failed: list[tuple[str, str]]) -> float:

@@ -130,7 +130,6 @@ class TextTests(unittest.TestCase):
         self.assertIn("log files (3)  30 B  not old enough yet", printed, msg="counted")
         self.assertNotIn("/logs/0", printed, msg="not listed")
 
-
     def test_log_files_that_stay_are_counted_by_their_reason(self) -> None:
         """A log held for a run is not called young."""
         logs = [
@@ -139,7 +138,7 @@ class TextTests(unittest.TestCase):
         ]
         printed = self.text("gc", report(*logs))
         self.assertIn("log files (1)  10 B  not old enough yet", printed, msg="young")
-        self.assertIn("log files (1)  20 B  the run has not ended", printed, msg="held")
+        self.assertIn("log files (1)  20 B  until the run ends", printed, msg="held")
 
     def test_a_time_no_calendar_holds_is_not_named(self) -> None:
         """A huge retention time means never; it must not lose the whole answer."""

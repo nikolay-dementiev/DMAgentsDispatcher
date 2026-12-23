@@ -16,7 +16,7 @@ from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.domain.retention import judge_file
 
 
-def runs_to_keep(settings: Settings) -> frozenset[str] | None:
+def runs_to_keep(settings: Settings, log: RecordWriter) -> frozenset[str] | None:
     """Return the runs whose logs a pass must not remove, or None when the store cannot be read.
 
     A run that is not over, or that is in quarantine or released and not yet verified absent, is
@@ -26,16 +26,18 @@ def runs_to_keep(settings: Settings) -> frozenset[str] | None:
         store = open_account_store(settings)
         unfinished = {run.run_id.value for run in store.unfinished()}
         awaiting = {run_id.value for run_id in store.awaiting()}
-    except (RunStoreError, OSError):
+    except (RunStoreError, OSError) as error:
+        _warn(log, "retention.runs_unreadable", error)
         return None
     return frozenset(unfinished | awaiting)
 
 
-def log_expiry(settings: Settings) -> Callable[[float], bool]:
+def log_expiry(settings: Settings, log: RecordWriter) -> Callable[[float], bool]:
     """Return the decision for a log file; without the sightings no file is old enough."""
     try:
         seen = open_account_store(settings).sightings()
-    except (RunStoreError, OSError):
+    except (RunStoreError, OSError) as error:
+        _warn(log, "retention.sightings_unreadable", error)
         return lambda _: False
     now = time.time()
     return lambda written_at: judge_file(written_at, settings.retention_log_s, seen, now).removable
@@ -50,17 +52,21 @@ def apply_account_retention(settings: Settings, log: RecordWriter) -> None:
     try:
         open_account_store(settings).note_seen()
     except (RunStoreError, OSError) as error:
-        write_record(
-            log,
-            RecordKind.LOG_FAILURE,
-            RecordLevel.WARNING,
-            "retention",
-            "retention.sighting_failed",
-            data={"error": str(error)},
-        )
+        _warn(log, "retention.sighting_failed", error)
     run_retention(
         settings.logging_directory,
-        log_expiry(settings),
+        log_expiry(settings, log),
         log,
-        runs_to_keep(settings),
+        runs_to_keep(settings, log),
+    )
+
+
+def _warn(log: RecordWriter, action: str, error: Exception) -> None:
+    write_record(
+        log,
+        RecordKind.LOG_FAILURE,
+        RecordLevel.WARNING,
+        "retention",
+        action,
+        data={"error": str(error)},
     )

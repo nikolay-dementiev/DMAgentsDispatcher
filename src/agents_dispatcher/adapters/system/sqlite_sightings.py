@@ -28,17 +28,17 @@ class AccountClock:
 def write_due(
     connection: sqlite3.Connection, clock: AccountClock, *, ended_at: float | None = None
 ) -> None:
-    """Add a row when one is due; the caller holds the write transaction.
+    """Add a row when one is due, and always for the end of a run; the caller holds the write.
 
-    For the end of a run the row's wall time is not later than `ended_at`, so that the age of
-    what ends counts from this row and not from an older one.
+    The row of an end has a wall time not later than `ended_at`, so that the age of what ends
+    counts from this row and not from an older one.
     """
     now = clock.read()
     if ended_at is not None:
         now = replace(now, wall_s=min(now.wall_s, ended_at))
     row = connection.execute(_NEWEST_FIRST).fetchone()
     last = None if row is None else Sighting(*row)
-    if sighting_due(last, now, clock.interval_s):
+    if ended_at is not None or sighting_due(last, now, clock.interval_s):
         connection.execute(
             "INSERT INTO account_seen (wall_s, boot_id, continuous_s) VALUES (?, ?, ?)",
             (now.wall_s, now.boot_id, now.continuous_s),
