@@ -1,8 +1,7 @@
 """Removing a run's worktree touches its own record and no other, against real Git."""
 
-import os
 import shutil
-import stat
+import subprocess
 import tempfile
 import unittest
 from contextlib import AbstractContextManager
@@ -19,6 +18,11 @@ from agents_dispatcher.domain.run import RunState
 from tests.support.git_repo import git, make_repo
 from tests.support.process_kit import plain_starter
 from tests.support.run_spies import RUN_ID
+
+
+def set_flag(flag: str, link: str) -> None:
+    """Set a file flag on the link itself; the command, because `os` has it on macOS only."""
+    subprocess.run(["/usr/bin/chflags", "-h", flag, link], check=True)  # noqa: S603 - fixed argv
 
 
 class OwnRecordCase(unittest.TestCase):
@@ -141,8 +145,8 @@ class PlantedLinkTests(OwnRecordCase):
         (self.mine / "unsaved.txt").write_text("work\n", encoding="utf-8")
         shutil.rmtree(prepared.worktree_dir)
         Path(prepared.worktree_dir).symlink_to(self.mine)
-        os.chflags(prepared.worktree_dir, stat.UF_IMMUTABLE, follow_symlinks=False)
-        self.addCleanup(os.chflags, prepared.worktree_dir, 0, follow_symlinks=False)
+        set_flag("uchg", prepared.worktree_dir)
+        self.addCleanup(set_flag, "nouchg", prepared.worktree_dir)
         with self.assertRaises(OSError, msg="the removal that failed is told"):
             self.workspace.retire(prepared, keep_sandbox=False)
         self.assertEqual(
