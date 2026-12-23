@@ -4,7 +4,7 @@ import signal
 import unittest
 
 from agents_dispatcher.adapters.system.os_signaller import OsSignaller
-from agents_dispatcher.adapters.system.process_census import LibprocCensus
+from agents_dispatcher.adapters.system.process_census import ENVIRONMENT_READS, LibprocCensus
 from agents_dispatcher.application.ports import SignalResult
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
 
@@ -23,6 +23,7 @@ class ScriptedTable:
         self.vanished_after_environment: set[int] = set()
         self.unreadable_reads: dict[int, int] = {}  # reads that fail before the environment shows
         self._environment_reads: set[int] = set()
+        self.reads: list[str] = []  # the path reads that were made
 
     def listing(self) -> list[int] | None:
         """Return the scripted pids."""
@@ -46,10 +47,12 @@ class ScriptedTable:
 
     def cwd(self, pid: int) -> str | Absence:
         """Return the scripted working directory."""
+        self.reads.append("cwd")
         return self.cwds.get(pid, "/")
 
     def open_paths(self, pid: int) -> tuple[str, ...] | Absence:
         """Return the scripted open files."""
+        self.reads.append("files")
         return self.files.get(pid, ())
 
     def footprint(self, pid: int) -> int | None:  # noqa: ARG002 - the scripted table has none
@@ -87,6 +90,48 @@ class ProcessIdTests(unittest.TestCase):
         self.table.unreadable_reads[500] = 99
         (row,) = self.census.look(paths=False, marker_since=2000.0).rows
         self.assertFalse(row.environment_read, msg="not known")
+
+
+class WatchReadTests(unittest.TestCase):
+    """What a look for the watch reads, and what it says when it could not read all."""
+
+    def setUp(self) -> None:
+        """Create the scripted table and the census over it."""
+        super().setUp()
+        self.table = ScriptedTable()
+        self.census = LibprocCensus(self.table, pause=lambda _seconds: None)
+        self.table.pids = [500]
+        self.table.environments[500] = {MARKER_ENV: "run-1"}
+        self.table.cwds[500] = "/state/runs/x"
+
+    def test_an_older_process_is_listed_without_environment_and_paths(self) -> None:
+        """It cannot carry the marker, and a path match on it never attributes it."""
+        snapshot = self.census.look(paths=True, marker_since=2000.0, newer_only=True)
+        (row,) = snapshot.rows
+        self.assertEqual((row.marker, row.cwd, row.open_paths), (None, None, ()), msg="not read")
+        self.assertFalse(row.environment_read, msg="not known")
+        self.assertEqual(self.table.reads, [], msg="neither read was made")
+        self.assertTrue(snapshot.complete, msg="nothing is missing")
+
+    def test_a_cleanup_still_reads_the_paths_of_an_older_process(self) -> None:
+        """It reports such a process in the run folder."""
+        (row,) = self.census.look(paths=True, marker_since=2000.0).rows
+        self.assertEqual(row.cwd, "/state/runs/x", msg="read")
+
+    def test_what_was_refused_is_read_again_at_the_end_of_the_look(self) -> None:
+        """An exec that was in progress has finished by then."""
+        self.table.pids = [500, 501]
+        self.table.environments[501] = {}
+        self.table.unreadable_reads[500] = ENVIRONMENT_READS
+        snapshot = self.census.look(paths=False, marker_since=1.0)
+        self.assertEqual((snapshot.complete, snapshot.unread), (True, 0), msg="read at the end")
+        self.assertEqual([row.key.pid for row in snapshot.rows], [501, 500], msg="both")
+
+    def test_an_incomplete_look_counts_what_it_could_not_read(self) -> None:
+        """The message of a lost run names it."""
+        self.table.unreadable_reads[500] = 99
+        snapshot = self.census.look(paths=False, marker_since=1.0)
+        self.assertEqual((snapshot.complete, snapshot.unread), (False, 1), msg="one")
 
 
 class CompletenessTests(unittest.TestCase):

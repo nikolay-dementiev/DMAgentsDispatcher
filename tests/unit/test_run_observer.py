@@ -2,7 +2,7 @@
 
 import unittest
 
-from agents_dispatcher.application.containment import RunObserver
+from agents_dispatcher.application.containment import RETRY_S, RunObserver
 from agents_dispatcher.application.settings import ObservationSettings
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
@@ -128,6 +128,45 @@ class ObserverTests(unittest.TestCase):
             self.observer.memory()
         lost = self.observer.lost()
         self.assertIn("path", lost or "", "the path look is named")
+
+    def test_the_watch_asks_for_newer_processes_only(self) -> None:
+        """Older ones cannot belong to the run by what such a read would show."""
+        self.observer.memory()
+        self.assertEqual(self.world.newer_onlys, [True], msg="asked so")
+
+    def test_an_incomplete_look_is_tried_again_soon_with_the_paths_it_owed(self) -> None:
+        """Not a whole interval later."""
+        self.world.incomplete_on = {1}
+        self.observer.memory()
+        self.clock.advance(RETRY_S)
+        self.observer.memory()
+        self.assertEqual((self.world.looks, self.world.path_looks), (2, 2), msg="again, with paths")
+        self.clock.advance(RETRY_S)
+        self.observer.memory()
+        self.assertEqual(self.world.looks, 2, msg="a complete look waits for its interval")
+
+    def test_a_loss_says_how_many_processes_could_not_be_read(self) -> None:
+        """So that a refused read is not mistaken for a slow machine."""
+        self.observer.memory()
+        self.world.incomplete_from = 2
+        self.world.unread = 3
+        self.clock.advance(2.5)
+        self.observer.memory()
+        self.assertIn("could not read 3 processes", self.observer.lost() or "", msg="counted")
+
+    def test_a_loss_after_an_unlisted_table_says_so(self) -> None:
+        """No process was counted because there was no list."""
+        self.observer.memory()
+        self.world.incomplete_from = 2
+        self.clock.advance(2.5)
+        self.observer.memory()
+        self.assertIn("could not be listed", self.observer.lost() or "", msg="named")
+
+    def test_a_loss_after_slow_looks_says_how_long_the_look_took(self) -> None:
+        """The look was complete but the age ran out."""
+        self.world.after_look = lambda: self.clock.advance(2.5)
+        self.observer.memory()
+        self.assertIn("the last look took 2.5 s", self.observer.lost() or "", msg="duration")
 
     def test_complete_looks_are_never_a_loss(self) -> None:
         """A long run that keeps being looked at loses nothing."""

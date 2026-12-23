@@ -40,6 +40,8 @@ class FakeWorld:
         self.on_stop: Callable[[int], None] | None = None  # runs after a STOP is accepted
         self.marker_sinces: list[float | None] = []  # what each look was told about the marker
         self.path_looks = 0
+        self.newer_onlys: list[bool] = []
+        self.unread = 0  # how many processes an incomplete look says it could not read
         self.incomplete_from: int | None = None  # every look from this number on is incomplete
         self.paths_incomplete_from: int | None = None  # same, for looks that read paths
         self.incomplete_on: set[int] = set()  # look numbers that cannot be read completely
@@ -56,9 +58,12 @@ class FakeWorld:
         """Make `pid` a different process, as a reused pid would be."""
         self.processes[pid].key = ProcessKey(pid, start_time)
 
-    def look(self, *, paths: bool, marker_since: float | None = None) -> CensusSnapshot:
+    def look(
+        self, *, paths: bool, marker_since: float | None = None, newer_only: bool = False
+    ) -> CensusSnapshot:
         """Return the live processes; running forkers add a child first."""
         self.marker_sinces.append(marker_since)
+        self.newer_onlys.append(newer_only)
         self.looks += 1
         self.path_looks += 1 if paths else 0
         for process in list(self.processes.values()):
@@ -78,10 +83,8 @@ class FakeWorld:
             for p in self.processes.values()
             if p.alive
         )
-        snapshot = CensusSnapshot(
-            rows,
-            complete=self._complete(paths=paths),
-        )
+        complete = self._complete(paths=paths)
+        snapshot = CensusSnapshot(rows, complete=complete, unread=0 if complete else self.unread)
         if self.after_look is not None:
             self.after_look()
         return snapshot
