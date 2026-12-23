@@ -122,6 +122,15 @@ class WorkerLeftoverTests(LeftoverCase):
         deny(self.left / "pkg", "delete,readattr,readsecurity")
         self.assert_removed()
 
+    def test_links_with_access_lists(self) -> None:
+        """A link has a list of its own; one of them also hides what the link is."""
+        for name, rights in (("plain", "delete"), ("hidden", "delete,readattr,readsecurity")):
+            link = self.left / "pkg" / name
+            link.symlink_to("nowhere")
+            tool("/bin/chmod", "-h", "+a", f"everyone deny {rights}", str(link))
+        (self.left / "pkg").chmod(0o555)
+        self.assert_removed()
+
     def test_something_locked_far_below_the_longest_path(self) -> None:
         """A path of more than 1024 bytes cannot be named; the folders are brought up."""
         names = ["d" * 100] * 14
