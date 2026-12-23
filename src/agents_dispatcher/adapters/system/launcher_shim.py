@@ -114,20 +114,33 @@ def _stop_group(worker: subprocess.Popen[bytes], term_grace_s: float) -> int:
     deadline = time.monotonic() + term_grace_s
     while time.monotonic() < deadline:
         worker.poll()
-        if not _others_in_group(group):
+        if not _others_in_group(group, max(deadline - time.monotonic(), POLL_S)):
             return 0
         time.sleep(POLL_S)
     os.killpg(group, signal.SIGKILL)
     return 0
 
 
-def _others_in_group(group: int) -> bool:
-    """Return whether any process other than this shim is still in the group."""
+def _others_in_group(group: int, wait_s: float) -> bool:
+    """Return whether any process other than this shim is still in the group.
+
+    A look that cannot be taken within `wait_s` counts as "someone is still there": the group then
+    gets SIGKILL when the grace period ends.
+    """
     began = time.monotonic()
-    listing = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-        [PS, "-ax", "-o", "pid=,pgid="], stdout=subprocess.PIPE, text=True
-    )
-    output, _ = listing.communicate()
+    try:
+        listing = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            [PS, "-ax", "-o", "pid=,pgid="], stdout=subprocess.PIPE, text=True
+        )
+    except OSError as error:
+        sys.stderr.write(f"shim: cannot look at the process table: {error}\n")
+        return True
+    try:
+        output, _ = listing.communicate(timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        _end_look(listing)
+        _report(f"PS {listing.pid} {-signal.SIGKILL} {time.monotonic() - began:.3f}")
+        return True
     _report(f"PS {listing.pid} {listing.returncode} {time.monotonic() - began:.3f}")
     mine = {os.getpid(), listing.pid}
     for line in output.splitlines():
@@ -135,6 +148,17 @@ def _others_in_group(group: int) -> bool:
         if len(fields) == PS_FIELDS and int(fields[1]) == group and int(fields[0]) not in mine:
             return True
     return False
+
+
+def _end_look(listing: subprocess.Popen[str]) -> None:
+    """Kill a `ps` that does not answer; waiting for its end is bounded too."""
+    listing.kill()
+    if listing.stdout is not None:
+        listing.stdout.close()
+    try:
+        listing.wait(timeout=POLL_S)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(f"shim: ps {listing.pid} did not end after SIGKILL\n")
 
 
 if __name__ == "__main__":
