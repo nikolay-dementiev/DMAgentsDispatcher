@@ -137,30 +137,23 @@ class OwnFilesTests(ConfinementCase):
             self.assertTrue(folder.is_dir() and not folder.is_symlink(), msg=str(folder))
         self.assertFalse((logs / "added.txt").exists(), msg="nothing was written by path")
 
-    def test_the_flags_and_modes_of_the_trusted_folders_cannot_be_changed(self) -> None:
-        """A folder that cannot be listed or removed would hold the run's cleanup."""
-        before = [folder.stat().st_mode for folder in (self.sandbox, self.worktree)]
-        for folder, mode in zip((self.sandbox, self.worktree), before, strict=True):
-            self.addCleanup(folder.chmod, mode)  # or a failure leaves a folder nobody can remove
-        folders = (self.sandbox, self.worktree)
+    def test_the_flags_and_modes_of_the_sandbox_cannot_be_changed(self) -> None:
+        """A sandbox that cannot be listed would close the SDK's own logs."""
+        before = self.sandbox.stat().st_mode
+        self.addCleanup(self.sandbox.chmod, before)  # or a failure leaves it unremovable
+        folder = str(self.sandbox)
         rule = "everyone deny list,search,delete_child"
         self.execute(
             "import stat, subprocess\n"
             + attempts(
-                *(
-                    act
-                    for folder in map(str, folders)
-                    for act in (
-                        f"os.chmod({folder!r}, 0)",
-                        f"os.chflags({folder!r}, stat.UF_IMMUTABLE)",
-                        f"subprocess.run(['/bin/chmod', '+a', {rule!r}, {folder!r}])",
-                    )
-                )
+                f"os.chmod({folder!r}, 0)",
+                f"os.chflags({folder!r}, stat.UF_IMMUTABLE)",
+                f"subprocess.run(['/bin/chmod', '+a', {rule!r}, {folder!r}])",
             )
         )
-        self.assertEqual([folder.stat().st_mode for folder in folders], before, msg="modes")
-        listing = subprocess.run(  # noqa: S603 - fixed program, the test's own folders
-            ["/bin/ls", "-lOde", *map(str, folders)], capture_output=True, text=True, check=True
+        self.assertEqual(self.sandbox.stat().st_mode, before, msg="mode")
+        listing = subprocess.run(  # noqa: S603 - fixed program, the test's own folder
+            ["/bin/ls", "-lOde", folder], capture_output=True, text=True, check=True
         )
         self.assertNotIn("uchg", listing.stdout, msg="no flag")
         self.assertNotIn("everyone", listing.stdout, msg="no access list")
@@ -177,10 +170,12 @@ class OwnFilesTests(ConfinementCase):
             os.rename("d/new", "kept")
             shutil.rmtree("d")
             open({str(tmp / "a")!r}, "w").write("x")
-            os.mkdir({str(tmp / "src")!r})
-            open({str(tmp / "src" / "copied")!r}, "w").write("x")
-            for line in ("touch .", "cp -a " + {str(tmp / "src")!r} + "/. ."):
-                subprocess.run(["/bin/sh", "-c", line], check=True)
+            source = {str(tmp / "src")!r}
+            os.mkdir(source)
+            open(source + "/copied", "w").write("x")
+            os.chmod(source, 0o711)  # not the mode of the worktree, which a copy then sets
+            for line in ("touch .", "cp -a src/. .", "cp -Rp src/. .", "rsync -a src/ ./"):
+                subprocess.run(["/bin/sh", "-c", line.replace("src", source)], check=True)
             line = "echo to-out; echo to-err >&2"
             subprocess.run(["/bin/sh", "-c", line])
             """

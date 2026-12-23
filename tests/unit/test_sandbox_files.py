@@ -1,5 +1,6 @@
 """The SDK's own files in a sandbox are read and written only when they are what it made."""
 
+import contextlib
 import errno
 import os
 import tempfile
@@ -88,6 +89,14 @@ class OutputTailTests(PlantedFileCase):
         tail.drain()
         self.assertEqual(heard, ["said"], msg="followed on the next look")
 
+    def test_a_pipe_is_told_once(self) -> None:
+        """What was put in the file's place stays there."""
+        os.mkfifo(self.output)
+        tail = OutputTail(self.output, lambda _text: None, chunk_bytes=64)
+        with self.assertRaises(OSError, msg="told"):
+            tail.pump()
+        tail.pump()
+
     def test_an_ordinary_file_is_followed(self) -> None:
         """The control."""
         self.output.write_text("said", encoding="utf-8")
@@ -96,6 +105,40 @@ class OutputTailTests(PlantedFileCase):
 
 class OpenTests(PlantedFileCase):
     """The one way the SDK opens a file of its own there."""
+
+    def test_a_link_as_the_sandbox_is_refused(self) -> None:
+        """The first of the three names is not followed either."""
+        self.output.write_text("said", encoding="utf-8")
+        sandbox = self.root / "sandbox"
+        sandbox.rename(self.root / "moved")
+        sandbox.symlink_to(self.root / "moved")
+        with self.assertRaises(OSError, msg="refused"):
+            os.close(open_in_sandbox(self.output, os.O_RDONLY))
+
+    def test_no_open_leaves_a_descriptor_behind(self) -> None:
+        """The tail opens at every look, so a leak would end the supervisor after a while."""
+        self.output.write_text("said", encoding="utf-8")
+        os.mkfifo(self.logs / "pipe")
+        (self.logs / "link").symlink_to(self.output)
+        (self.root / "sandbox" / "linked").symlink_to(self.logs)
+        paths = [self.output, *(self.logs / name for name in ("missing", "pipe", "link"))]
+        paths.append(self.root / "sandbox" / "linked" / "stdout.txt")
+        before = len(list(Path("/dev/fd").iterdir()))
+        for path in paths * 20:
+            with contextlib.suppress(OSError):
+                os.close(open_in_sandbox(path, os.O_RDONLY))
+        self.assertEqual(len(list(Path("/dev/fd").iterdir())), before, msg="all closed")
+
+
+class NoteTests(PlantedFileCase):
+    """What the supervisor says about its own faults."""
+
+    def test_a_second_note_keeps_the_first(self) -> None:
+        """Notes are added, never written over."""
+        for text in ("first\n", "second\n"):
+            seatbelt_confinement._note(self.logs, text)  # noqa: SLF001 - the one writer
+        notes = (self.logs / "supervisor.txt").read_text(encoding="utf-8")
+        self.assertEqual(notes, "first\nsecond\n", msg="both")
 
     def test_what_is_not_a_regular_file_is_refused(self) -> None:
         """A pipe read without waiting gives an empty answer, which would pass for no output."""
