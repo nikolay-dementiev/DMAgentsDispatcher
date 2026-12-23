@@ -39,6 +39,7 @@ from agents_dispatcher.application.ports import (
 )
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.run import RunId, RunReport, RunState, Survivor, TerminalReason
 
 POLL_S = 0.05
@@ -265,6 +266,7 @@ class OrphanSweeper:
             worker_exit_status=None,
             duration_s=duration,
             report_json=report_text(orphan_report(run, duration, survivors, held, notes)),
+            kept_reason=KeptReason.ORPHANED,
         )
         try:
             if (

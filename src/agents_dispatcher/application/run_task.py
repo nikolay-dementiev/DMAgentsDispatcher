@@ -36,6 +36,7 @@ from agents_dispatcher.application.ports import (
     Workspace,
 )
 from agents_dispatcher.application.tool_feed import ToolCallFeed
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.routing import RunRouting, TaskMode
 from agents_dispatcher.domain.run import (
     Limits,
@@ -95,6 +96,16 @@ class _Cleanup:
     """
 
     keep_sandbox: bool = True
+
+
+def _kept_reason(*, undelivered: bool, unread: bool) -> KeptReason | None:
+    """Return why the folder of an ending run stays; undelivered outranks unread output.
+
+    A folder with an undelivered result may be its only copy; one kept for unread output is not.
+    """
+    if undelivered:
+        return KeptReason.NOT_DELIVERED
+    return KeptReason.OUTPUT_UNREAD if unread else None
 
 
 def _model_claim(
@@ -415,6 +426,7 @@ class RunTask:
             outcome.exit_status,
             duration,
             self._renderer.render(report),
+            _kept_reason(undelivered=delivery.failure is not None, unread=unread),
         )
         if held:
             self._store.quarantine(run_id, record, outcome.unresolved)
