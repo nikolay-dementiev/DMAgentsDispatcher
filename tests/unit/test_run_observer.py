@@ -95,6 +95,7 @@ class ObserverTests(unittest.TestCase):
         hidden.ppid = 1
         hidden.pgid = 201
         self.clock.advance(1.5)
+        self.observer.memory()
         self.assertEqual(self.observer.descriptors(), 110, "forty and seventy, the hidden one too")
 
     def test_a_process_that_ended_no_longer_counts(self) -> None:
@@ -144,6 +145,34 @@ class ObserverTests(unittest.TestCase):
         self.clock.advance(RETRY_S)
         self.observer.memory()
         self.assertEqual(self.world.looks, 2, msg="a complete look waits for its interval")
+
+    def test_the_pause_before_a_retry_counts_from_the_end_of_the_look(self) -> None:
+        """A slow look is not followed by another at once."""
+        self.world.incomplete_on = {1}
+        self.world.after_look = lambda: self.clock.advance(0.5)
+        self.observer.memory()
+        self.observer.memory()
+        self.assertEqual(self.world.looks, 1, msg="not at once")
+        self.assertAlmostEqual(self.observer.next_look_in(), RETRY_S, msg="from the end")
+
+    def test_the_descriptors_are_those_of_the_look_memory_took(self) -> None:
+        """One look for each turn of the watch."""
+        self.observer.memory()
+        self.clock.advance(5.0)
+        self.observer.descriptors()
+        self.assertEqual(self.world.looks, 1, msg="no second look")
+
+    def test_a_path_loss_speaks_of_the_last_look_that_read_paths(self) -> None:
+        """Not of a cheaper look that was taken since."""
+        self.world.paths_incomplete_from = 1
+        self.world.unread = 4
+        for _ in range(12):
+            self.observer.memory()
+            self.clock.advance(0.5)
+        self.observer.memory()
+        lost = self.observer.lost() or ""
+        self.assertIn("path", lost, msg="the path look is named")
+        self.assertIn("could not read 4 processes", lost, msg="and what it could not read")
 
     def test_a_loss_says_how_many_processes_could_not_be_read(self) -> None:
         """So that a refused read is not mistaken for a slow machine."""
