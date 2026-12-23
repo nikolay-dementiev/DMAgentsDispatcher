@@ -6,6 +6,7 @@ canonical (symbolic links resolved) because the kernel matches resolved paths.
 """
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from agents_dispatcher.domain.routing import TaskMode
 
@@ -111,6 +112,7 @@ def render_profile(inputs: ProfileInputs) -> str:
         f"(deny {CLOSING_WRITES} (literal {sandbox}))",
         *(f"(deny file-read* (subpath {_path(path)}))" for path in inputs.denied_reads),
         f"(allow file-read* (subpath {sandbox}))",
+        *_way_to(inputs.sandbox_dir, inputs.denied_reads),
         "(deny signal (target others))",
         "(allow signal (target self))",
         "(allow signal (target same-sandbox))",
@@ -120,6 +122,21 @@ def render_profile(inputs: ProfileInputs) -> str:
         f'(allow network-outbound (remote ip "localhost:{inputs.proxy_port}"))',
     ]
     return "\n".join(lines) + "\n"
+
+
+def _way_to(sandbox: str, denied: tuple[str, ...]) -> list[str]:
+    """Return the allowance for the closed folders above the sandbox: their metadata, no names.
+
+    `mkdir -p`, `cd` and `realpath` ask about every folder on the way down. `literal` only, so
+    nothing beside the way is opened.
+    """
+    closed = [
+        folder
+        for folder in reversed(PurePosixPath(sandbox).parents)
+        if any(folder.is_relative_to(path) for path in denied)
+    ]
+    literals = " ".join(f"(literal {_path(str(folder))})" for folder in closed)
+    return [f"(allow file-read-metadata {literals})"] if closed else []
 
 
 def _vendor_rule(write: VendorWrite) -> str:
