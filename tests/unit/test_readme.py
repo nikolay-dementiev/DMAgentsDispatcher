@@ -106,7 +106,7 @@ class ReadmeTests(unittest.TestCase):
             "runs/<run id>/run.log",
             "JSON lines",
             "logging.rotate_bytes",
-            "logging.retention_days",
+            "retention.log_s",
             "logging.display_time_zone",
             "logging.redaction_patterns",
             "names of the environment variables",

@@ -37,7 +37,7 @@ class RetentionTests(unittest.TestCase):
         self, days: int = 30, kept: frozenset[str] | None = frozenset()
     ) -> tuple[list[str], list[str]]:
         """Apply retention and return the removed names and the failed names."""
-        report = apply_retention(str(self.folder), NOW, days, kept)
+        report = apply_retention(str(self.folder), NOW, days * DAY_S, kept)
         removed = sorted(str(path.relative_to(self.folder)) for path in report.removed)
         failed = sorted(str(path.relative_to(self.folder)) for path, _ in report.failed)
         return removed, failed
@@ -184,7 +184,7 @@ class RetentionTests(unittest.TestCase):
     def test_a_log_folder_that_does_not_exist_is_nothing_to_do_and_is_not_created(self) -> None:
         """A fresh account."""
         missing = self.root / "never"
-        report = apply_retention(str(missing), NOW, 30)
+        report = apply_retention(str(missing), NOW, 30 * DAY_S)
         self.assertEqual((report.removed, report.failed), ((), ()), msg="empty report")
         self.assertFalse(missing.exists(), msg="nothing was created")
 

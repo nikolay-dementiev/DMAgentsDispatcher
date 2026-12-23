@@ -45,7 +45,7 @@ class RunRetentionTests(unittest.TestCase):
 
     def test_removed_files_are_counted_in_one_record(self) -> None:
         """Nothing disappears without a trace."""
-        run_retention(str(self.folder), 30, NOW, self.log)
+        run_retention(str(self.folder), 30 * DAY_S, NOW, self.log)
         self.assertFalse(self.old.exists(), msg="the old file is gone")
         (record,) = read_records(self.folder)
         self.assertEqual(record["action"], "log.retention", msg="the action")
@@ -53,7 +53,7 @@ class RunRetentionTests(unittest.TestCase):
 
     def test_a_pass_that_removes_nothing_writes_nothing(self) -> None:
         """A quiet log stays quiet."""
-        run_retention(str(self.folder), 100000, NOW, self.log)
+        run_retention(str(self.folder), 100000 * DAY_S, NOW, self.log)
         self.assertEqual(len(read_records(self.folder)), 0, msg="no record")
 
     def test_a_file_that_cannot_be_removed_is_a_warning_record_with_the_path(self) -> None:
@@ -67,7 +67,7 @@ class RunRetentionTests(unittest.TestCase):
             real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
 
         with mock.patch.object(Path, "unlink", unlink):
-            run_retention(str(self.folder), 30, NOW, self.log)
+            run_retention(str(self.folder), 30 * DAY_S, NOW, self.log)
         failures = [r for r in read_records(self.folder) if r["action"] == "log.retention_failed"]
         self.assertEqual(len(failures), 1, msg="one failure record")
         self.assertEqual(failures[0]["level"], "warning", msg="a warning")
