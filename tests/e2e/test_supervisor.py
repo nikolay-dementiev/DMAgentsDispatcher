@@ -45,18 +45,24 @@ SPEC = SourceRef(
         "claude -p --output-format stream-json --verbose prints one event per line, the last one a "
         "result event with type, subtype, is_error and result "
         "(tests/fixtures/claude/stream_json_live.jsonl); "
-        "claude --version prints '<version> (Claude Code)'."
+        "claude --version prints '<version> (Claude Code)'; claude auth status prints one JSON "
+        "object with loggedIn and exits 0 when logged in "
+        "(tests/fixtures/claude/auth_status_in.json)."
     ),
 )
+# What every fake answers before its body. A fake that runs its body for the login status too
+# keeps the supervisor waiting for the whole inspector limit, twice in one run.
+ANSWERS = (
+    'case "$1" in\n'
+    '  --version) echo "2.1.304 (Claude Code)"; exit 0;;\n'
+    "  auth) echo '{\"loggedIn\": true}'; exit 0;;\n"
+    "esac\n"
+)
 BODY = (
-    'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
-    "brief=$(cat)\nprintf '%s\\n' \"$brief\" > greeting.txt\n"
+    ANSWERS + "brief=$(cat)\nprintf '%s\\n' \"$brief\" > greeting.txt\n"
     'printf \'{"type":"result","subtype":"success","is_error":false,"result":"done"}\\n\'\n'
 )
-SLOW_BODY = (
-    'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
-    "cat > /dev/null\nsleep 60\n"
-)
+SLOW_BODY = ANSWERS + "cat > /dev/null\nsleep 60\n"
 TASK = "add a greeting file"
 
 
@@ -289,8 +295,7 @@ class SupervisorDeathTests(SupervisorCase):
         """Start the real supervisor on a worker that does `work`, then sleeps; wait for RUNNING."""
         FakeExecutable(
             "claude",
-            'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
-            f"cat > /dev/null\n{work}sleep 300\n",
+            ANSWERS + f"cat > /dev/null\n{work}sleep 300\n",
             SPEC,
         ).write_to(self.bin)
         process = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
@@ -399,8 +404,7 @@ class StopThroughTheStoreTests(SupervisorCase):
         """The caller needs no connection to the supervisor: the store is the channel."""
         FakeExecutable(
             "claude",
-            'case "$1" in --version) echo "2.1.304 (Claude Code)"; exit 0;; esac\n'
-            "cat > /dev/null\nsleep 120\n",
+            ANSWERS + "cat > /dev/null\nsleep 120\n",
             SPEC,
         ).write_to(self.bin)
         process = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
