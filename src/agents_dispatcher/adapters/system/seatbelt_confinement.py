@@ -10,6 +10,7 @@ cleanup rounds find what is left by group, ancestry, marker and folder, stop it 
 import contextlib
 import json
 import os
+import stat
 import sys
 import time
 from collections.abc import Callable
@@ -20,9 +21,11 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskReading, DiskWatch
-from agents_dispatcher.adapters.system.log_excerpt import digest_file, digest_of
+from agents_dispatcher.adapters.system.log_excerpt import digest_of, digest_stream
 from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.protection import never_signalled
+from agents_dispatcher.adapters.system.run_folders import run_folders
+from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
 from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProfileInputs,
     ProviderProfile,
@@ -179,9 +182,11 @@ def _output_size(logs: Path) -> int:
     total = 0
     for name in CAPTURED_LOGS:
         try:
-            total += (logs / name).stat().st_size
+            status = (logs / name).lstat()
         except FileNotFoundError:
             continue  # not created yet: nothing written
+        if stat.S_ISREG(status.st_mode):  # a link has no size of the worker's own
+            total += status.st_size
     return total
 
 
@@ -355,7 +360,9 @@ class SeatbeltConfinement:
         unread = False
         stdout = ""
         try:
-            stdout = (logs / "stdout.txt").read_text(encoding="utf-8", errors="replace")
+            descriptor = open_in_sandbox(logs / "stdout.txt", os.O_RDONLY)
+            with os.fdopen(descriptor, encoding="utf-8", errors="replace") as handle:
+                stdout = handle.read()
         except OSError as error:
             unread = True
             faults = [*faults, f"the output of the worker could not be read: {error}"]
@@ -570,7 +577,9 @@ class SeatbeltConfinement:
         started = worker.started_at
         output: OutputDigest | None
         try:
-            output = digest_file(logs / "stdout.txt", TAIL_CHUNK_BYTES)
+            descriptor = open_in_sandbox(logs / "stdout.txt", os.O_RDONLY)
+            with os.fdopen(descriptor, "rb") as handle:
+                output = digest_stream(handle, TAIL_CHUNK_BYTES)
         except FileNotFoundError:
             output = digest_of(b"")  # the worker never wrote: an empty output is the truth
         except OSError as error:
@@ -671,9 +680,7 @@ class SeatbeltConfinement:
         basics = self._table.basics(shim_pid)
         # A shim that is already unreadable still started after `before_start`.
         start = basics.start_time if isinstance(basics, ProcessBasics) else before_start
-        roots = tuple(
-            str(Path(path).resolve()) for path in (workspace.sandbox_dir, workspace.worktree_dir)
-        )
+        roots = run_folders(Path(workspace.sandbox_dir))
         return RunFacts(
             marker=marker,
             shim=ProcessKey(shim_pid, start),
@@ -766,7 +773,9 @@ def _note(logs: Path, text: str) -> None:
     It must not also stop the cleanup of the run.
     """
     try:
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        descriptor = open_in_sandbox(logs / "supervisor.txt", flags)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
             handle.write(text)
     except OSError as error:
         sys.stderr.write(f"supervisor note lost ({error}): {text}")

@@ -143,6 +143,8 @@ class GitWorkspace:
         runs. The branch is created with expected absence, so a second seal fails.
         """
         top = self._repository_for(prepared)
+        for folder in (prepared.sandbox_dir, prepared.worktree_dir):
+            _require_own_folder(Path(folder))  # whoever prepared it, the worker ran beside it
         index_file = Path(prepared.sandbox_dir) / "seal.index"
         index_file.unlink(missing_ok=True)
         env = {"GIT_INDEX_FILE": str(index_file), **SDK_IDENTITY}
@@ -198,7 +200,7 @@ class GitWorkspace:
     def forget(self, repo: str, run_id: RunId) -> None:
         """Remove the worktree record of a run whose sandbox is already gone."""
         if not Path(repo).is_dir():
-            return  # the repository is gone, and every record with it
+            return  # no repository to ask: gone for good, or on a disk that is not there now
         try:
             top = self._repository_root(repo)
         except WorkspaceNotGitError as error:

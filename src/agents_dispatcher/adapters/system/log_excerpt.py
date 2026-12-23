@@ -7,7 +7,7 @@ and the hash are those of the whole output, not of the excerpt.
 import hashlib
 import re
 from collections.abc import Sequence
-from pathlib import Path
+from typing import BinaryIO
 
 from agents_dispatcher.adapters.system.log_record import RecordResult
 from agents_dispatcher.application.ports import DIGEST_HEAD_BYTES, OutputDigest
@@ -49,20 +49,19 @@ def digest_of(data: bytes) -> OutputDigest:
     return OutputDigest(len(data), hashlib.sha256(data).hexdigest(), data[:DIGEST_HEAD_BYTES])
 
 
-def digest_file(path: Path, chunk_bytes: int) -> OutputDigest:
-    """Describe a file by reading it in chunks, so its size does not decide the memory used.
+def digest_stream(handle: BinaryIO, chunk_bytes: int) -> OutputDigest:
+    """Describe what `handle` holds, read in chunks so its size does not decide the memory used.
 
-    The size and the hash are those of the whole file. Raises `OSError` when it cannot be read.
+    The size and the hash are those of the whole stream. Raises `OSError` when it cannot be read.
     """
     hasher = hashlib.sha256()
     size = 0
     head = b""
-    with path.open("rb") as handle:
-        while chunk := handle.read(chunk_bytes):
-            hasher.update(chunk)
-            size += len(chunk)
-            if len(head) < DIGEST_HEAD_BYTES:
-                head += chunk[: DIGEST_HEAD_BYTES - len(head)]
+    while chunk := handle.read(chunk_bytes):
+        hasher.update(chunk)
+        size += len(chunk)
+        if len(head) < DIGEST_HEAD_BYTES:
+            head += chunk[: DIGEST_HEAD_BYTES - len(head)]
     return OutputDigest(size, hasher.hexdigest(), head)
 
 

@@ -18,6 +18,7 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system.json_report import report_text
 from agents_dispatcher.adapters.system.protection import never_signalled
+from agents_dispatcher.adapters.system.run_folders import run_folders
 from agents_dispatcher.adapters.system.run_group import (
     SYSTEM_GROUP_MAX,
     group_is_ours,
@@ -361,7 +362,7 @@ class OrphanSweeper:
             # whatever the stored leader start time says.
             shim=ProcessKey(group, max(run.pg_start_time or 0.0, run.started_at)),
             group=group,
-            roots=(str(sandbox.resolve()), str((sandbox / "worktree").resolve())),
+            roots=run_folders(sandbox),
             remembered=frozenset(),
             protected_pids=never_signalled(self._table),
             protected_keys=self._protected(marker),

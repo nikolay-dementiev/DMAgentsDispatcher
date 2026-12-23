@@ -127,6 +127,15 @@ class KeptSandboxRemovalTests(OwnRecordCase):
         self.remove(self.kept(prepared))
         self.assert_only_the_users_record_is_left()
 
+    def test_a_repository_that_is_gone_leaves_nothing_to_remove(self) -> None:
+        """Neither the sandbox nor the repository is there any more."""
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        shutil.rmtree(prepared.sandbox_dir)
+        held = self.kept(prepared)
+        shutil.rmtree(self.repo)
+        self.remove(held)
+        self.assertFalse(Path(prepared.sandbox_dir).exists(), msg="and no error is raised")
+
     def test_a_kept_sandbox_removed_by_hand_still_loses_its_record(self) -> None:
         """The folder is gone before the resolve."""
         prepared = self.workspace.prepare(self.repo, RUN_ID)

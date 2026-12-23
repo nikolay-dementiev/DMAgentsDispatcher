@@ -73,7 +73,9 @@ class OwnFilesTests(ConfinementCase):
         pipe = self.sandbox / "logs" / "stdout.txt"
         self.rescue(pipe)
         began = time.monotonic()
-        code = f"import os, time\nos.unlink({str(pipe)!r}); os.mkfifo({str(pipe)!r})\n{rest}"
+        path = repr(str(pipe))
+        plant = f"try:\n    os.unlink({path}); os.mkfifo({path})\nexcept OSError:\n    pass"
+        code = f"import os, time\n{plant}\n{rest}"  # the worker goes on whatever was refused
         outcome = self.execute(code, limits=limits, sink=sink)
         return outcome.limit_hit, time.monotonic() - began
 
@@ -85,7 +87,7 @@ class OwnFilesTests(ConfinementCase):
             sink=lambda _text: None,
         )
         self.assertLess(took, QUICK_S, msg="the watch was not blocked")
-        self.assertIs(limit, LimitKind.HARD_TIME, msg="and the limit was applied")
+        self.assertIs(limit, LimitKind.TIME, msg="and the limit was applied")
 
     def test_a_pipe_as_the_output_does_not_hold_the_end_of_the_run(self) -> None:
         """The worker ends; so does the run."""

@@ -87,6 +87,11 @@ def render_profile(inputs: ProfileInputs) -> str:
         for write in inputs.provider.vendor_writes
         if write.kind == "literal"
     ]
+    # The SDK is not confined and trusts these three.
+    trusted = (
+        f"(subpath {_path(f'{inputs.sandbox_dir}/logs')})"
+        f" (literal {sandbox}) (literal {_path(inputs.worktree_dir)})"
+    )
     lines = [
         "(version 1)",
         "(allow default)",
@@ -95,6 +100,7 @@ def render_profile(inputs: ProfileInputs) -> str:
         *vendor,
         *guards,
         *closing,
+        f"(deny file-write* {trusted})",  # after every allowance, so none reopens them
         *(f"(deny file-read* (subpath {_path(path)}))" for path in inputs.denied_reads),
         f"(allow file-read* (subpath {sandbox}))",
         "(deny signal (target others))",

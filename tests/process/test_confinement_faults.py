@@ -3,7 +3,6 @@
 Real processes. Each test injects one fault and asks what the caller is told and who is left.
 """
 
-import textwrap
 import unittest
 from collections.abc import Callable
 from unittest import mock
@@ -11,13 +10,14 @@ from unittest import mock
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskWatch
 from agents_dispatcher.adapters.system.seatbelt_confinement import SeatbeltConfinement
-from agents_dispatcher.application.containment import ContainmentCleanup
+from agents_dispatcher.application.containment import CleanupResult, ContainmentCleanup
 from agents_dispatcher.application.errors import (
     LaunchError,
     ProcessStartError,
     RunStoreError,
     WorkLogError,
 )
+from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.run import LimitKind, Limits
 from tests.process.test_launcher_death import DIE, LAUNCHED, LauncherCase
 
@@ -177,16 +177,18 @@ class EndingFaultTests(LauncherCase):
         self.assertTrue(outcome.cleanup_uncertain, msg="the run is held back")
 
     def test_an_output_that_cannot_be_read_is_said_and_not_invented(self) -> None:
-        """The worker's output file is replaced by a folder."""
+        """Something other than the worker, which cannot, leaves a folder in the output's place."""
         output = self.sandbox / "logs" / "stdout.txt"
-        code = textwrap.dedent(
-            f"""
-            import os
-            os.remove({str(output)!r})
-            os.mkdir({str(output)!r})
-            """
-        )
-        outcome = self.execute(code)
+        real = ContainmentCleanup.run
+
+        def sweep_then_replace(cleanup: ContainmentCleanup, facts: RunFacts) -> CleanupResult:
+            result = real(cleanup, facts)
+            output.unlink()
+            output.mkdir()
+            return result
+
+        with mock.patch.object(ContainmentCleanup, "run", sweep_then_replace):
+            outcome = self.execute("print('said')")
         self.assertEqual(outcome.exit_status, 0, msg="the status the watch saw")
         self.assertTrue(outcome.output_unread, msg="the result could not be read")
         self.assertEqual(outcome.stdout, "", msg="and none is made up")
