@@ -35,7 +35,7 @@ def apply_account_retention(settings: Settings, log: RecordWriter) -> None:
     """Apply the retention to the log folder of the account and record what it did."""
     run_retention(
         settings.logging_directory,
-        settings.logging_retention_days,
+        settings.retention_log_s,
         time.time(),
         log,
         runs_to_keep(settings),

@@ -45,6 +45,7 @@ SELECTORS = frozenset(
 MAX_PORT = 65535
 MAX_RESERVE = 99
 _SECONDS = re.compile(r"\d+(\.\d{1,9})?")
+FOREVER = "forever"
 _MODEL = re.compile(r"[^\s\x00-\x1f\x7f-\x9f-][^\s\x00-\x1f\x7f-\x9f]*")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 _TOKEN = re.compile(r"(@[a-z-]+)(/.*)?")
@@ -165,13 +166,18 @@ def load_settings(*, defaults_text: str, user_text: str | None, account_home: st
         logging_excerpt_bytes=int(str(checked["logging.excerpt_bytes"])),
         logging_argv_element_bytes=int(str(checked["logging.argv_element_bytes"])),
         logging_rotate_bytes=int(str(checked["logging.rotate_bytes"])),
-        logging_retention_days=int(str(checked["logging.retention_days"])),
         logging_display_time_zone=str(checked["logging.display_time_zone"]),
         logging_redaction_patterns=tuple(_strings(checked["logging.redaction_patterns"])),
         logging_failure_policy=str(checked["logging.failure_policy"]),
         logging_buffered_active_s=float(str(checked["logging.buffered_active_s"])),
         logging_outbox_bytes=int(str(checked["logging.outbox_bytes"])),
         logging_delivery_batch_records=int(str(checked["logging.delivery_batch_records"])),
+        retention_text_s=float(str(checked["retention.text_s"])),
+        retention_diagnostics_s=float(str(checked["retention.diagnostics_s"])),
+        retention_sandbox_s=float(str(checked["retention.sandbox_s"])),
+        retention_log_s=float(str(checked["retention.log_s"])),
+        retention_rescue_s=_seconds_or_forever(checked["retention.rescue_s"]),
+        retention_pass_interval_s=float(str(checked["retention.pass_interval_s"])),
         provider_hosts=_provider_hosts(checked),
         proxy_ports=tuple(_ints(checked["proxy.ports"])),
         read_deny=tuple(_strings(checked["sandbox.read_deny"])),
@@ -569,6 +575,16 @@ def _seconds(key: str, value: object) -> object:
     return value
 
 
+def _seconds_or_never_removed(key: str, value: object) -> object:
+    """Accept what `_seconds` accepts, or the word `forever`."""
+    return value if value == FOREVER else _seconds(key, value)
+
+
+def _seconds_or_forever(value: object) -> float | None:
+    """Return the seconds of a validated value; None for `forever`."""
+    return None if value == FOREVER else float(str(value))
+
+
 def _path(key: str, value: object) -> object:
     """Accept a non-empty string; resolution checks the shape later."""
     if not isinstance(value, str) or not value:
@@ -741,6 +757,12 @@ _VALIDATORS: Mapping[str, Validator] = {
     "resources.run.sandbox_bytes": _positive_int,
     "resources.run.sandbox_inodes": _positive_int,
     "storage.free_floor_bytes": _positive_int,
+    "retention.text_s": _seconds,
+    "retention.diagnostics_s": _seconds,
+    "retention.sandbox_s": _seconds,
+    "retention.log_s": _seconds,
+    "retention.rescue_s": _seconds_or_never_removed,
+    "retention.pass_interval_s": _seconds,
     "resources.walk.interval_s": _seconds,
     "resources.walk.maximum_age_s": _seconds,
     "inspector.timeout_s": _seconds,
@@ -792,7 +814,6 @@ _VALIDATORS: Mapping[str, Validator] = {
     "logging.excerpt_bytes": _positive_int,
     "logging.argv_element_bytes": _positive_int,
     "logging.rotate_bytes": _positive_int,
-    "logging.retention_days": _positive_int,
     "logging.display_time_zone": _time_zone,
     "logging.redaction_patterns": _redaction_patterns,
     "logging.failure_policy": _failure_policy,
