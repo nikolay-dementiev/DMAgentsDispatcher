@@ -963,7 +963,7 @@ class ResidualLog(Protocol):
         ...
 
     def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
-        """Write one line naming a run folder that could not be removed, and why."""
+        """Write one line naming a run folder whose removal failed, or its record's, and why."""
         ...
 
 

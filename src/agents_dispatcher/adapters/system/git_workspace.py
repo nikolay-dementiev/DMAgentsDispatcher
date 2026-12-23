@@ -39,6 +39,7 @@ class GitWorkspace:
     def __init__(self, run_area: str, starter: ProcessStarter) -> None:
         """Keep the run area (created on first use) and the Git wrapper over the starter."""
         self._run_area = run_area
+        self._starter = starter
         self._git = GitCli(starter)
         self._repos: dict[str, str] = {}
         self._gitdirs: dict[str, str] = {}
@@ -220,7 +221,7 @@ class GitWorkspace:
             message = f"{sandbox} is a link, not the sandbox of a run; nothing was removed"
             raise WorkspaceError(message)
         if sandbox.exists():
-            remove_tree(sandbox)
+            remove_tree(sandbox, self._starter)
         common = (
             self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
             .stdout.decode("utf-8")

@@ -1,5 +1,6 @@
 """A sandbox is removed whatever the worker left on its own files, against real Git and files."""
 
+import os
 import shutil
 import stat
 import subprocess
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
 
+from agents_dispatcher.adapters.system import tree_removal
+from agents_dispatcher.application.cleanup_notes import added_notes
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_own_worktree_only import OwnRecordCase, set_flag
 
@@ -108,6 +111,30 @@ class WorkerLeftoverTests(LeftoverCase):
         self.assertIn("deny delete", listed("-le", file), msg="the list is there")
         self.assert_removed()
 
+    def test_an_access_list_that_hides_what_a_file_is(self) -> None:
+        """Neither its attributes nor its list may be read."""
+        deny(self.left / "pkg" / "file", "delete,readattr,readsecurity")
+        deny(self.left / "pkg", "delete_child")
+        self.assert_removed()
+
+    def test_access_lists_that_hide_a_folder(self) -> None:
+        """The same on the folder."""
+        deny(self.left / "pkg", "delete,readattr,readsecurity")
+        self.assert_removed()
+
+    def test_something_locked_far_below_the_longest_path(self) -> None:
+        """A path of more than 1024 bytes cannot be named; the folders are brought up."""
+        names = ["d" * 100] * 14
+        descriptor = os.open(self.left, os.O_RDONLY)
+        for name in names:
+            os.mkdir(name, dir_fd=descriptor)
+            descriptor, above = os.open(name, os.O_RDONLY, dir_fd=descriptor), descriptor
+            os.close(above)
+        os.close(os.open("file", os.O_CREAT | os.O_WRONLY, dir_fd=descriptor))
+        os.fchmod(descriptor, 0o500)
+        os.close(descriptor)
+        self.assert_removed()
+
     def test_two_names_of_one_immutable_file_of_the_worker(self) -> None:
         """A hard link inside the sandbox is the worker's own file."""
         (self.left / "second").hardlink_to(self.left / "pkg" / "file")
@@ -151,9 +178,32 @@ class OrdinarySandboxTests(LeftoverCase):
 
     def test_no_second_pass_over_an_ordinary_sandbox(self) -> None:
         """One removal, nothing looked at first."""
-        with mock.patch.object(shutil, "rmtree", wraps=shutil.rmtree) as removals:
+        with mock.patch.object(tree_removal, "_unlock") as unlocking:
             self.assert_removed()
-        self.assertEqual(removals.call_count, 1, msg="removals")
+        unlocking.assert_not_called()
+
+
+class ConfinedUnlockTests(LeftoverCase):
+    """Whatever the unlocking script does, the kernel keeps its changes in the sandbox."""
+
+    def test_it_cannot_change_a_file_outside(self) -> None:
+        """As if a swapped link had led it there."""
+        theirs = self.root / "theirs"
+        theirs.write_text("user text", encoding="utf-8")
+        theirs.chmod(0o400)
+        script = self.root / "stray.py"
+        script.write_text(
+            f"import os\ntry:\n    os.chmod({str(theirs.resolve())!r}, 0o777)\n"
+            "except OSError as error:\n    print(f'stray: {error.strerror}')\n",
+            encoding="utf-8",
+        )
+        (self.left / "pkg").chmod(0o555)
+        stray = mock.patch.object(tree_removal, "UNLOCKER", str(script))
+        with stray, self.assertRaises(OSError) as caught:
+            self.workspace.retire(self.prepared, keep_sandbox=False)
+        self.assertEqual(stat.S_IMODE(theirs.stat().st_mode), 0o400, msg="mode kept")
+        notes = " ".join(added_notes(caught.exception))
+        self.assertIn("stray: Operation not permitted", notes, msg="refused and told")
 
 
 class StuckSandboxTests(LeftoverCase):

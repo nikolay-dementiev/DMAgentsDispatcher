@@ -198,7 +198,7 @@ a letter, at most 32 characters. Shipped: `audit` (read) and `implement` (write)
   branch now needs `--task-type implement`.
 - A **read task** runs in the same detached worktree at `HEAD`, but the Seatbelt profile
   denies every write to it, whatever the worker CLI is told. The worker may write only its
-  temporary area inside the run sandbox, which is removed unless the run folder is kept. The worker CLI is also
+  temporary area inside the run sandbox, which is removed unless the run folder is kept or cannot be removed. The worker CLI is also
   started with its file-editing tools denied; a shell command still works and is still
   confined. A read task has no result branch (`branch: null`, `commits_on_branch: 0`); the
   worker's final text in `result_text` is the output. Uncommitted changes in the repository
@@ -328,7 +328,7 @@ the kind of look, its outcome and each proxy decision as `host:port=allow` or `=
 account itself); every command that ran, `list` and `config` included (`cli.command`: the command, the run id and the exit code);
 the notes of a run's supervisor (`supervisor.note`, including its route); the events of the MCP
 server (`mcp.event`); the quarantine notes (`quarantine.event`); the processes a run could not
-rule out (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
+rule out and a run folder that could not be removed (`residual.*`); and the retention passes (`log.retention`). A decision that cannot be
 written stops the start with `LOG_UNAVAILABLE`.
 
 #### Processes, tool calls and the reaper
@@ -522,6 +522,8 @@ A step that fails before the worker starts ends the run with exit code 10, or 17
 launch itself fails. Exit code 14 is left
 for a run that nobody could finish. Unless the run ended properly and nothing in it is needed,
 the run folder is kept, and the report names it.
+A folder that should go and cannot (the system refuses the removal) stays without changing how
+the run ended; the work log names it with the reason (`residual.folder`).
 
 ### Quarantine
 

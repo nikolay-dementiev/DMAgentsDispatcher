@@ -256,7 +256,9 @@ class RunTask:
         try:
             self._workspace.retire(prepared, keep_sandbox=keep_sandbox)
         except Exception as error:  # noqa: BLE001 - the run is over; the log names the folder
-            self._residuals.folder_kept(run_id, prepared.sandbox_dir, told(error))
+            # The text names the file that refused; the notes say what could not be changed.
+            reason = "; ".join((f"{type(error).__name__}: {error}", *added_notes(error)))
+            self._residuals.folder_kept(run_id, prepared.sandbox_dir, reason)
 
     def _limits(self, spec: TaskSpec) -> Limits:
         """Resolve the limits of a run: the spec's, else the configured defaults."""

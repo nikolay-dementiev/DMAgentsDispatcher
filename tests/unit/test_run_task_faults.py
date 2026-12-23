@@ -87,6 +87,15 @@ class StuckSandboxTests(RunCase):
                 self.assertTrue(folder.endswith(RUN_ID.sandbox_name), msg=folder)
                 self.assertIn(why, reason, msg="why")
 
+    def test_the_reason_names_the_file_and_what_could_not_be_changed(self) -> None:
+        """Without both, nobody can tell what to look at."""
+        error = PermissionError(13, self.REFUSED, "/runs/x/locked-file")
+        error.add_note("access list: refused")
+        self.stuck(error)
+        reason = self.rig.residuals.folders[0][2]
+        self.assertIn("locked-file", reason, msg="the file")
+        self.assertIn("access list: refused", reason, msg="the step")
+
     def test_a_log_that_cannot_take_it_is_not_silent(self) -> None:
         """With no place to tell it, the failure goes to the supervisor's last boundary."""
         self.rig.residuals.failure = DecisionLogError(NO_DISK)
