@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
 
-from agents_dispatcher.adapters.system import tree_removal
+from agents_dispatcher.adapters.system import tree_removal, tree_unlock
 from agents_dispatcher.application.cleanup_notes import added_notes
 from tests.support.folder_modes import set_folder_mode
 from tests.support.run_spies import RUN_ID
@@ -216,6 +216,21 @@ class ConfinedUnlockTests(LeftoverCase):
         self.assertEqual(stat.S_IMODE(theirs.stat().st_mode), 0o400, msg="mode kept")
         notes = " ".join(added_notes(caught.exception))
         self.assertIn("stray: Operation not permitted", notes, msg="refused and told")
+
+
+class UnlockWalkTests(LeftoverCase):
+    """The walk itself follows no link, whatever also confines it."""
+
+    def test_the_target_of_a_link_keeps_its_mode(self) -> None:
+        """Run without confinement, so only the walk keeps it away."""
+        theirs = self.root / "theirs-folder"
+        inner = theirs / "inner"  # what a walk through the link would reach
+        inner.mkdir(parents=True)
+        set_folder_mode(inner, 0o500)
+        self.addCleanup(set_folder_mode, inner, 0o700)
+        (self.left / "pkg" / "way-out").symlink_to(theirs)
+        self.assertEqual(tree_unlock.unlock(self.sandbox), [], msg="nothing refused")
+        self.assertEqual(stat.S_IMODE(inner.stat().st_mode), 0o500, msg="mode kept")
 
 
 class StuckSandboxTests(LeftoverCase):
