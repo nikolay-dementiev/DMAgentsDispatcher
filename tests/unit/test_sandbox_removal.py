@@ -100,6 +100,14 @@ class WorkerLeftoverTests(LeftoverCase):
         deny(self.left / "pkg", "list,search")
         self.assert_removed()
 
+    def test_an_immutable_file_with_an_access_list(self) -> None:
+        """The list cannot be taken off while the flag is set."""
+        file = self.left / "pkg" / "file"
+        deny(file, "delete")
+        set_flag("uchg", str(file))
+        self.assertIn("deny delete", listed("-le", file), msg="the list is there")
+        self.assert_removed()
+
     def test_two_names_of_one_immutable_file_of_the_worker(self) -> None:
         """A hard link inside the sandbox is the worker's own file."""
         (self.left / "second").hardlink_to(self.left / "pkg" / "file")
@@ -123,7 +131,7 @@ class BesideTheSandboxTests(LeftoverCase):
         set_flag("uchg", str(self.note))
         self.theirs.chmod(0o500)
         (self.left / "out").symlink_to(self.theirs)
-        (self.left / "pkg").chmod(0o555)
+        self.left.chmod(0o555)  # so that the link is still there when the sandbox is opened up
         self.assert_removed()
         self.assertEqual(stat.S_IMODE(self.theirs.stat().st_mode), 0o500, msg="mode kept")
         self.assertIn("uchg", listed("-lOd", self.note), msg="flag kept")

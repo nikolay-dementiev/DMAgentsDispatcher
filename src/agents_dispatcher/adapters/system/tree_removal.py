@@ -72,8 +72,8 @@ def _open_up(root: Path) -> list[str]:
 
 def _free(path: Path, refused: list[str], *, folder: bool) -> None:
     """Take the access list and the flags off `path`; let the owner use a folder again."""
-    # An immutable entry keeps its access list, and an access list can keep the flags.
-    steps = [_drop_access_list, _drop_flags, _drop_access_list]
+    # The flags first: the access list of an immutable entry cannot be changed.
+    steps = [_drop_flags, _drop_access_list]
     if folder:
         steps.append(_open_folder)
     failures = []
