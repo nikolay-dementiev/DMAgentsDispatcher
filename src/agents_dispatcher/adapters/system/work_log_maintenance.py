@@ -4,11 +4,11 @@ The pass says what it did in the log itself: a count when files went, and one wa
 file that could not be removed, so a log that does not shrink is never a silent one.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 
 from agents_dispatcher.adapters.system.decision_log import RecordWriter, write_record
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
-from agents_dispatcher.adapters.system.work_log_retention import apply_retention
+from agents_dispatcher.adapters.system.work_log_retention import LogExpiry, apply_retention
 
 
 class FileActionLog:
@@ -25,7 +25,7 @@ class FileActionLog:
 
 def run_retention(
     directory: str,
-    expired: Callable[[float], bool],
+    expiry: LogExpiry,
     log: RecordWriter,
     kept_runs: frozenset[str] | None = frozenset(),
 ) -> None:
@@ -34,7 +34,7 @@ def run_retention(
     The runs in `kept_runs` keep their files; `None` says they could not be found out. A record
     that cannot be written raises `DecisionLogError`, like any other.
     """
-    report = apply_retention(directory, expired, kept_runs)
+    report = apply_retention(directory, expiry, kept_runs)
     for path, error in report.failed:
         write_record(
             log,

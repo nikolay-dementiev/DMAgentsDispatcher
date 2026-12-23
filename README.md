@@ -291,9 +291,11 @@ before the call returns. Folders are private (0700) and files owner-only (0600).
 - A file that would pass `logging.rotate_bytes` is closed as `agentsd-YYYY-MM-DD.1.log` (older
   rotated files move up one number) and a new file is started; nothing is lost or replaced.
 - Files older than `retention.log_s` (90 days) are removed when a run is started, by the command line (`start`, `run`) and by the MCP server (at its
-  start and before each `start` call). Only files this
-  SDK named are removed, never a link, a folder or a file of another name, and the pass records
-  how many files it removed and every file it could not remove.
+  start and before each `start` call). A file's own time is not enough: the pass also counts the
+  time since it first saw the file, only while the account is seen, so a file written while the
+  clock was wrong stays. A file that changed counts as first seen again. Only files this SDK
+  named are removed, never a link, a folder or a file of another name, and the pass records how
+  many files it removed and every file it could not remove.
 
 A record has the members `v` (the format version, 1), `time_utc`, `time_local` (with its offset),
 `kind`, `level`, `author`, `action`, `exec`, `result` and `data`; a member that does not apply is

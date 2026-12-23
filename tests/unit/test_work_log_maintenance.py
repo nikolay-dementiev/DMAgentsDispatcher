@@ -4,18 +4,18 @@ import json
 import os
 import tempfile
 import unittest
-from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
 from agents_dispatcher.adapters.system.work_log_maintenance import FileActionLog, run_retention
+from agents_dispatcher.adapters.system.work_log_retention import LogExpiry
 from tests.support.work_log import NOW, make_work_log
 
 DAY_S = 86400
 OLD = NOW - 31 * DAY_S
 
 
-def older_than(days: int) -> Callable[[float], bool]:
+def older_than(days: int) -> LogExpiry:
     """Return the decision the pass is given: a file last written more than `days` before now."""
     return lambda _states: lambda state: NOW - state.mtime_ns / 1e9 > days * DAY_S
 

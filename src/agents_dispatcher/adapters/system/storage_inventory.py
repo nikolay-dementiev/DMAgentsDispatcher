@@ -3,8 +3,10 @@
 import os
 import sqlite3
 import stat
+from collections.abc import Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from agents_dispatcher.adapters.system.os_disk_walk import OsDiskWalk
 from agents_dispatcher.adapters.system.sqlite_run_lister import (
@@ -13,11 +15,16 @@ from agents_dispatcher.adapters.system.sqlite_run_lister import (
     store_exists,
 )
 from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun, stored_run
-from agents_dispatcher.adapters.system.sqlite_sightings import read_sightings
-from agents_dispatcher.adapters.system.work_log_retention import DAILY_NAME, RUN_NAME, RUNS_FOLDER
+from agents_dispatcher.adapters.system.sqlite_sightings import read_log_seen, read_sightings
+from agents_dispatcher.adapters.system.work_log_retention import (
+    DAILY_NAME,
+    RUN_NAME,
+    RUNS_FOLDER,
+    file_state,
+)
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.storage_report import FoundFile, FoundRun, Inventory
-from agents_dispatcher.domain.retention import RunFacts, Sighting
+from agents_dispatcher.domain.retention import FileState, RunFacts, Sighting
 from agents_dispatcher.domain.run import RunState
 
 # The scratch of the login inspector lies in the run area; it has no run and is not listed.
@@ -29,6 +36,7 @@ _TEXT_BYTES = (
     " + coalesce(length(CAST(pending_json AS BLOB)), 0) FROM runs"
 )
 _HAS_SIGHTINGS = "SELECT 1 FROM sqlite_master WHERE name = 'account_seen'"
+_HAS_LOGS = "SELECT 1 FROM sqlite_master WHERE name = 'log_seen'"
 
 
 @dataclass(frozen=True)
@@ -47,6 +55,7 @@ class _Rows:
     runs: tuple[StoredRun, ...] = ()
     text_bytes: tuple[tuple[str, int], ...] = ()
     seen: tuple[Sighting, ...] = ()
+    logs: Mapping[str, tuple[FileState, int]] = field(default_factory=dict)
 
 
 class DiskStorageInventory:
@@ -67,7 +76,7 @@ class DiskStorageInventory:
         )
         return Inventory(
             runs=runs,
-            files=self._log_files(_held(rows.runs), failed),
+            files=self._log_files(_held(rows.runs), rows.logs, failed),
             unknown=self._strays(rows.runs, failed),
             seen=rows.seen,
             store_bytes=_size(self._places.store, failed),
@@ -90,6 +99,9 @@ class DiskStorageInventory:
                     runs=tuple(stored_run(row) for row in found),
                     text_bytes=tuple(connection.execute(_TEXT_BYTES).fetchall()),
                     seen=tuple(read_sightings(connection)) if seen else (),
+                    logs=read_log_seen(connection)
+                    if connection.execute(_HAS_LOGS).fetchone()
+                    else {},
                 )
         except (OSError, sqlite3.Error, KeyError, ValueError) as error:
             message = f"run store: cannot read {path}: {error}"
@@ -133,22 +145,28 @@ class DiskStorageInventory:
         )
 
     def _log_files(
-        self, held: frozenset[str], failed: list[tuple[str, str]]
+        self,
+        held: frozenset[str],
+        noted: Mapping[str, tuple[FileState, int]],
+        failed: list[tuple[str, str]],
     ) -> tuple[FoundFile, ...]:
         """Return the files the log writers named, in the log folder and in its run folders."""
-        found: list[FoundFile] = []
+        named: list[tuple[os.DirEntry[str], bool]] = []
         for entry in _entries(self._places.logs, failed):
             if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
                 for folder in _entries(entry.path, failed):
                     if folder.is_dir(follow_symlinks=False):
-                        found += [
-                            _log_file(file, held=folder.name in held, failed=failed)
+                        named += [
+                            (file, folder.name in held)
                             for file in _entries(folder.path, failed)
                             if RUN_NAME.fullmatch(file.name) and file.is_file(follow_symlinks=False)
                         ]
             elif DAILY_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
-                found.append(_log_file(entry, held=False, failed=failed))
-        return tuple(found)
+                named.append((entry, False))
+        return tuple(
+            _log_file(file, self._places.logs, noted, held=kept, failed=failed)
+            for file, kept in named
+        )
 
 
 def _held(runs: tuple[StoredRun, ...]) -> frozenset[str]:
@@ -161,9 +179,23 @@ def _held(runs: tuple[StoredRun, ...]) -> frozenset[str]:
     )
 
 
-def _log_file(entry: os.DirEntry[str], *, held: bool, failed: list[tuple[str, str]]) -> FoundFile:
-    """Return one log file."""
-    return FoundFile(entry.path, _size(entry.path, failed), _written(entry, failed), held)
+def _log_file(
+    entry: os.DirEntry[str],
+    logs: str,
+    noted: Mapping[str, tuple[FileState, int]],
+    *,
+    held: bool,
+    failed: list[tuple[str, str]],
+) -> FoundFile:
+    """Return one log file, with the row it was first seen at if it is still in that state."""
+    written = _written(entry, failed)
+    first_seen = None
+    if written != float("inf"):
+        relative = Path(entry.path).relative_to(logs).as_posix()
+        state = file_state(relative, entry.stat(follow_symlinks=False))  # cached by `_written`
+        old = noted.get(relative)
+        first_seen = old[1] if old is not None and old[0] == state else None
+    return FoundFile(entry.path, _size(entry.path, failed), written, held, first_seen)
 
 
 def _entries(folder: str, failed: list[tuple[str, str]]) -> list[os.DirEntry[str]]:

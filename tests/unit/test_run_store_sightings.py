@@ -147,13 +147,14 @@ class LogSeenTests(StoreCase):
     def test_any_change_of_the_file_makes_it_first_seen_now(self) -> None:
         """Appended to, replaced under the same name, or given another time."""
         state = FileState("agentsd-2026-01-01.log", 7, 10, 1)
-        for name, value in (("inode", 8), ("size", 11), ("mtime_ns", 2)):
-            with self.subTest(changed=name):
+        changes = (replace(state, inode=8), replace(state, size=11), replace(state, mtime_ns=2))
+        for changed in changes:
+            with self.subTest(changed=changed):
                 self.store.note_logs([state])
                 self.clock.pass_by(2 * HOUR)
                 self.store.note_seen()
                 newest = self.store.sightings()[-1].number
-                noted = self.store.note_logs([replace(state, **{name: value})])
+                noted = self.store.note_logs([changed])
                 self.assertEqual(noted, {state.path: newest}, msg="now")
 
     def test_a_removed_file_whose_name_comes_back_is_new(self) -> None:

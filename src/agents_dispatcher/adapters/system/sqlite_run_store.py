@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from agents_dispatcher.adapters.system.sqlite_sightings import (
+    CREATE_LOG_SEEN,
     CREATE_SEEN,
     AccountClock,
     read_sightings,
     write_due,
+    write_log_seen,
 )
 from agents_dispatcher.application.errors import CapacityContendedError, RunStoreError
 from agents_dispatcher.application.ports import (
@@ -32,7 +34,7 @@ from agents_dispatcher.application.ports import (
     ProcessIdentity,
     RunSnapshot,
 )
-from agents_dispatcher.domain.retention import KeptReason, Sighting
+from agents_dispatcher.domain.retention import FileState, KeptReason, Sighting
 from agents_dispatcher.domain.routing import Evaluation, RunRouting, TaskMode
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -488,6 +490,11 @@ class SqliteRunStore:
         with self._read() as connection:
             return read_sightings(connection)
 
+    def note_logs(self, states: Sequence[FileState]) -> dict[str, int]:
+        """Note the log files as they are and return each one's first-seen row number."""
+        with self._write() as connection:
+            return write_log_seen(connection, states)
+
     def _note(self, connection: sqlite3.Connection, ended_at: float) -> None:
         """Note the account as seen inside the write that ends something."""
         if self._account_clock is not None:
@@ -872,6 +879,7 @@ class SqliteRunStore:
             connection.execute(_MARKS)
             connection.execute(_SURVIVORS)
             connection.execute(CREATE_SEEN)
+            connection.execute(CREATE_LOG_SEEN)
             connection.execute("INSERT INTO schema_meta (version) VALUES (?)", (SCHEMA_VERSION,))
             return
         found = row[0]
@@ -882,6 +890,7 @@ class SqliteRunStore:
             connection.execute(_MARKS)
             connection.execute(_SURVIVORS)
             connection.execute(CREATE_SEEN)
+            connection.execute(CREATE_LOG_SEEN)
             connection.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
         elif found > SCHEMA_VERSION:
             message = (
@@ -916,6 +925,7 @@ class SqliteRunStore:
         connection.execute(_MARKS)
         connection.execute(_SURVIVORS)
         connection.execute(CREATE_SEEN)
+        connection.execute(CREATE_LOG_SEEN)
         connection.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
 
 

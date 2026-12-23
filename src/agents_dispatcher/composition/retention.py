@@ -5,15 +5,16 @@ runs, so an account that starts runs through only one of them still has its log 
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from agents_dispatcher.adapters.system.decision_log import RecordWriter, write_record
 from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
 from agents_dispatcher.adapters.system.work_log_maintenance import run_retention
+from agents_dispatcher.adapters.system.work_log_retention import LogExpiry
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.composition.account_store import open_account_store
-from agents_dispatcher.domain.retention import judge_file
+from agents_dispatcher.domain.retention import FileState, judge_file
 
 
 def runs_to_keep(settings: Settings, log: RecordWriter) -> frozenset[str] | None:
@@ -32,15 +33,29 @@ def runs_to_keep(settings: Settings, log: RecordWriter) -> frozenset[str] | None
     return frozenset(unfinished | awaiting)
 
 
-def log_expiry(settings: Settings, log: RecordWriter) -> Callable[[float], bool]:
-    """Return the decision for a log file; without the sightings no file is old enough."""
-    try:
-        seen = open_account_store(settings).sightings()
-    except (RunStoreError, OSError) as error:
-        _warn(log, "retention.sightings_unreadable", error)
-        return lambda _: False
-    now = time.time()
-    return lambda written_at: judge_file(written_at, settings.retention_log_s, seen, now).removable
+def log_expiry(settings: Settings, log: RecordWriter) -> LogExpiry:
+    """Return the decision for the log files; without the store no file is old enough."""
+
+    def expiry(states: Sequence[FileState]) -> Callable[[FileState], bool]:
+        try:
+            store = open_account_store(settings)
+            first = store.note_logs(states)
+            seen = store.sightings()
+        except (RunStoreError, OSError) as error:
+            _warn(log, "retention.sightings_unreadable", error)
+            return lambda _: False
+        now = time.time()
+        return lambda state: (
+            judge_file(
+                state.mtime_ns / 1e9,
+                first.get(state.path),
+                settings.retention_log_s,
+                seen,
+                now,
+            ).removable
+        )
+
+    return expiry
 
 
 def apply_account_retention(settings: Settings, log: RecordWriter) -> None:

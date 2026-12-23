@@ -49,6 +49,7 @@ class FoundFile:
     bytes: int
     written_at: float
     held: bool = False
+    first_seen: int | None = None  # the newest row's number when first seen in this state
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,7 @@ def _log_item(
     verdict = (
         Verdict(removable=False, because=Because.NOT_ENDED)
         if file.held
-        else judge_file(file.written_at, policy.log_s, seen, now)
+        else judge_file(file.written_at, file.first_seen, policy.log_s, seen, now)
     )
     return ReportItem(
         None,

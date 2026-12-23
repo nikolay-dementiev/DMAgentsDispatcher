@@ -7,7 +7,7 @@ jumps adds nothing within a boot and at most a day across one.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from itertools import pairwise
 
@@ -25,6 +25,17 @@ class Sighting:
     wall_s: float
     boot_id: str | None
     continuous_s: float
+    number: int = field(default=0, compare=False)  # its order in the store; 0 before it is stored
+
+
+@dataclass(frozen=True)
+class FileState:
+    """A file as one look saw it; any difference makes it another file."""
+
+    path: str  # relative to the log folder
+    inode: int
+    size: int
+    mtime_ns: int
 
 
 class KeptReason(Enum):
@@ -133,24 +144,32 @@ def verified_age(since: float, seen: Sequence[Sighting]) -> float | None:
     return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
 
 
-def written_age(written_at: float, seen: Sequence[Sighting]) -> float | None:
-    """Return the age of a file last written at wall time `written_at`; None without a sighting.
+def seen_age(first_seen: int | None, seen: Sequence[Sighting]) -> float | None:
+    """Return the verified age of a file first seen when row `first_seen` was the newest.
 
-    A file writes no sighting of its own, so its age counts from the first one after the last row
-    that is older than the file: never more than what has passed since it was written.
+    It counts from the first row written after that: the one that stood then can be a whole
+    interval older than the file. `None` for `first_seen` is a file not yet noted. Without any
+    row nothing has an age.
     """
     if not seen:
         return None
-    older = [index for index, sighting in enumerate(seen) if sighting.wall_s < written_at]
-    start = older[-1] + 1 if older else 0
-    return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
+    if first_seen is None:
+        return 0.0
+    later = [index for index, sighting in enumerate(seen) if sighting.number > first_seen]
+    return sum((gap_s(*pair) for pair in pairwise(seen[later[0] :])), 0.0) if later else 0.0
 
 
-def judge_file(written_at: float, needed: float, seen: Sequence[Sighting], now: float) -> Verdict:
+def judge_file(
+    written_at: float,
+    first_seen: int | None,
+    needed: float,
+    seen: Sequence[Sighting],
+    now: float,
+) -> Verdict:
     """Return whether a file may be removed: old enough by the wall clock and by verified time."""
     if written_at > now:
         return Verdict(removable=False, because=Because.END_IN_FUTURE)
-    age = written_age(written_at, seen)
+    age = seen_age(first_seen, seen)
     if age is None:
         return Verdict(removable=False, because=Because.NO_AGE)
     missing = max(needed - age, needed - (now - written_at))
