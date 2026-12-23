@@ -12,7 +12,7 @@ from agents_dispatcher.adapters.system.sqlite_sightings import AccountClock
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord
 from agents_dispatcher.application.run_listing import RunListQuery
-from agents_dispatcher.domain.retention import KeptReason, Sighting
+from agents_dispatcher.domain.retention import FileState, KeptReason, Sighting
 from agents_dispatcher.domain.routing import RunRouting, TaskMode
 from agents_dispatcher.domain.run import Limits, RunId, TerminalReason
 
@@ -129,6 +129,42 @@ class SightingTests(StoreCase):
         store = SqliteRunStore(self.path, epoch_s=lambda: 1.0, busy_s=2.0)
         with self.assertRaises(RunStoreError):
             store.note_seen()
+
+
+class LogSeenTests(StoreCase):
+    """When each log file was first seen in the state it has."""
+
+    def test_the_first_sighting_stays_while_the_file_does_not_change(self) -> None:
+        """Later rows do not move it."""
+        state = FileState("agentsd-2026-01-01.log", 7, 10, 1)
+        self.store.note_seen()
+        first = self.store.note_logs([state])
+        self.assertEqual(first, {state.path: self.store.sightings()[0].number}, msg="the newest")
+        self.clock.pass_by(2 * HOUR)
+        self.store.note_seen()
+        self.assertEqual(self.store.note_logs([state]), first, msg="unchanged")
+
+    def test_any_change_of_the_file_makes_it_first_seen_now(self) -> None:
+        """Appended to, replaced under the same name, or given another time."""
+        state = FileState("agentsd-2026-01-01.log", 7, 10, 1)
+        for name, value in (("inode", 8), ("size", 11), ("mtime_ns", 2)):
+            with self.subTest(changed=name):
+                self.store.note_logs([state])
+                self.clock.pass_by(2 * HOUR)
+                self.store.note_seen()
+                newest = self.store.sightings()[-1].number
+                noted = self.store.note_logs([replace(state, **{name: value})])
+                self.assertEqual(noted, {state.path: newest}, msg="now")
+
+    def test_a_removed_file_whose_name_comes_back_is_new(self) -> None:
+        """Its row went with it."""
+        state = FileState("agentsd-2026-01-01.log", 7, 10, 1)
+        self.store.note_seen()
+        first = self.store.note_logs([state])
+        self.store.note_logs([])
+        self.clock.pass_by(2 * HOUR)
+        self.store.note_seen()
+        self.assertGreater(self.store.note_logs([state])[state.path], first[state.path], msg="new")
 
 
 class KeptReasonTests(StoreCase):

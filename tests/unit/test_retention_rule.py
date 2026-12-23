@@ -269,45 +269,65 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual((verdict.removable, verdict.because), (False, Because.FOREVER), msg="kept")
 
 
-class JudgeFileTests(unittest.TestCase):
-    """A file that writes no row of its own: its age counts from the first row after it."""
+def numbered(rows: list[Sighting]) -> list[Sighting]:
+    """Return the rows with the order numbers the store would give them, from 1."""
+    return [replace(row, number=number) for number, row in enumerate(rows, start=1)]
 
-    def verdict(self, written: float, seen: list[Sighting], now: float) -> tuple[bool, Because]:
+
+class JudgeFileTests(unittest.TestCase):
+    """A file's own time is verified by nobody: its age starts at the row after it was seen."""
+
+    def verdict(
+        self, written: float, first_seen: int | None, rows: list[Sighting], now: float
+    ) -> tuple[bool, Because]:
         """Judge a file with a time of ninety days."""
-        verdict = judge_file(written, 90 * DAY, seen, now)
+        verdict = judge_file(written, first_seen, 90 * DAY, numbered(rows), now)
         return verdict.removable, verdict.because
 
-    def test_a_file_old_by_both_clocks_goes(self) -> None:
-        """Ninety verified days after it, and ninety by the wall clock."""
-        seen = daily(91)
+    def test_a_file_seen_long_ago_and_old_by_the_wall_clock_goes(self) -> None:
+        """Ninety verified days after the first row that followed it."""
         self.assertEqual(
-            self.verdict(END - 1, seen, END + 91 * DAY), (True, Because.EXPIRED), msg="goes"
+            self.verdict(END - 1, 0, daily(91), END + 91 * DAY), (True, Because.EXPIRED), msg="goes"
         )
 
-    def test_a_file_written_after_a_long_quiet_time_is_new(self) -> None:
-        """The last row is a hundred days older than the file, and the next one follows it."""
-        rows = [seen_at(-100 * DAY, 0), seen_at(1, 100 * DAY + 1)]
-        self.assertEqual(self.verdict(END, rows, END + 2), (False, Because.NOT_YET), msg="new")
+    def test_a_file_written_while_the_clock_was_behind_is_not_old(self) -> None:
+        """A hundred days of rows, and a file whose own time lies two hundred days back."""
+        rows = daily(100)
+        now = END + 100 * DAY
+        behind = now - 200 * DAY
+        self.assertEqual(self.verdict(behind, 101, rows, now), (False, Because.NOT_YET), msg="new")
+        self.assertEqual(
+            self.verdict(behind, None, rows, now), (False, Because.NOT_YET), msg="not seen yet"
+        )
+
+    def test_the_row_that_stood_when_it_was_first_seen_does_not_count(self) -> None:
+        """It can be a whole interval older than the file."""
+        rows = [seen_at(0, 0), seen_at(89 * DAY, 89 * DAY), seen_at(91 * DAY, 91 * DAY)]
+        self.assertEqual(
+            self.verdict(END, 1, rows, END + 99 * DAY), (False, Because.NOT_YET), msg="two days"
+        )
 
     def test_both_clocks_have_to_agree_that_it_is_old(self) -> None:
         """A wall clock a year ahead, and verified time without the wall clock."""
-        ahead = self.verdict(END, daily(1), END + 365 * DAY)
+        ahead = self.verdict(END, 0, daily(1), END + 365 * DAY)
         self.assertEqual(ahead, (False, Because.NOT_YET), msg="not seen long enough")
-        young = self.verdict(END, daily(91), END + 10 * DAY)
+        young = self.verdict(END, 0, daily(91), END + 10 * DAY)
         self.assertEqual(young, (False, Because.NOT_YET), msg="not old by the wall clock")
 
     def test_what_cannot_be_aged_stays(self) -> None:
         """No row at all, or a time in the future."""
-        self.assertEqual(self.verdict(END, [], END + 99 * DAY), (False, Because.NO_AGE), msg="none")
         self.assertEqual(
-            self.verdict(END + 2, daily(99), END + 1),
+            self.verdict(END, 0, [], END + 99 * DAY), (False, Because.NO_AGE), msg="none"
+        )
+        self.assertEqual(
+            self.verdict(END + 2, 0, daily(99), END + 1),
             (False, Because.END_IN_FUTURE),
             msg="ahead",
         )
 
     def test_it_says_when_at_the_earliest(self) -> None:
         """The larger of the two times that are missing."""
-        verdict = judge_file(END, 90 * DAY, daily(30), END + 30 * DAY)
+        verdict = judge_file(END, 0, 90 * DAY, numbered(daily(30)), END + 30 * DAY)
         self.assertEqual(verdict.not_before, END + 90 * DAY, msg="sixty days on")
 
 

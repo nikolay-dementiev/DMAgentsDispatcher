@@ -3,11 +3,12 @@
 import os
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from unittest import mock
 
-from agents_dispatcher.adapters.system.work_log_retention import apply_retention
+from agents_dispatcher.adapters.system.work_log_retention import LogExpiry, apply_retention
+from agents_dispatcher.domain.retention import FileState
 
 DAY_S = 86400
 NOW = 1796236205.0
@@ -15,9 +16,9 @@ OLD = NOW - 31 * DAY_S
 YOUNG = NOW - 29 * DAY_S
 
 
-def older_than(days: int) -> Callable[[float], bool]:
+def older_than(days: int) -> LogExpiry:
     """Return the decision the pass is given: a file last written more than `days` before now."""
-    return lambda written_at: NOW - written_at > days * DAY_S
+    return lambda _states: lambda state: NOW - state.mtime_ns / 1e9 > days * DAY_S
 
 
 def make(path: Path, mtime: float, text: str = "x\n") -> Path:
@@ -209,6 +210,46 @@ class RetentionTests(unittest.TestCase):
         make(self.folder / "agentsd-2026-10-01.log", OLD)
         removed, _failed = self.apply(kept=None)
         self.assertEqual(removed, ["agentsd-2026-10-01.log"], msg="only the daily file goes")
+
+
+class SeenStateTests(unittest.TestCase):
+    """The decision is taken on the state of each file, and only that state is removed."""
+
+    def setUp(self) -> None:
+        """Make an empty log folder."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.folder = Path(scratch.name)
+
+    def test_every_candidate_is_named_with_its_state_also_one_that_is_held(self) -> None:
+        """What is not named would lose its first sighting."""
+        make(self.folder / "agentsd-2026-10-01.log", OLD, "four")
+        held = make(self.folder / "runs" / "held" / "run.log", OLD)
+        named: list[FileState] = []
+
+        def expiry(states: Sequence[FileState]) -> Callable[[FileState], bool]:
+            named.extend(states)
+            return lambda _state: True
+
+        apply_retention(str(self.folder), expiry, frozenset({"held"}))
+        self.assertEqual(
+            sorted((state.path, state.size) for state in named),
+            [("agentsd-2026-10-01.log", 4), ("runs/held/run.log", 2)],
+            msg="both, with their sizes",
+        )
+        self.assertTrue(held.exists(), msg="named but not removed")
+
+    def test_a_file_that_changed_after_it_was_looked_at_stays(self) -> None:
+        """Written again between the decision and the removal."""
+        path = make(self.folder / "agentsd-2026-10-01.log", OLD)
+
+        def change(_state: FileState) -> bool:
+            path.write_text("another record\n", encoding="utf-8")
+            return True
+
+        report = apply_retention(str(self.folder), lambda _states: change)
+        self.assertEqual((report.removed, report.failed), ((), ()), msg="nothing")
+        self.assertTrue(path.exists(), msg="kept")
 
 
 if __name__ == "__main__":

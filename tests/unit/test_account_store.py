@@ -1,7 +1,9 @@
 """The store of the real account notes that the account was seen."""
 
 import ast
+import contextlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +74,23 @@ class AccountStoreTests(unittest.TestCase):
         os.utime(old, (946_684_800.0, 946_684_800.0))
         apply_account_retention(self.settings, Records())
         self.assertTrue(old.exists(), msg="kept")
+
+    def test_a_table_of_log_files_that_cannot_be_read_keeps_every_file(self) -> None:
+        """Old by the wall clock and seen long ago changes nothing."""
+        store = open_account_store(self.settings)
+        store.note_seen()
+        database = sqlite3.connect(Path(self.settings.store_path) / STORE_FILE)
+        with contextlib.closing(database) as connection:
+            connection.execute("DROP TABLE log_seen")
+        folder = Path(self.settings.logging_directory)
+        folder.mkdir(parents=True)
+        old = folder / "agentsd-2000-01-01.log"
+        old.write_text("record\n", encoding="utf-8")
+        os.utime(old, (946_684_800.0, 946_684_800.0))
+        records = Records()
+        apply_account_retention(self.settings, records)
+        self.assertTrue(old.exists(), msg="kept")
+        self.assertIn("retention.sightings_unreadable", records.actions, msg="told")
 
     def test_no_other_part_of_the_composition_opens_a_store_that_ends_runs(self) -> None:
         """A store without the account clock would end a run without noting it."""

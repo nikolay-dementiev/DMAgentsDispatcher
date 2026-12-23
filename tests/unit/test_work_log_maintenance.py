@@ -17,7 +17,7 @@ OLD = NOW - 31 * DAY_S
 
 def older_than(days: int) -> Callable[[float], bool]:
     """Return the decision the pass is given: a file last written more than `days` before now."""
-    return lambda written_at: NOW - written_at > days * DAY_S
+    return lambda _states: lambda state: NOW - state.mtime_ns / 1e9 > days * DAY_S
 
 
 def read_records(folder: Path) -> list[dict[str, object]]:
