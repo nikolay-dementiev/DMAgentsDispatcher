@@ -92,6 +92,26 @@ class SightingTests(StoreCase):
         self.store.finish(RUN, RECORD)
         self.assertEqual(self.walls()[-1], self.store.get(RUN).finished_at, msg="a row at the end")
 
+    def test_an_end_inside_the_interval_writes_its_own_row(self) -> None:
+        """Else the time before the end would count as the age of what ended."""
+        self.store.accept(accepted())
+        self.store.note_seen()
+        self.clock.pass_by(HOUR - 1)
+        self.store.finish(RUN, RECORD)
+        self.assertEqual(self.walls()[-1], self.store.get(RUN).finished_at, msg="a row at the end")
+
+    def test_the_row_of_an_end_is_never_later_than_the_end(self) -> None:
+        """The clock is read a moment after the end was stamped."""
+        store = SqliteRunStore(
+            self.path,
+            epoch_s=lambda: self.clock.wall - 10,
+            busy_s=2.0,
+            account_clock=AccountClock(self.clock.read, HOUR),
+        )
+        store.accept(accepted())
+        store.finish(RUN, RECORD)
+        self.assertEqual(self.walls(), [self.clock.wall - 10], msg="clamped to the end")
+
     def test_a_run_closed_by_another_program_writes_a_row(self) -> None:
         """A run nobody took over."""
         self.store.accept(accepted())

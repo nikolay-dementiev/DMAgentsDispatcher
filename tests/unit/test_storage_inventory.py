@@ -118,6 +118,35 @@ class FoundTests(InventoryCase):
         self.assertEqual(self.state(), before, msg="untouched")
 
 
+class UnreadableTests(InventoryCase):
+    """What cannot be read is named, and is neither gone nor empty."""
+
+    def lock(self, path: Path) -> None:
+        """Take every permission away, and give it back before the folder is removed."""
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o700)
+
+    def test_a_folder_inside_a_run_does_not_hide_the_rest_of_its_size(self) -> None:
+        """The diagnostics are never more than the folder that holds them."""
+        closed = self.root / "runs" / ENDED.sandbox_name / "closed"
+        closed.mkdir()
+        self.lock(closed)
+        found = self.take()
+        run = next(run for run in found.runs if run.run_id == ENDED)
+        self.assertGreater(run.diagnostics_bytes or 0, 0, msg="measured")
+        self.assertGreater(run.folder_bytes, run.diagnostics_bytes or 0, msg="the rest counts")
+        self.assertIn(str(closed), [path for path, _ in found.failed], msg="named")
+
+    def test_a_run_folder_that_cannot_be_looked_at_is_not_taken_for_gone(self) -> None:
+        """It may hold the only copy of a result."""
+        self.lock(self.root / "runs")
+        found = self.take()
+        run = next(run for run in found.runs if run.run_id == ENDED)
+        self.assertTrue(run.facts.folder_present, msg="doubt keeps")
+        self.assertIsNone(run.diagnostics_bytes, msg="nothing claimed about its inside")
+        self.assertTrue(found.failed, msg="named")
+
+
 class NothingThereTests(InventoryCase):
     """An account that never ran, and a store of the previous version."""
 

@@ -55,6 +55,14 @@ class AccountStoreTests(unittest.TestCase):
         apply_account_retention(self.settings, records)
         self.assertIn("retention.sighting_failed", records.actions, msg="told")
 
+    def test_a_pass_that_cannot_read_the_store_says_why(self) -> None:
+        """Else no log is ever removed and nothing tells why."""
+        (Path(self.settings.store_path) / STORE_FILE).mkdir(parents=True)
+        records = Records()
+        apply_account_retention(self.settings, records)
+        self.assertIn("retention.sightings_unreadable", records.actions, msg="the ages")
+        self.assertIn("retention.runs_unreadable", records.actions, msg="the held runs")
+
     def test_an_old_log_file_stays_until_the_account_was_seen_long_enough(self) -> None:
         """A wall clock alone removes nothing."""
         folder = Path(self.settings.logging_directory)

@@ -131,6 +131,22 @@ class TextTests(unittest.TestCase):
         self.assertNotIn("/logs/0", printed, msg="not listed")
 
 
+    def test_log_files_that_stay_are_counted_by_their_reason(self) -> None:
+        """A log held for a run is not called young."""
+        logs = [
+            item("log", 10, run_id=None, path="/logs/a", ended_at=None),
+            item("log", 20, run_id=None, path="/logs/b", ended_at=None, because=Because.NOT_ENDED),
+        ]
+        printed = self.text("gc", report(*logs))
+        self.assertIn("log files (1)  10 B  not old enough yet", printed, msg="young")
+        self.assertIn("log files (1)  20 B  the run has not ended", printed, msg="held")
+
+    def test_a_time_no_calendar_holds_is_not_named(self) -> None:
+        """A huge retention time means never; it must not lose the whole answer."""
+        printed = self.text("gc", report(item("text", 10, not_before=1e12)))
+        self.assertIn("not old enough yet", printed, msg="said without a date")
+
+
 class FailureTests(unittest.TestCase):
     """A store that cannot be read."""
 
