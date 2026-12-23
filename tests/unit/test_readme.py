@@ -64,6 +64,7 @@ class ReadmeTests(unittest.TestCase):
             "RUN_WITHOUT_REASON",
             "QUARANTINE_FOLLOW_UP",
             "LOG_INCOMPLETE",
+            "STORAGE_UNREAD",
             "STORE_LEFTOVER",
             "SWEEP_PROBLEM",
             "LOG_LINE_LOST",

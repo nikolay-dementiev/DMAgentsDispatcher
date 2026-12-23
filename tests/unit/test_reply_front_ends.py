@@ -52,6 +52,8 @@ COMMANDS: tuple[tuple[tuple[str, ...], list[str], str], ...] = (
     (("report",), ["report", ID], "report"),
     (("list",), ["list"], "list"),
     (("log",), ["log"], "log"),
+    (("storage",), ["storage"], "storage"),
+    (("gc",), ["gc"], "gc"),
     (("quarantine", "resolve"), ["quarantine", "resolve", ID], "quarantine.resolve"),
     (("config", "init"), ["config", "init"], "config.init"),
     (("config", "show"), ["config", "show"], "config.show"),

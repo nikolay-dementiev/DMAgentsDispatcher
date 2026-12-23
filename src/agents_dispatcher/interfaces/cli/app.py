@@ -39,6 +39,7 @@ from agents_dispatcher.application.public_views import (
     started_answer,
     status_answer,
     stop_answer,
+    storage_answer,
     wait_answer,
 )
 from agents_dispatcher.application.quarantine_resolution import STILL_HELD
@@ -48,6 +49,7 @@ from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
 from agents_dispatcher.application.settings import SettingsError
 from agents_dispatcher.application.settings_admin import SettingsAdminFactory
+from agents_dispatcher.application.storage_report import StorageReadingFactory
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import (
     LIMIT_HIT_MEMBER,
@@ -269,6 +271,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--caller-ref", type=_caller_ref, help="only runs with exactly this reference"
     )
     listing.add_argument("--limit", type=int, help="show at most this many runs")
+    _add_format(_command(commands, ("storage",)))
+    _add_format(_command(commands, ("gc",)))
     log = _add_format(_command(commands, ("log",)))
     log.add_argument("--run", dest="run_id", type=_run_id, help="read the log of this run only")
     log.add_argument("--since", type=_instant, help="only records at or after this time")
@@ -416,6 +420,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     settings_admin: SettingsAdminFactory | None = None,
     run_listing: RunListingFactory | None = None,
     log_reading: LogReadingFactory | None = None,
+    storage_reading: StorageReadingFactory | None = None,
     actions: ActionLog | None = None,
     warnings: CallWarnings,
     attention: AttentionReader,
@@ -452,6 +457,7 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
         settings_admin=settings_admin,
         run_listing=run_listing,
         log_reading=log_reading,
+        storage_reading=storage_reading,
     )
     _record_action(actions, arguments, code, stderr)
     return code
@@ -518,6 +524,7 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
     settings_admin: SettingsAdminFactory | None,
     run_listing: RunListingFactory | None,
     log_reading: LogReadingFactory | None,
+    storage_reading: StorageReadingFactory | None,
 ) -> int:
     """Run the parsed command and return its exit code."""
     without_services = {
@@ -527,6 +534,8 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
         ),
         "list": lambda: _list(arguments, run_listing, out, stderr),
         "log": lambda: _log(arguments, log_reading, out, stderr),
+        "storage": lambda: _storage(storage_reading, out, stderr, preview=False),
+        "gc": lambda: _storage(storage_reading, out, stderr, preview=True),
     }
     if arguments.command in without_services:
         return without_services[arguments.command]()
@@ -630,6 +639,25 @@ def _list(
         except ListLimitError as error:
             return _refuse(stdout, stderr, refusal(str(error)))
         stdout.emit(Success(list_answer(listing, _utc)))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _storage(
+    storage_reading: StorageReadingFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+    *,
+    preview: bool,
+) -> int:
+    """Show what is stored; like `list` it builds no run services and writes no store."""
+
+    def run() -> int:
+        if storage_reading is None:
+            message = "run store: the storage report is not available in this build"
+            raise RunStoreError(message)
+        stdout.emit(Success(storage_answer(storage_reading().report(), _utc, preview=preview)))
         return EXIT_OK
 
     return _guarded(run, stderr, stdout)

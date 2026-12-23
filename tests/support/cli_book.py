@@ -15,6 +15,7 @@ from agents_dispatcher.application.run_listing import ListedRun, RunListing, Run
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings_admin import SettingEntry, SettingsAdmin, SettingsView
+from agents_dispatcher.application.storage_report import StorageReport, Totals
 from agents_dispatcher.domain.routing import Recommendation, TaskMode
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -357,6 +358,22 @@ class FakeRunListing:
 
 
 @dataclass
+class FakeStorageReading:
+    """Answers `storage` and `gc` with one report, or fails."""
+
+    answer: StorageReport = field(
+        default_factory=lambda: StorageReport((), Totals(0, 0, 0, 0, 0), ())
+    )
+    error: Exception | None = None
+
+    def report(self) -> StorageReport:
+        """Return the report."""
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+@dataclass
 class FakeLogReading:
     """The work log of an account, answered from a script; records every question."""
 
@@ -454,6 +471,7 @@ class Book:
     settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
     run_listing: FakeRunListing = field(default_factory=FakeRunListing)
     log_reading: FakeLogReading = field(default_factory=FakeLogReading)
+    storage_reading: FakeStorageReading = field(default_factory=FakeStorageReading)
     factory_error: Exception | None = None
     factory_calls: int = 0
     admin_factory_error: Exception | None = None
@@ -471,6 +489,10 @@ class Book:
     def reader(self) -> FakeLogReading:
         """Build the log reader."""
         return self.log_reading
+
+    def storage(self) -> FakeStorageReading:
+        """Build the storage reader."""
+        return self.storage_reading
 
     def listing(self) -> RunListingService:
         """Build the run lister; count the call and fail when the test says so."""
@@ -516,6 +538,7 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         settings_admin=book.admin,
         run_listing=book.listing,
         log_reading=book.reader,
+        storage_reading=book.storage,
         actions=book.actions,
         warnings=ThreadWarnings(),
         attention=NoAttention(),

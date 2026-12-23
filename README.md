@@ -19,6 +19,8 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd run` | Start one coding task, wait for the run to end and print its stored report. | `agentsd run --repo ./project --task "explain what main() does"` |
 | `agentsd status` | Show where a run stands now; the exit code is 0 for every run state. | `agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
 | `agentsd list` | List the runs this account has started, the newest first, one entry per run. | `agentsd list --state RUNNING --limit 5` |
+| `agentsd storage` | Show everything that is stored: the text and report, the diagnostics and the folder of each run, the log files, and what lies in the run area without a run; for each, its size and when it may be removed at the earliest (the `[retention]` settings). | `agentsd storage --format text` |
+| `agentsd gc` | Show what is old enough to be removed and what stays, and why. | `agentsd gc --format text` |
 | `agentsd log` | Read the work log of this account: what every command and run did, the oldest of the last records first. | `agentsd log --since 2026-12-02T09:00:00Z --component supervisor` |
 | `agentsd wait` | Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. | `agentsd wait 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --timeout-s 60` |
 | `agentsd stop` | Ask a run to stop and say why; the answer says what the request did. | `agentsd stop 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --reason "no longer needed"` |
@@ -60,7 +62,7 @@ Every command, and every MCP tool, answers with one object. All six members are 
   The one exception is `report` of a run that did not complete: it exits 0 and says `"ok": false`.
 - `warnings` lists what went wrong beside the call and did not stop it, as `code` and `message`:
   `RUN_WITHOUT_REASON`, `QUARANTINE_FOLLOW_UP`, `LOG_INCOMPLETE` (the log reader left records
-  out), `STORE_LEFTOVER`, `SWEEP_PROBLEM`, `LOG_LINE_LOST`, the login and quota codes of the link
+  out), `STORAGE_UNREAD` (`storage` or `gc` could not read a place), `STORE_LEFTOVER`, `SWEEP_PROBLEM`, `LOG_LINE_LOST`, the login and quota codes of the link
   that took a run, and those of `attention` below. A code is listed at most 20 times and a message
   is at most 1024 bytes; `WARNINGS_TRUNCATED` counts the rest. `STORE_LEFTOVER` is found when the
   store is opened, which `mcp serve` does before any call, so

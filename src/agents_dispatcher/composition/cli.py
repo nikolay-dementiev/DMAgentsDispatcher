@@ -38,6 +38,7 @@ from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.sqlite_held_runs import SqliteHeldRuns
 from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import write_warning
+from agents_dispatcher.adapters.system.storage_inventory import DiskStorageInventory, Places
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
@@ -67,6 +68,7 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
+from agents_dispatcher.application.storage_report import ReadStorage, StoragePolicy
 from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.mcp import serve_account
@@ -81,6 +83,7 @@ from agents_dispatcher.composition.wiring import (
     live_run_identities,
     load_account_settings,
 )
+from agents_dispatcher.domain.retention import Ages
 from agents_dispatcher.domain.run import Limits
 from agents_dispatcher.interfaces.cli.app import main as run_cli
 
@@ -104,6 +107,7 @@ def main() -> int:
         settings_admin=lambda: AccountSettings(account_home_dir()),
         run_listing=build_account_run_listing,
         log_reading=build_account_log_reading,
+        storage_reading=build_account_storage_reading,
         actions=AccountActionLog(),
         warnings=warnings,
         attention=attention,
@@ -175,6 +179,27 @@ def build_account_run_listing() -> RunListingService:
         summary_bytes=settings.public_summary_bytes,
         default_items=settings.public_list_default_items,
         max_items=settings.public_list_max_items,
+    )
+
+
+def build_account_storage_reading() -> ReadStorage:
+    """Load the settings and build the reader of what is stored; it changes nothing."""
+    settings = load_account_settings(account_home_dir())
+    places = Places(
+        store=f"{settings.store_path}/{STORE_FILE}",
+        run_area=settings.run_area_path,
+        logs=settings.logging_directory,
+    )
+    ages = Ages(
+        text_s=settings.retention_text_s,
+        diagnostics_s=settings.retention_diagnostics_s,
+        sandbox_s=settings.retention_sandbox_s,
+        rescue_s=settings.retention_rescue_s,
+    )
+    return ReadStorage(
+        DiskStorageInventory(places, busy_s=settings.sqlite_busy_s),
+        StoragePolicy(ages, log_s=settings.retention_log_s),
+        time.time,
     )
 
 

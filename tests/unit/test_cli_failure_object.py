@@ -51,7 +51,8 @@ WAIT_USAGE = (
 QUARANTINE_USAGE = "usage: agentsd quarantine [-h] resolve ...\n"
 BOGUS_COMMAND = (
     "argument command: invalid choice: 'bogus' "
-    "(choose from start, run, status, wait, stop, report, list, log, quarantine, help, config, mcp)"
+    "(choose from start, run, status, wait, stop, report, list, storage, gc, log, "
+    "quarantine, help, config, mcp)"
 )
 BAD_RUN_ID = "argument run_id: run id must be a canonical lowercase UUIDv4, got 'zzz'"
 NO_METADATA = (

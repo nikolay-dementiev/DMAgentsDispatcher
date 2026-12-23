@@ -8,9 +8,11 @@ from agents_dispatcher.application.tool_schemas import (
     CONFIG_INIT_SCHEMA,
     CONFIG_SHOW_SCHEMA,
     FAILURE_SCHEMA,
+    GC_SCHEMA,
     LIST_SCHEMA,
     LOG_SCHEMA,
     QUARANTINE_RESOLVE_SCHEMA,
+    STORAGE_SCHEMA,
     tool_definitions,
 )
 from tests.support.cli_exit_check import command_path
@@ -31,6 +33,8 @@ _FIXED_SCHEMAS: dict[tuple[str, ...], dict[str, object]] = {
     ("quarantine", "resolve"): QUARANTINE_RESOLVE_SCHEMA,
     ("list",): LIST_SCHEMA,
     ("log",): LOG_SCHEMA,
+    ("storage",): STORAGE_SCHEMA,
+    ("gc",): GC_SCHEMA,
     ("config", "show"): CONFIG_SHOW_SCHEMA,
     ("config", "init"): CONFIG_INIT_SCHEMA,
 }

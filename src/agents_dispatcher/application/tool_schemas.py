@@ -203,6 +203,36 @@ LIST_SCHEMA = _output(
         ["runs", "count", "limit", "truncated"],
     )
 )
+_STORED_PROPERTIES: dict[str, Schema] = {
+    "run_id": _NULLABLE_TEXT,
+    "kind": _text(minLength=1),
+    "path": _NULLABLE_TEXT,
+    "bytes": {"type": "integer", "minimum": 0},
+    "action": {"type": "string", "enum": ["remove", "keep"]},
+    "because": _text(minLength=1),
+    "only_copy": {"type": "boolean"},
+    "ended_at": _NULLABLE_TEXT,
+    "removes_at": _NULLABLE_TEXT,
+}
+_TOTALS = ("runs", "store_bytes", "log_bytes", "folder_bytes", "removable_bytes")
+_STORAGE_PROPERTIES: dict[str, Schema] = {
+    "items": {
+        "type": "array",
+        "items": _object(_STORED_PROPERTIES, list(_STORED_PROPERTIES)),
+    },
+    "totals": _object({name: {"type": "integer", "minimum": 0} for name in _TOTALS}, list(_TOTALS)),
+    "failed": {
+        "type": "array",
+        "items": _object({"path": _text(), "error": _text()}, ["path", "error"]),
+    },
+}
+STORAGE_SCHEMA = _output(_object(_STORAGE_PROPERTIES, list(_STORAGE_PROPERTIES)))
+GC_SCHEMA = _output(
+    _object(
+        _STORAGE_PROPERTIES | {"applied": {"type": "boolean"}},
+        [*_STORAGE_PROPERTIES, "applied"],
+    )
+)
 _PROBLEMS = _object(
     {"count": {"type": "integer", "minimum": 0}, "where": {"type": "array", "items": _text()}},
     ["count", "where"],

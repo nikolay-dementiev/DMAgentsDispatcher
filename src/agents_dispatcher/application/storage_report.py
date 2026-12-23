@@ -1,6 +1,6 @@
 """What is stored and what would be removed: the report behind `storage` and `gc`."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -104,6 +104,33 @@ class StorageReport:
     items: tuple[ReportItem, ...]
     totals: Totals
     failed: tuple[tuple[str, str], ...]
+
+
+class StorageReading(Protocol):
+    """Makes the report of this moment."""
+
+    def report(self) -> StorageReport:
+        """Return what is stored and what would go; it changes nothing."""
+        ...
+
+
+StorageReadingFactory = Callable[[], StorageReading]
+
+
+class ReadStorage:
+    """Looks, then judges what it saw by the policy and the time of the call."""
+
+    def __init__(
+        self, inventory: StorageInventory, policy: StoragePolicy, now: Callable[[], float]
+    ) -> None:
+        """Keep where to look, how old things must be and the wall clock."""
+        self._inventory = inventory
+        self._policy = policy
+        self._now = now
+
+    def report(self) -> StorageReport:
+        """Return the report of this moment."""
+        return build_report(self._inventory.take(), self._policy, self._now())
 
 
 def build_report(found: Inventory, policy: StoragePolicy, now: float) -> StorageReport:
