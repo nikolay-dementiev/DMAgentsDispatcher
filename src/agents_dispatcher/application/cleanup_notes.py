@@ -27,3 +27,11 @@ def told(error: BaseException) -> str:
     Some errors carry the whole input in their text, and a note is stored and printed.
     """
     return repr(error)[:TOLD_CHARS]
+
+
+def added_notes(error: BaseException) -> tuple[str, ...]:
+    """Return what was added to the error with `add_note`; there is no attribute until then."""
+    try:
+        return tuple(error.__notes__)
+    except AttributeError:
+        return ()

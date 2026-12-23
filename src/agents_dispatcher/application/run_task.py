@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from agents_dispatcher.application.cleanup_notes import told, unreadable_notes
+from agents_dispatcher.application.cleanup_notes import added_notes, told, unreadable_notes
 from agents_dispatcher.application.errors import (
     DecisionLogError,
     LaunchError,
@@ -287,7 +287,7 @@ class RunTask:
             result_text="",
             notes=(
                 f"the run workspace could not be prepared: {error}",
-                *getattr(error, "__notes__", ()),  # what could not be undone
+                *added_notes(error),  # what could not be undone
             ),
             routing=routing,
         )
