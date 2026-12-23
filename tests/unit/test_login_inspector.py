@@ -93,6 +93,30 @@ class InspectorCase(unittest.TestCase):
         )
 
 
+class FaultedCaptureTests(InspectorCase):
+    """A status command that was not followed to its end is not read."""
+
+    def test_a_fault_of_the_confinement_means_nothing_is_captured(self) -> None:
+        """A lost view, a dead log or any other fault."""
+        faulted = {
+            "lost": ExecutionOutcome(exit_status=0, stdout="in\n", observation_lost="lost"),
+            "log": ExecutionOutcome(exit_status=0, stdout="in\n", log_unavailable="disk"),
+            "fault": ExecutionOutcome(exit_status=0, stdout="in\n", faults=("reap",)),
+        }
+        for name, outcome in faulted.items():
+            self.confinement.outcome = outcome
+            captured = self.inspector.capture(("/opt/tools/tool",))
+            self.assertIsInstance(captured, NotCaptured, msg=name)
+
+    def test_a_table_that_could_not_be_shown_empty_does_not_discard_the_answer(self) -> None:
+        """On a busy machine that would make every login check unknown."""
+        self.confinement.outcome = ExecutionOutcome(
+            exit_status=0, stdout="in\n", cleanup_uncertain=True
+        )
+        captured = self.inspector.capture(("/opt/tools/tool",))
+        self.assertEqual(captured, Captured(0, "in\n"), msg="read as before")
+
+
 class RunsThroughTheConfinementTests(InspectorCase):
     """No observation ever runs outside the confinement."""
 
