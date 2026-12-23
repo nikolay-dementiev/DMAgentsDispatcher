@@ -26,6 +26,43 @@ READ = replace(BASE, mode=TaskMode.READ)
 SCRATCH = "tmp"  # the worker's temporary folder inside the sandbox
 
 
+class WayToTheSandboxTests(unittest.TestCase):
+    """A closed folder above the sandbox gives its metadata and nothing more."""
+
+    RULE = "(allow file-read-metadata"
+
+    def rules(self, denied: tuple[str, ...], inputs: ProfileInputs = BASE) -> list[str]:
+        """Return the metadata allowances of the profile."""
+        text = render_profile(replace(inputs, denied_reads=denied))
+        return [line for line in text.splitlines() if line.startswith(self.RULE)]
+
+    def test_each_closed_folder_on_the_way_is_named_exactly(self) -> None:
+        """`literal` rules only, for both modes; a folder that is open gets none."""
+        expected = [
+            '(allow file-read-metadata (literal "/private/var") (literal "/private/var/runs"))'
+        ]
+        for inputs in (BASE, READ, replace(BASE, provider=codex_profile())):
+            with self.subTest(mode=inputs.mode, services=len(inputs.provider.mach_services)):
+                found = self.rules(("/private/var", "/private/var/runs", "/Users/u/.ssh"), inputs)
+                self.assertEqual(found, expected, msg="rules")
+
+    def test_the_folders_above_a_closed_one_are_left_alone(self) -> None:
+        """Only what a deny closes is opened again."""
+        found = self.rules(("/private/var/runs",))
+        self.assertEqual(
+            found, ['(allow file-read-metadata (literal "/private/var/runs"))'], msg="rules"
+        )
+
+    def test_it_comes_after_the_denies(self) -> None:
+        """The later rule wins."""
+        text = render_profile(BASE)
+        self.assertGreater(text.index(self.RULE), text.rindex("(deny file-read*"), msg="order")
+
+    def test_no_rule_when_nothing_above_the_sandbox_is_closed(self) -> None:
+        """A sibling name that only starts alike is not above it."""
+        self.assertEqual(self.rules(("/private/var/run", "/Users/u/.ssh")), [], msg="rules")
+
+
 class ReadProfileTests(unittest.TestCase):
     """A read task may write only its temporary areas; the worktree is closed explicitly."""
 
