@@ -140,6 +140,27 @@ class SightingDueTests(unittest.TestCase):
         self.assertFalse(sighting_due(last, seen_at(60 + 299, 160), 3600), msg="drift")
 
 
+class SetBackTests(unittest.TestCase):
+    """A wall clock that stands before the last row."""
+
+    def test_any_step_back_forces_a_row(self) -> None:
+        """Without the row, what ends now would count its age from an older one."""
+        last = seen_at(7 * DAY, 100)
+        for now in (seen_at(7 * DAY - 1, 160), seen_at(7 * DAY - 1, 60, "two")):
+            with self.subTest(boot=now.boot_id):
+                self.assertTrue(sighting_due(last, now, 3600), msg="forced")
+        unknown = seen_at(7 * DAY - 1, 160, None)
+        self.assertTrue(sighting_due(last, unknown, 3600), msg="forced, boot unknown")
+
+    def test_an_end_under_that_clock_is_counted_from_its_own_row(self) -> None:
+        """Set back by a minute after a row written a week after the one before."""
+        rows = [seen_at(0, 100), seen_at(7 * DAY, 100 + 7 * DAY)]
+        forced = seen_at(7 * DAY - 60, 100 + 7 * DAY + 10)
+        end = forced.wall_s + 1
+        self.assertEqual(verified_age(end, [*rows, forced]), 0.0, msg="just ended")
+        self.assertEqual(verified_age(end, rows), 7 * DAY, msg="what the row prevents")
+
+
 class OnlyCopyTests(unittest.TestCase):
     """Whether the folder is the only place the work still is."""
 
