@@ -37,7 +37,7 @@ from agents_dispatcher.adapters.system.settings_loader import (
 from agents_dispatcher.adapters.system.signal_interrupts import SignalInterrupts
 from agents_dispatcher.adapters.system.sqlite_held_runs import SqliteHeldRuns
 from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
-from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore, write_warning
+from agents_dispatcher.adapters.system.sqlite_run_store import write_warning
 from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
@@ -67,6 +67,7 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
+from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.mcp import serve_account
 from agents_dispatcher.composition.processes import build_process_starter
@@ -190,11 +191,8 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
     """Wire the use cases of the commands; the router refuses what the supervisor could not run."""
     work_log = work_log_for(settings, caller="cli")
     starter = build_process_starter(settings, work_log)
-    store = SqliteRunStore(
-        f"{settings.store_path}/{STORE_FILE}",
-        epoch_s=time.time,
-        busy_s=settings.sqlite_busy_s,
-        warn=told_and_kept(warnings, STORE_LEFTOVER, write_warning),
+    store = open_account_store(
+        settings, warn=told_and_kept(warnings, STORE_LEFTOVER, write_warning)
     )
     owners = FileRunOwners(f"{settings.store_path}/{CONTROL_DIR}")
     clock = SuspendInclusiveClock()

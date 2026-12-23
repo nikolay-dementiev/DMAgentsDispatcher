@@ -6,12 +6,12 @@ runs, so an account that starts runs through only one of them still has its log 
 
 import time
 
-from agents_dispatcher.adapters.system.decision_log import RecordWriter
-from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
+from agents_dispatcher.adapters.system.decision_log import RecordWriter, write_record
+from agents_dispatcher.adapters.system.log_record import RecordKind, RecordLevel
 from agents_dispatcher.adapters.system.work_log_maintenance import run_retention
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.settings import Settings
-from agents_dispatcher.composition.wiring import STORE_FILE
+from agents_dispatcher.composition.account_store import open_account_store
 
 
 def runs_to_keep(settings: Settings) -> frozenset[str] | None:
@@ -20,19 +20,32 @@ def runs_to_keep(settings: Settings) -> frozenset[str] | None:
     A run that is not over, or that is in quarantine or released and not yet verified absent, is
     read from its log by a later cleanup. None makes the pass leave every run folder alone.
     """
-    store = SqliteRunStore(
-        f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
-    )
     try:
+        store = open_account_store(settings)
         unfinished = {run.run_id.value for run in store.unfinished()}
         awaiting = {run_id.value for run_id in store.awaiting()}
-    except RunStoreError:
+    except (RunStoreError, OSError):
         return None
     return frozenset(unfinished | awaiting)
 
 
 def apply_account_retention(settings: Settings, log: RecordWriter) -> None:
-    """Apply the retention to the log folder of the account and record what it did."""
+    """Note that the account was seen, apply the retention to its log folder and record it.
+
+    A note that cannot be written is recorded and stops nothing: without it data is only counted
+    younger or, at the end of a run, noted again by the write that ends it.
+    """
+    try:
+        open_account_store(settings).note_seen()
+    except (RunStoreError, OSError) as error:
+        write_record(
+            log,
+            RecordKind.LOG_FAILURE,
+            RecordLevel.WARNING,
+            "retention",
+            "retention.sighting_failed",
+            data={"error": str(error)},
+        )
     run_retention(
         settings.logging_directory,
         settings.retention_log_s,

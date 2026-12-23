@@ -20,6 +20,7 @@ from agents_dispatcher.adapters.system.work_log import RunNotes, WorkLog, work_l
 from agents_dispatcher.application.errors import RunNotClaimableError, WorkLogError
 from agents_dispatcher.application.ports import ProcessIdentity, StopPoll
 from agents_dispatcher.application.settings import Settings, SettingsError
+from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.wiring import (
     CONTROL_DIR,
     STORE_FILE,
@@ -228,9 +229,7 @@ def _supervise(  # noqa: PLR0913, PLR0917 - the arguments are what the run needs
     log.write(f"supervisor pid {os.getpid()} python {sys.version.split()[0]}")
     log.write(f"package: {package_root}")
     table = LibprocProcessTable()
-    store = SqliteRunStore(
-        f"{settings.store_path}/{STORE_FILE}", epoch_s=time.time, busy_s=settings.sqlite_busy_s
-    )
+    store = open_account_store(settings)
     stored = store.get(run_id)
     if brief != stored.task:
         return _refuse_brief(
