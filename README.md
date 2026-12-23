@@ -516,7 +516,7 @@ result commit written at the end, are not counted.
 
 A fault of the dispatcher around a worker does not hide how the run ended. A run keeps the reason
 the watch had already seen (the worker's exit, a limit, a stop) and the report notes the fault. A
-finished write task whose result could not be committed to its branch has not delivered it: it
+successful write task whose result could not be committed to its branch has not delivered it: it
 ends with exit code 10, or 18 when the work log was the cause; a limit or a stop stays the reason.
 A step that fails before the worker starts ends the run with exit code 10, or 17 when the
 launch itself fails. Exit code 14 is left

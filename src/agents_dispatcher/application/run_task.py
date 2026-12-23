@@ -8,10 +8,8 @@ from agents_dispatcher.application.errors import (
     DecisionLogError,
     LaunchError,
     RunNotClaimableError,
-    RunStoreError,
     WorkLogError,
     WorkspaceError,
-    WorkspaceNotGitError,
 )
 from agents_dispatcher.application.ports import (
     AccountWatch,
@@ -219,12 +217,12 @@ class RunTask:
             limits = self._limits(spec)
             try:
                 prepared = self._workspace.prepare(spec.repo, run_id)
-            except (WorkspaceError, WorkspaceNotGitError) as error:
-                return self._fail_before_worktree(spec, run_id, limits, routing, error)
             except WorkLogError as error:  # the git call is a logged process, and the log is gone
                 return self._fail_before_worktree(
                     spec, run_id, limits, routing, error, TerminalReason.LOG_UNAVAILABLE
                 )
+            except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
+                return self._fail_before_worktree(spec, run_id, limits, routing, error)
             cleanup = _Cleanup()
             try:
                 try:
@@ -244,8 +242,9 @@ class RunTask:
                     self._store.record_workspace(
                         run_id, base_commit=prepared.base_commit, cli_version=cli_version
                     )
-                except RunStoreError as error:
-                    return self._never_started(job, cleanup, f"the run was not recorded: {error}")
+                except Exception as error:  # noqa: BLE001 - nothing of a worker exists yet
+                    cause = f"the run was not recorded: {told(error)}"
+                    return self._never_started(job, cleanup, cause)
                 return self._drive(job, cleanup)
             finally:
                 self._workspace.retire(prepared, keep_sandbox=cleanup.keep_sandbox)
@@ -286,7 +285,10 @@ class RunTask:
             limit_hit=None,
             survivors=(),
             result_text="",
-            notes=(f"the run workspace could not be prepared: {error}",),
+            notes=(
+                f"the run workspace could not be prepared: {error}",
+                *getattr(error, "__notes__", ()),  # what could not be undone
+            ),
             routing=routing,
         )
         self._store.finish(
@@ -300,11 +302,14 @@ class RunTask:
         run_id = job.run_id
         try:
             stop = self._stops.stop_requested(run_id)
-        except RunStoreError as error:  # a stop may be waiting: nothing is started
-            return self._launch_refused(job, f"a stop request could not be read: {error}")
+        except Exception as error:  # noqa: BLE001 - a stop may be waiting: nothing is started
+            return self._launch_refused(job, f"a stop request could not be read: {told(error)}")
         if stop:
             return self._stopped_early(job)
-        unwritable = self._log_guard.unavailable(run_id)
+        try:
+            unwritable = self._log_guard.unavailable(run_id)
+        except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
+            return self._launch_refused(job, f"the work log could not be checked: {told(error)}")
         if unwritable is not None:
             return self._launch_refused(
                 job, unwritable, TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
@@ -319,8 +324,8 @@ class RunTask:
             return self._launch_refused(
                 job, str(error), TerminalReason.LOG_UNAVAILABLE, "the work log cannot be written: "
             )
-        except RunStoreError as error:
-            return self._launch_refused(job, f"the account could not be looked at: {error}")
+        except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
+            return self._launch_refused(job, f"the account could not be looked at: {told(error)}")
         if refusal is not None:
             return self._launch_refused(job, f"{refusal.code.value}: {refusal.message}")
         return None
@@ -360,10 +365,7 @@ class RunTask:
             log_unavailable=job.log_cause.text is not None,
         )
         # A result that is not on its branch has not been delivered; a limit or a stop stays.
-        if delivery.failure is not None and reason in (
-            TerminalReason.COMPLETED,
-            TerminalReason.FAILED,
-        ):
+        if delivery.failure is not None and reason is TerminalReason.COMPLETED:
             reason = TerminalReason.LOG_UNAVAILABLE if delivery.log_dead else TerminalReason.FAILED
         duration = self._clock.now() - started
         report = RunReport(
@@ -435,8 +437,8 @@ class RunTask:
         """Record a passing state; a store that refuses it does not change how the run ends."""
         try:
             self._store.set_state(job.run_id, state)
-        except RunStoreError as error:
-            job.faults.append(f"the state {state.name} could not be stored: {error}")
+        except Exception as error:  # noqa: BLE001 - a passing state: the run still ends
+            job.faults.append(f"the state {state.name} could not be stored: {told(error)}")
 
     def _deliver(self, prepared: PreparedWorkspace) -> _Delivery:
         """Seal the result onto its branch, or say why that could not be done."""
@@ -447,6 +449,8 @@ class RunTask:
             return _Delivery(failure=f"the work log cannot be written: {error}", log_dead=True)
         except (WorkspaceError, OSError) as error:
             return _Delivery(failure=str(error))
+        except Exception as error:  # noqa: BLE001 - whatever the type, nothing was delivered
+            return _Delivery(failure=told(error))
 
     def _log_unreadable(self, run_id: RunId, names: tuple[str, ...]) -> tuple[str, ...]:
         """Write the unreadable processes to the SDK log; a line that is lost becomes a note."""
@@ -454,16 +458,16 @@ class RunTask:
             return ()
         try:
             self._residuals.unreadable(run_id, names)
-        except DecisionLogError as error:
-            return (f"the SDK log could not be written: {error}",)
+        except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
+            return (f"the SDK log could not be written: {told(error)}",)
         return ()
 
     def _look_after(self, run_id: RunId, routing: RunRouting) -> tuple[str, ...]:
         """Look at the account after the run; a look that cannot be kept becomes a note."""
         try:
             return self._watch.after_run(run_id, routing)
-        except (RunStoreError, DecisionLogError, WorkLogError) as error:
-            return (f"the account could not be looked at after the run: {error}",)
+        except Exception as error:  # noqa: BLE001 - told in the report; the run still ends
+            return (f"the account could not be looked at after the run: {told(error)}",)
 
     def _launch_refused(
         self,
@@ -552,8 +556,8 @@ class RunTask:
         """Return the note that says why the run was stopped, when a reason was given."""
         try:
             reason = self._stops.stop_reason(run_id)
-        except RunStoreError as error:  # only a note: it must not take the end of the run away
-            return (f"the reason of the stop could not be read: {error}",)
+        except Exception as error:  # noqa: BLE001 - only a note: the end of the run stays
+            return (f"the reason of the stop could not be read: {told(error)}",)
         return (f"stopped: {reason}",) if reason else ()
 
     def _notes(

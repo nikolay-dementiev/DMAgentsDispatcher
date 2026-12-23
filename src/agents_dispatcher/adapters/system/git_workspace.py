@@ -62,17 +62,15 @@ class GitWorkspace:
         sandbox.mkdir(mode=SANDBOX_MODE)
         try:
             self._git.run(top, "worktree", "add", "--detach", str(worktree), base)
-        except WorkspaceError:
-            shutil.rmtree(sandbox)
+            # Read now, before the worker ran: the worker can rewrite `worktree/.git` later, so
+            # every later call names this directory explicitly instead of trusting the file.
+            found = self._git.run(str(worktree), "rev-parse", "--path-format=absolute", "--git-dir")
+            gitdir = found.stdout.decode("utf-8").strip()
+        except BaseException as error:  # undone on every way out, then raised as it was
+            self._undo_prepare(top, sandbox, error)
             raise
         self._repos[str(sandbox)] = top
-        # Read now, before the worker ran: the worker can rewrite `worktree/.git` later, so every
-        # later call names this directory explicitly instead of trusting the file.
-        self._gitdirs[str(sandbox)] = (
-            self._git.run(str(worktree), "rev-parse", "--path-format=absolute", "--git-dir")
-            .stdout.decode("utf-8")
-            .strip()
-        )
+        self._gitdirs[str(sandbox)] = gitdir
         return PreparedWorkspace(
             base_commit=base,
             run_id=run_id,
@@ -81,6 +79,17 @@ class GitWorkspace:
             branch_name=run_id.branch_name,
             notes=tuple(notes),
         )
+
+    def _undo_prepare(self, top: str, sandbox: Path, first: BaseException) -> None:
+        """Remove what `prepare` made; what cannot be removed is added to the first error."""
+        try:
+            shutil.rmtree(sandbox)
+        except OSError as error:
+            first.add_note(f"the folder {sandbox} could not be removed: {error}")
+        try:
+            self._git.run(top, "worktree", "prune")
+        except Exception as error:  # noqa: BLE001 - the first error is the one raised
+            first.add_note(f"the worktree record of {sandbox} could not be removed: {error}")
 
     def adopt(self, repo: str, run_id: RunId, base_commit: str) -> PreparedWorkspace:
         """Take over a workspace that another instance prepared, trusting only the repository.

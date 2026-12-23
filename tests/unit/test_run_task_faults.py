@@ -2,6 +2,7 @@
 
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from unittest import mock
 
 from agents_dispatcher.application.errors import RunStoreError, WorkLogError, WorkspaceError
@@ -275,6 +276,7 @@ class UnexpectedAfterWorkerTests(RunCase):
     def test_a_worker_that_failed_stays_failed_when_the_log_dies_at_the_seal(self) -> None:
         """The watch had seen the worker fail; the log is a note."""
         self.outcome_is(ExecutionOutcome(exit_status=1, stdout="{}"))
+        self.rig.worker.outcome = replace(self.rig.worker.outcome, succeeded=False)
         with mock.patch.object(self.rig.workspace, "seal", refusing(WorkLogError("disk full"))):
             report = self.supervise()
         self.assert_ended(report, TerminalReason.FAILED, "disk full")
