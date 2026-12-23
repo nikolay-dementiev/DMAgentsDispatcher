@@ -322,7 +322,9 @@ class GitWorkspace:
             if "\n" in path or "\r" in path:
                 message = f"path {path!r} contains a line break and cannot be sealed"
                 raise WorkspaceError(message)
-        listing = "".join(f"{path}\n" for path in paths).encode("utf-8", errors="surrogateescape")
+        # Git reads a line that opens with a quote as a quoted path, which may lead anywhere.
+        lines = "".join(f"./{path}\n" for path in paths)
+        listing = lines.encode("utf-8", errors="surrogateescape")
         result = self._git.run(
             prepared.worktree_dir,
             *self._explicit_dirs(prepared),
