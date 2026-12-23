@@ -174,12 +174,12 @@ codes: every command answers `--help` and exits 0. The exit codes are:
 | 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
 | 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
 | 3 | pending: `wait` timed out or was interrupted, `report` of an unfinished run, or a run that is QUARANTINED (`wait`, `agentsd run` and `quarantine resolve` return at once with it) |
-| 10 | the worker failed |
+| 10 | the worker failed, or the run could not be completed (the report says why) |
 | 13 | stopped |
-| 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
+| 14 | orphaned (the supervisor died or could not store the end; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
-| 18 | the work log could not be written and the run was stopped |
+| 18 | the work log could not be written: the run was stopped, or its result not published |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 21 | unknown run id |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
@@ -500,8 +500,8 @@ An enforced limit stops the offending call at once. A monitored limit is read at
 the run is stopped; the run then ends with exit code 16 and the setting named in its report.
 When a look cannot be completed within its maximum age the run is stopped with the problem
 `RESOURCE_OBSERVATION_LOST`. The same problem ends a run whose launcher process, which starts
-the worker and reports how it ended, is gone before that report: the run's processes are stopped
-and it ends with exit code 10. `watchdog.scan_s` is how often the watch loop wakes; the process
+the worker and reports how it ended, is gone before that report, or whose watch failed: the
+run's processes are stopped and it ends with exit code 10. `watchdog.scan_s` is how often the watch loop wakes; the process
 look has its own interval and runs only when the loop is awake.
 
 Known gaps, stated as residual risk: descendants are found by polling the process table, with
@@ -511,6 +511,16 @@ while its parent lives can escape attribution. A protected system daemon of your
 refuses the listing of its open files is not attributed through them. The folder size and file
 count cover files under the run folder; Git objects stored in your repository, including the
 result commit written at the end, are not counted.
+
+### When the dispatcher itself fails
+
+A fault of the dispatcher around a worker does not hide how the run ended. A run keeps the reason
+the watch had already seen (the worker's exit, a limit, a stop) and the report notes the fault. A
+finished write task whose result could not be committed to its branch has not delivered it: it
+ends with exit code 10, or 18 when the work log was the cause; a limit or a stop stays the reason.
+A step that fails before the worker starts ends the run with exit code 10. Exit code 14 is left
+for a run that nobody could finish. Unless the run ended properly and nothing in it is needed,
+the run folder is kept, and the report names it.
 
 ### Quarantine
 
