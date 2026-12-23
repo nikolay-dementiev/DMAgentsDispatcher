@@ -5,11 +5,15 @@ The answers are cut down from records of real runs of this repository (REST API,
 and "workflow jobs": https://docs.github.com/en/rest/actions/workflow-runs).
 """
 
+import io
 import textwrap
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rerun-lost-jobs.yml"
 REPOSITORY = "example/project"
@@ -168,6 +172,37 @@ class RerunRuleTests(unittest.TestCase):
         with self.assertRaises(SystemExit, msg="a hidden job may have failed"):
             self.asked(api)
         self.assertNotIn(RERUN, api.calls, msg="nothing is asked")
+
+
+class RequestTests(unittest.TestCase):
+    """The one function that talks to GitHub; nothing here opens a connection."""
+
+    def send(self, urlopen: mock.Mock) -> dict[str, Any]:
+        """Send a re-run request through the script with `urlopen` replaced."""
+        github = script()["github"]
+        environment = {"GITHUB_API_URL": "https://api.invalid", "GH_TOKEN": "synthetic"}
+        with (
+            mock.patch.dict("os.environ", environment),
+            mock.patch.object(urllib.request, "urlopen", urlopen),
+        ):
+            answer: dict[str, Any] = github("POST", "/repos/x")
+        return answer
+
+    def test_an_empty_answer_is_an_empty_record(self) -> None:
+        """The re-run call answers 201 with no body."""
+        urlopen = mock.Mock(return_value=io.BytesIO(b""))
+        self.assertEqual(self.send(urlopen), {}, msg="no body")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.invalid/repos/x", msg="the address")
+        self.assertEqual(request.get_method(), "POST", msg="the method")
+
+    def test_a_refusal_ends_the_job_with_what_github_said(self) -> None:
+        """A red run of this workflow must say why, not only a traceback."""
+        body = io.BytesIO(b'{"message": "already running"}')
+        refusal = urllib.error.HTTPError("u", 403, "Forbidden", mock.Mock(), body)
+        self.addCleanup(refusal.close)
+        with self.assertRaisesRegex(SystemExit, "POST /repos/x: .*403.*already running"):
+            self.send(mock.Mock(side_effect=refusal))
 
 
 if __name__ == "__main__":

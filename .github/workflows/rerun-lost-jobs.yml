@@ -1,0 +1,120 @@
+# Asks GitHub again for jobs that never got a machine, so that a red check means a real failure.
+#
+# It asks ("Re-run failed jobs") only when the run of "CI" or "macOS 26" ended as failed, at least
+# one job has no runner and no step, and no job that started ended badly. It stops at attempt 5,
+# and it leaves alone a pull request run that a newer one has followed, which a re-run would cancel.
+#
+# Why it may write: re-running needs the write right on Actions. With it a job can restart, cancel
+# and delete runs; it cannot read or change the code. So it checks nothing out, uses no action, and puts only
+# the run's number and attempt into the job. GitHub runs this file from `main` only.
+#
+# To switch it off: Actions tab, "Re-run lost jobs", "Disable workflow"; or delete this file.
+name: Re-run lost jobs
+
+on:
+  workflow_run:
+    workflows: [CI, macOS 26]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: ask again for lost jobs
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - shell: python3 {0}
+        run: |
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          LAST_ATTEMPT = 5
+          FINE = {"success", "skipped", "neutral"}
+
+
+          def never_started(job):
+              """Say whether GitHub gave the job no machine: no runner and no step."""
+              return job["conclusion"] not in FINE and not job["runner_id"] and not job["steps"]
+
+
+          def reason_to_leave(call, repository, run, jobs, attempt):
+              """Return why the run stays as it is, or None when its lost jobs are asked for."""
+              if run["run_attempt"] != attempt or run["status"] != "completed":
+                  return "it was already asked for again"
+              if run["conclusion"] != "failure":
+                  return f"it ended as {run['conclusion']}, not as failed"
+              if attempt >= LAST_ATTEMPT:
+                  return f"it has had {attempt} attempts"
+              lost = [job for job in jobs if never_started(job)]
+              if any(job["conclusion"] not in FINE for job in jobs if job not in lost):
+                  return "a job failed after it had started"
+              if not lost:
+                  return "no job was left without a machine"
+              if run["event"] == "pull_request" and newer_exists(call, repository, run):
+                  return "a newer run of this branch exists, which a re-run would cancel"
+              return None
+
+
+          def newer_exists(call, repository, run):
+              """Say whether the same branch of the same repository has a later run."""
+              query = urllib.parse.urlencode(
+                  {"branch": run["head_branch"], "event": "pull_request", "per_page": 30}
+              )
+              path = f"/repos/{repository}/actions/workflows/{run['workflow_id']}/runs?{query}"
+              return any(
+                  other["run_number"] > run["run_number"]
+                  and other["head_repository"]["id"] == run["head_repository"]["id"]
+                  for other in call("GET", path)["workflow_runs"]
+              )
+
+
+          def main(call, repository, run_id, attempt):
+              """Read the run and its jobs, then ask again or say why not."""
+              base = f"/repos/{repository}/actions/runs/{run_id}"
+              run = call("GET", base)
+              listed = call("GET", f"{base}/attempts/{attempt}/jobs?per_page=100")
+              if listed["total_count"] != len(listed["jobs"]):
+                  raise SystemExit("error: the job list is not whole; nothing was asked for")
+              reason = reason_to_leave(call, repository, run, listed["jobs"], attempt)
+              if reason:
+                  print(f"left as it is: {reason}")
+                  return
+              call("POST", f"{base}/rerun-failed-jobs")
+              print(f"asked again after attempt {attempt}")
+
+
+          def github(method, path):
+              """Send one request to the REST API and return its JSON answer."""
+              request = urllib.request.Request(
+                  os.environ["GITHUB_API_URL"] + path,
+                  method=method,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as answer:
+                      return json.loads(answer.read() or b"{}")
+              except (OSError, ValueError) as error:
+                  detail = error.read().decode(errors="replace") if hasattr(error, "read") else ""
+                  raise SystemExit(f"error: {method} {path}: {error} {detail}") from None
+
+
+          if __name__ == "__main__":
+              main(
+                  github,
+                  os.environ["GITHUB_REPOSITORY"],
+                  int(os.environ["RUN_ID"]),
+                  int(os.environ["RUN_ATTEMPT"]),
+              )
