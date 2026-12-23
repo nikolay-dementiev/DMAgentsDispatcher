@@ -5,10 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agents_dispatcher.adapters.system.settings_loader import load_account_settings
 from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.retention import apply_account_retention
-from agents_dispatcher.composition.wiring import STORE_FILE
+from agents_dispatcher.composition.wiring import STORE_FILE, load_account_settings
 
 COMPOSITION = Path(__file__).resolve().parents[2] / "src" / "agents_dispatcher" / "composition"
 
@@ -62,8 +61,7 @@ class AccountStoreTests(unittest.TestCase):
             calls = [
                 node
                 for node in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
-                if isinstance(node, ast.Call)
-                and getattr(node.func, "id", "") == "SqliteRunStore"
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "SqliteRunStore"
             ]
             if calls:
                 openers[source.name] = len(calls)
