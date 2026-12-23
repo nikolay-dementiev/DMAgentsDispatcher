@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agents_dispatcher.adapters.system import seatbelt_confinement
 from agents_dispatcher.adapters.system.output_tail import OutputTail
+from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
 from tests.support.hard_timeout import HardTimeoutCase
 
 
@@ -75,6 +76,18 @@ class OutputTailTests(PlantedFileCase):
         """The control."""
         self.output.write_text("said", encoding="utf-8")
         self.assertEqual(self.follow(), "said", msg="followed")
+
+
+class OpenTests(PlantedFileCase):
+    """The one way the SDK opens a file of its own there."""
+
+    def test_what_is_not_a_regular_file_is_refused(self) -> None:
+        """A pipe read without waiting gives an empty answer, which would pass for no output."""
+        for name, make in (("pipe", os.mkfifo), ("folder", os.mkdir)):
+            path = self.logs / name
+            make(path)
+            with self.subTest(what=name), self.assertRaisesRegex(OSError, "not a regular file"):
+                os.close(open_in_sandbox(path, os.O_RDONLY))
 
 
 class SizeTests(PlantedFileCase):
