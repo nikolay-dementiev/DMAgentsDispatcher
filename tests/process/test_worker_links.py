@@ -17,7 +17,8 @@ from unittest import mock
 
 from agents_dispatcher.adapters.system import seatbelt_confinement
 from agents_dispatcher.adapters.system.seatbelt_profile import (
-    FOLDER_WRITES,
+    CLOSING_WRITES,
+    REPLACEMENT_WRITES,
     ProfileInputs,
     render_profile,
 )
@@ -201,12 +202,13 @@ class SdkAloneTests(ConfinementCase):
 
         def open_profile(inputs: ProfileInputs) -> str:
             lines = render_profile(inputs).split("\n")
+            rules = (f"(deny {REPLACEMENT_WRITES} ", f"(deny {CLOSING_WRITES} ")
             kept = [
                 line
                 for line in lines
-                if not line.endswith('/logs"))') and not line.startswith(f"(deny {FOLDER_WRITES} ")
+                if not line.endswith('/logs"))') and not line.startswith(rules)
             ]
-            self.assertEqual(len(kept), len(lines) - 2, msg="both rules were taken out")
+            self.assertEqual(len(kept), len(lines) - 3, msg="the three rules were taken out")
             return "\n".join(kept)
 
         patch = mock.patch.object(seatbelt_confinement, "render_profile", open_profile)

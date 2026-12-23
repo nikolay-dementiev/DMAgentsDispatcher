@@ -24,9 +24,11 @@ CODEX_MACH_SERVICES = (
 VENDOR_WRITE_KINDS = ("literal", "subpath", "regex")
 # The folders inside the sandbox that a read task may write (TMPDIR and ZDOTDIR of the worker).
 SCRATCH = ("tmp", "zdot")
-# What would replace a folder, or keep the SDK from listing or removing it.
-FOLDER_WRITES = " ".join(
-    f"file-write-{act}" for act in ("create", "unlink", "mode", "flags", "owner", "acl", "setugid")
+# What would replace a folder.
+REPLACEMENT_WRITES = "file-write-create file-write-unlink"
+# And what would keep the SDK from listing its own files below one.
+CLOSING_WRITES = " ".join(
+    f"file-write-{act}" for act in ("mode", "flags", "owner", "acl", "setugid")
 )
 
 
@@ -102,10 +104,11 @@ def render_profile(inputs: ProfileInputs) -> str:
         *vendor,
         *guards,
         *closing,
-        # After every allowance, so none reopens them. The two folders may still have their times
-        # and attributes set, which copying a tree into them does.
+        # After every allowance, so none reopens them. Copying a tree into the worktree sets the
+        # mode and times of its root; the worker can close any folder below it in any case.
         f"(deny file-write* {logs})",
-        f"(deny {FOLDER_WRITES} {folders})",
+        f"(deny {REPLACEMENT_WRITES} {folders})",
+        f"(deny {CLOSING_WRITES} (literal {sandbox}))",
         *(f"(deny file-read* (subpath {_path(path)}))" for path in inputs.denied_reads),
         f"(allow file-read* (subpath {sandbox}))",
         "(deny signal (target others))",
