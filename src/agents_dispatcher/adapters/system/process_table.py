@@ -166,7 +166,8 @@ class LibprocProcessTable:
     def environment(self, pid: int) -> dict[str, str] | None:
         """Return the environment as it was at exec, or None when it cannot be read.
 
-        Processes of protected Apple binaries yield an empty mapping (digest section 1).
+        While System Integrity Protection is on, processes of protected Apple binaries yield an
+        empty mapping (digest section 1).
         """
         raw = self._procargs(pid)
         if raw is None or len(raw) < _ARGC_SIZE:
