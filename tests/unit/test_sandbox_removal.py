@@ -11,6 +11,7 @@ from unittest import mock
 
 from agents_dispatcher.adapters.system import tree_removal
 from agents_dispatcher.application.cleanup_notes import added_notes
+from tests.support.folder_modes import set_folder_mode
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_own_worktree_only import OwnRecordCase, set_flag
 
@@ -73,8 +74,8 @@ class WorkerLeftoverTests(LeftoverCase):
 
     def test_a_folder_without_write_permission(self) -> None:
         """What the Go module cache leaves."""
-        (self.left / "pkg").chmod(0o555)
-        self.left.chmod(0o555)
+        set_folder_mode(self.left / "pkg", 0o555)
+        set_folder_mode(self.left, 0o555)
         self.assert_removed()
 
     def test_a_folder_with_no_permission_at_all(self) -> None:
@@ -128,7 +129,7 @@ class WorkerLeftoverTests(LeftoverCase):
             link = self.left / "pkg" / name
             link.symlink_to("nowhere")
             tool("/bin/chmod", "-h", "+a", f"everyone deny {rights}", str(link))
-        (self.left / "pkg").chmod(0o555)
+        set_folder_mode(self.left / "pkg", 0o555)
         self.assert_removed()
 
     def test_something_locked_far_below_the_longest_path(self) -> None:
@@ -165,9 +166,11 @@ class BesideTheSandboxTests(LeftoverCase):
     def test_a_link_to_a_folder_of_the_user_changes_nothing_there(self) -> None:
         """A link is removed, never followed."""
         set_flag("uchg", str(self.note))
-        self.theirs.chmod(0o500)
+        set_folder_mode(self.theirs, 0o500)
         (self.left / "out").symlink_to(self.theirs)
-        self.left.chmod(0o555)  # so that the link is still there when the sandbox is opened up
+        set_folder_mode(
+            self.left, 0o555
+        )  # so that the link is still there when the sandbox is opened up
         self.assert_removed()
         self.assertEqual(stat.S_IMODE(self.theirs.stat().st_mode), 0o500, msg="mode kept")
         self.assertIn("uchg", listed("-lOd", self.note), msg="flag kept")
@@ -177,7 +180,7 @@ class BesideTheSandboxTests(LeftoverCase):
         """A second name of the user's file inside the sandbox is not the worker's file."""
         (self.left / "pkg" / "theirs").hardlink_to(self.note)
         deny(self.note, "writeattr")
-        (self.left / "pkg").chmod(0o555)
+        set_folder_mode(self.left / "pkg", 0o555)
         self.assert_removed()
         self.assertIn("deny writeattr", listed("-le", self.note), msg="access list untouched")
 
@@ -206,7 +209,7 @@ class ConfinedUnlockTests(LeftoverCase):
             "except OSError as error:\n    print(f'stray: {error.strerror}')\n",
             encoding="utf-8",
         )
-        (self.left / "pkg").chmod(0o555)
+        set_folder_mode(self.left / "pkg", 0o555)
         stray = mock.patch.object(tree_removal, "UNLOCKER", str(script))
         with stray, self.assertRaises(OSError) as caught:
             self.workspace.retire(self.prepared, keep_sandbox=False)
