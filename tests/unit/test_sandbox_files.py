@@ -1,11 +1,13 @@
 """The SDK's own files in a sandbox are read and written only when they are what it made."""
 
+import errno
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from agents_dispatcher.adapters.system import seatbelt_confinement
+from agents_dispatcher.adapters.system import output_tail, seatbelt_confinement
 from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
 from tests.support.hard_timeout import HardTimeoutCase
@@ -71,6 +73,20 @@ class OutputTailTests(PlantedFileCase):
         with self.assertRaises(OSError, msg="told"):
             tail.pump()
         tail.pump()
+
+    def test_a_failure_that_is_not_a_refusal_is_tried_again(self) -> None:
+        """A full file table passes; what the worker said must not be lost with it."""
+        self.output.write_text("said", encoding="utf-8")
+        heard: list[str] = []
+        tail = OutputTail(self.output, heard.append, chunk_bytes=64)
+        busy = OSError(errno.EMFILE, "too many open files")
+        with (
+            mock.patch.object(output_tail, "open_in_sandbox", side_effect=busy),
+            self.assertRaises(OSError, msg="told"),
+        ):
+            tail.pump()
+        tail.drain()
+        self.assertEqual(heard, ["said"], msg="followed on the next look")
 
     def test_an_ordinary_file_is_followed(self) -> None:
         """The control."""

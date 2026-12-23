@@ -5,18 +5,37 @@ call took, never by what the worker says.
 """
 
 import contextlib
+import io
 import os
+import subprocess
 import threading
 import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
+from agents_dispatcher.adapters.system import seatbelt_confinement
+from agents_dispatcher.adapters.system.seatbelt_profile import (
+    FOLDER_WRITES,
+    ProfileInputs,
+    render_profile,
+)
+from agents_dispatcher.application.ports import ExecutionOutcome
 from agents_dispatcher.domain.run import LimitKind, Limits
 from tests.process.test_seatbelt_confinement import BIG, ConfinementCase
+from tests.support.process_kit import NullLedger
 
 RESCUE_S = 12.0
 QUICK_S = 10.0
+
+
+def attempts(*acts: str) -> str:
+    """Return worker code that tries each act and goes on when it is refused."""
+    lines = ["import os, shutil"]
+    for act in acts:
+        lines += ["try:", f"    {act}", "except OSError:", "    pass"]
+    return "\n".join(lines) + "\n"
 
 
 class OwnFilesTests(ConfinementCase):
@@ -26,13 +45,13 @@ class OwnFilesTests(ConfinementCase):
         """The SDK is not confined, so it must not be led to what the worker may not read."""
         logs = self.sandbox / "logs"
         outcome = self.execute(
-            f"""
-            import os
-            os.unlink({str(logs / "stdout.txt")!r})
-            os.symlink({str(self.secret / "token.txt")!r}, {str(logs / "stdout.txt")!r})
-            """,
+            attempts(
+                f"os.unlink({str(logs / 'stdout.txt')!r})",
+                f"os.symlink({str(self.secret / 'token.txt')!r}, {str(logs / 'stdout.txt')!r})",
+            ),
             denied=(str(self.secret),),
         )
+        self.assertEqual(outcome.exit_status, 0, msg="the worker tried everything")
         self.assertNotIn("hunter2", outcome.stdout, msg="the report holds no denied file")
         self.assertFalse((logs / "stdout.txt").is_symlink(), msg="no link was planted")
 
@@ -41,14 +60,14 @@ class OwnFilesTests(ConfinementCase):
         mine = self.outside / "rc.txt"
         mine.write_text("user text\n", encoding="utf-8")
         logs = self.sandbox / "logs"
-        self.execute(
-            f"""
-            import os
-            os.symlink({str(mine)!r}, {str(logs / "supervisor.txt")!r})
-            os.unlink({str(logs / "stdout.txt")!r})
-            os.mkdir({str(logs / "stdout.txt")!r})
-            """
+        outcome = self.execute(
+            attempts(
+                f"os.symlink({str(mine)!r}, {str(logs / 'supervisor.txt')!r})",
+                f"os.unlink({str(logs / 'stdout.txt')!r})",
+                f"os.mkdir({str(logs / 'stdout.txt')!r})",
+            )
         )
+        self.assertEqual(outcome.exit_status, 0, msg="the worker tried everything")
         self.assertEqual(mine.read_text(encoding="utf-8"), "user text\n", msg="untouched")
 
     def rescue(self, pipe: Path) -> None:
@@ -123,18 +142,28 @@ class OwnFilesTests(ConfinementCase):
         before = [folder.stat().st_mode for folder in (self.sandbox, self.worktree)]
         for folder, mode in zip((self.sandbox, self.worktree), before, strict=True):
             self.addCleanup(folder.chmod, mode)  # or a failure leaves a folder nobody can remove
+        folders = (self.sandbox, self.worktree)
+        rule = "everyone deny list,search,delete_child"
         self.execute(
-            f"""
-            import os
-            for folder in ({str(self.sandbox)!r}, {str(self.worktree)!r}):
-                try:
-                    os.chmod(folder, 0)
-                except OSError:
-                    pass
-            """
+            "import stat, subprocess\n"
+            + attempts(
+                *(
+                    act
+                    for folder in map(str, folders)
+                    for act in (
+                        f"os.chmod({folder!r}, 0)",
+                        f"os.chflags({folder!r}, stat.UF_IMMUTABLE)",
+                        f"subprocess.run(['/bin/chmod', '+a', {rule!r}, {folder!r}])",
+                    )
+                )
+            )
         )
-        after = [folder.stat().st_mode for folder in (self.sandbox, self.worktree)]
-        self.assertEqual(after, before, msg="modes")
+        self.assertEqual([folder.stat().st_mode for folder in folders], before, msg="modes")
+        listing = subprocess.run(  # noqa: S603 - fixed program, the test's own folders
+            ["/bin/ls", "-lOde", *map(str, folders)], capture_output=True, text=True, check=True
+        )
+        self.assertNotIn("uchg", listing.stdout, msg="no flag")
+        self.assertNotIn("everyone", listing.stdout, msg="no access list")
 
     def test_normal_work_below_the_folders_goes_on(self) -> None:
         """Files in the worktree and in the scratch folder, and the standard streams."""
@@ -148,6 +177,10 @@ class OwnFilesTests(ConfinementCase):
             os.rename("d/new", "kept")
             shutil.rmtree("d")
             open({str(tmp / "a")!r}, "w").write("x")
+            os.mkdir({str(tmp / "src")!r})
+            open({str(tmp / "src" / "copied")!r}, "w").write("x")
+            for line in ("touch .", "cp -a " + {str(tmp / "src")!r} + "/. ."):
+                subprocess.run(["/bin/sh", "-c", line], check=True)
             line = "echo to-out; echo to-err >&2"
             subprocess.run(["/bin/sh", "-c", line])
             """
@@ -155,12 +188,74 @@ class OwnFilesTests(ConfinementCase):
         self.assertEqual(outcome.exit_status, 0, msg=outcome.faults)
         self.assertTrue((self.worktree / "kept").is_file(), msg="the worktree is writable")
         self.assertTrue((tmp / "a").is_file(), msg="and so is tmp")
+        self.assertTrue((self.worktree / "copied").is_file(), msg="a tree can be copied in")
         self.assertIn("to-out", outcome.stdout, msg="the output arrives")
         self.assertIn(
             "to-err",
             (self.sandbox / "logs" / "stderr.txt").read_text(encoding="utf-8"),
             msg="and the errors",
         )
+
+
+class SdkAloneTests(ConfinementCase):
+    """The SDK's own reads and writes are safe where the profile does not protect the folders."""
+
+    def setUp(self) -> None:
+        """Run the workers under a profile that lets them plant what they like."""
+        super().setUp()
+
+        def open_profile(inputs: ProfileInputs) -> str:
+            lines = render_profile(inputs).split("\n")
+            kept = [
+                line
+                for line in lines
+                if not line.endswith('/logs"))') and not line.startswith(f"(deny {FOLDER_WRITES} ")
+            ]
+            self.assertEqual(len(kept), len(lines) - 2, msg="both rules were taken out")
+            return "\n".join(kept)
+
+        patch = mock.patch.object(seatbelt_confinement, "render_profile", open_profile)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.output = self.sandbox / "logs" / "stdout.txt"
+
+    def plant_a_link(self, target: Path) -> ExecutionOutcome:
+        """Replace the output with a link and return how the run ended."""
+        outcome = self.execute(
+            f"""
+            import os
+            os.unlink({str(self.output)!r})
+            os.symlink({str(target)!r}, {str(self.output)!r})
+            """,
+            denied=(str(self.secret),),
+        )
+        self.assertTrue(self.output.is_symlink(), msg="the link was planted")
+        return outcome
+
+    def test_a_linked_output_is_not_put_in_the_report_or_the_record(self) -> None:
+        """No text, size or hash of the other file is told."""
+        with mock.patch.object(NullLedger, "ended") as ended:
+            outcome = self.plant_a_link(self.secret / "token.txt")
+        self.assertEqual(outcome.stdout, "", msg="no text")
+        self.assertTrue(outcome.output_unread, msg="and the report says so")
+        self.assertIsNone(ended.call_args.kwargs["output"], msg="nor in the end record")
+
+    def test_linked_notes_are_not_written_through(self) -> None:
+        """The note about the unreadable output finds a link and is dropped on standard error."""
+        mine = self.outside / "rc.txt"
+        mine.write_text("user text\n", encoding="utf-8")
+        notes = self.sandbox / "logs" / "supervisor.txt"
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            self.execute(
+                f"""
+                import os
+                os.symlink({str(mine)!r}, {str(notes)!r})
+                os.unlink({str(self.output)!r})
+                os.mkdir({str(self.output)!r})
+                """
+            )
+        self.assertEqual(mine.read_text(encoding="utf-8"), "user text\n", msg="untouched")
+        self.assertIn("could not be read", said.getvalue(), msg="the note is not lost")
 
 
 if __name__ == "__main__":

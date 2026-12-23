@@ -133,8 +133,7 @@ class KeptSandboxRemovalTests(OwnRecordCase):
         shutil.rmtree(prepared.sandbox_dir)
         held = self.kept(prepared)
         shutil.rmtree(self.repo)
-        self.remove(held)
-        self.assertFalse(Path(prepared.sandbox_dir).exists(), msg="and no error is raised")
+        self.remove(held)  # that it does not raise is the check
 
     def test_a_kept_sandbox_removed_by_hand_still_loses_its_record(self) -> None:
         """The folder is gone before the resolve."""

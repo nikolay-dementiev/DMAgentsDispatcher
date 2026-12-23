@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.support.git_repo import git
 from tests.support.run_spies import RUN_ID
-from tests.unit.test_own_worktree_only import OwnRecordCase
+from tests.unit.test_git_workspace import WorkspaceCase
 
 
 def quoted(path: Path) -> str:
@@ -13,7 +13,7 @@ def quoted(path: Path) -> str:
     return '"' + str(path).replace("/", "\\057") + '"'
 
 
-class SealFileNameTests(OwnRecordCase):
+class SealFileNameTests(WorkspaceCase):
     """A name that reads as a quoted path to somewhere else."""
 
     def test_a_quoted_name_does_not_bring_another_file_into_the_result(self) -> None:
@@ -26,7 +26,8 @@ class SealFileNameTests(OwnRecordCase):
                 self.addCleanup(git, Path(self.repo), "worktree", "prune")
                 (Path(prepared.worktree_dir) / name).write_text("own text", encoding="utf-8")
                 result = self.workspace.seal(prepared)
-                assert result.branch is not None  # the file alone makes a commit
+                if result.branch is None:
+                    self.fail("the file alone makes a commit")
                 held = git(Path(self.repo), "ls-tree", "-r", "-z", result.branch).split("\0")
                 self.workspace.retire(prepared, keep_sandbox=False)
                 blobs = {line.split("\t", 1)[1]: line.split()[2] for line in held if line}
