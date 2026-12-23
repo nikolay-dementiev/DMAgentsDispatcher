@@ -3,11 +3,13 @@
 import shutil
 import tempfile
 import unittest
+from contextlib import AbstractContextManager
 from pathlib import Path
 from unittest import mock
 
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
 from agents_dispatcher.adapters.system.kept_sandbox import KeptSandbox
+from agents_dispatcher.application.cleanup_notes import added_notes
 from agents_dispatcher.application.errors import WorkspaceError
 from agents_dispatcher.application.ports import HeldRun, PreparedWorkspace
 from agents_dispatcher.domain.routing import TaskMode
@@ -125,6 +127,95 @@ class KeptSandboxRemovalTests(OwnRecordCase):
         shutil.rmtree(prepared.sandbox_dir)
         self.remove(self.kept(prepared))
         self.assert_only_the_users_record_is_left()
+
+
+class PlantedLinkTests(OwnRecordCase):
+    """A worker may write in its sandbox, so it may leave a link to something of the user there."""
+
+    def test_a_link_in_place_of_the_worktree_never_reaches_the_users_folder(self) -> None:
+        """The sandbox cannot be removed, and what the link names must survive that."""
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        (self.root / "away").rename(self.mine)
+        (self.mine / "unsaved.txt").write_text("work\n", encoding="utf-8")
+        shutil.rmtree(prepared.worktree_dir)
+        Path(prepared.worktree_dir).symlink_to(self.mine)
+        Path(prepared.sandbox_dir).chmod(0o500)
+        self.addCleanup(Path(prepared.sandbox_dir).chmod, 0o700)
+        with self.assertRaises(OSError, msg="the removal that failed is told"):
+            self.workspace.retire(prepared, keep_sandbox=False)
+        self.assertEqual(
+            (self.mine / "unsaved.txt").read_text(encoding="utf-8"), "work\n", msg="kept"
+        )
+        self.assertIn("mine", self.records(), msg="and so is its record")
+
+    def link_the_sandbox_to_the_users_folder(self, *, away: bool) -> None:
+        """Leave a link as the sandbox, naming a folder that holds a worktree called `worktree`."""
+        theirs = self.root / "theirs"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(theirs / "worktree"))
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        shutil.rmtree(prepared.sandbox_dir)
+        Path(prepared.sandbox_dir).symlink_to(theirs)
+        shutil.rmtree(theirs if away else theirs / "worktree")
+        with self.assertRaises(WorkspaceError, msg="a link is not the run's sandbox"):
+            self.workspace.retire(prepared, keep_sandbox=False)
+        self.assertEqual(self.records().count("worktree"), 2, msg="both records stay")
+
+    def test_a_link_as_the_sandbox_does_not_cost_the_user_a_record(self) -> None:
+        """The linked folder is there."""
+        self.link_the_sandbox_to_the_users_folder(away=False)
+
+    def test_a_dangling_link_as_the_sandbox_does_not_cost_the_user_a_record(self) -> None:
+        """The linked folder is away."""
+        self.link_the_sandbox_to_the_users_folder(away=True)
+
+
+class RelativeRecordTests(OwnRecordCase):
+    """A repository that records its worktrees by relative paths."""
+
+    def test_the_record_of_the_run_is_removed_there_too(self) -> None:
+        """The path is relative to the record, not to the process."""
+        git(self.repo, "config", "worktree.useRelativePaths", "true")
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        self.workspace.retire(prepared, keep_sandbox=False)
+        self.assert_only_the_users_record_is_left()
+
+
+class UnremovableRecordTests(OwnRecordCase):
+    """A record that cannot be removed is told."""
+
+    def refuse_to_remove(self) -> AbstractContextManager[object]:
+        """Make the removal of a record fail."""
+        tool = self.workspace._git  # noqa: SLF001 - the one call that fails is inside the adapter
+        real = tool.run
+
+        def run(folder: str, *args: str, **options: object) -> object:
+            if "remove" in args or "--git-dir" in args:
+                message = f"{args[0]} failed"
+                raise WorkspaceError(message)
+            return real(folder, *args, **options)  # type: ignore[arg-type]
+
+        return mock.patch.object(tool, "run", run)
+
+    def test_retiring_raises_it(self) -> None:
+        """The caller learns that the record is left."""
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        with self.refuse_to_remove(), self.assertRaisesRegex(WorkspaceError, "worktree failed"):
+            self.workspace.retire(prepared, keep_sandbox=False)
+
+    def test_undoing_a_prepare_notes_it_on_the_first_error(self) -> None:
+        """The first error stays the one raised."""
+        with self.refuse_to_remove(), self.assertRaises(WorkspaceError) as caught:
+            self.workspace.prepare(self.repo, RUN_ID)
+        self.assertIn("rev-parse failed", str(caught.exception), msg="the first error")
+        self.assertIn("worktree failed", " ".join(added_notes(caught.exception)), msg="and the note")
+
+    def test_a_repository_that_cannot_be_read_is_not_taken_for_a_removed_record(self) -> None:
+        """The record may well be there."""
+        prepared = self.workspace.prepare(self.repo, RUN_ID)
+        shutil.rmtree(prepared.sandbox_dir)
+        (Path(self.repo) / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+        with self.assertRaises(WorkspaceError, msg="told"):
+            KeptSandbox(str(self.run_area), plain_starter()).remove(self.kept(prepared))
 
 
 if __name__ == "__main__":
