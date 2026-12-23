@@ -55,7 +55,7 @@ def apply_retention(
         if expired(state):
             _remove_unchanged(path, state, removed, failed)
     for folder in dict.fromkeys(path.parent for path in removed):
-        if folder.parent.name == RUNS_FOLDER:
+        if folder.parent == Path(directory) / RUNS_FOLDER:
             _remove_if_empty(folder, failed)
     return RetentionReport(tuple(removed), tuple(failed))
 
