@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +13,11 @@ DAY_S = 86400
 NOW = 1796236205.0
 OLD = NOW - 31 * DAY_S
 YOUNG = NOW - 29 * DAY_S
+
+
+def older_than(days: int) -> Callable[[float], bool]:
+    """Return the decision the pass is given: a file last written more than `days` before now."""
+    return lambda written_at: NOW - written_at > days * DAY_S
 
 
 def make(path: Path, mtime: float, text: str = "x\n") -> Path:
@@ -37,7 +43,7 @@ class RetentionTests(unittest.TestCase):
         self, days: int = 30, kept: frozenset[str] | None = frozenset()
     ) -> tuple[list[str], list[str]]:
         """Apply retention and return the removed names and the failed names."""
-        report = apply_retention(str(self.folder), NOW, days * DAY_S, kept)
+        report = apply_retention(str(self.folder), older_than(days), kept)
         removed = sorted(str(path.relative_to(self.folder)) for path in report.removed)
         failed = sorted(str(path.relative_to(self.folder)) for path, _ in report.failed)
         return removed, failed
@@ -184,7 +190,7 @@ class RetentionTests(unittest.TestCase):
     def test_a_log_folder_that_does_not_exist_is_nothing_to_do_and_is_not_created(self) -> None:
         """A fresh account."""
         missing = self.root / "never"
-        report = apply_retention(str(missing), NOW, 30 * DAY_S)
+        report = apply_retention(str(missing), older_than(30))
         self.assertEqual((report.removed, report.failed), ((), ()), msg="empty report")
         self.assertFalse(missing.exists(), msg="nothing was created")
 

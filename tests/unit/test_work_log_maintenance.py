@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +13,11 @@ from tests.support.work_log import NOW, make_work_log
 
 DAY_S = 86400
 OLD = NOW - 31 * DAY_S
+
+
+def older_than(days: int) -> Callable[[float], bool]:
+    """Return the decision the pass is given: a file last written more than `days` before now."""
+    return lambda written_at: NOW - written_at > days * DAY_S
 
 
 def read_records(folder: Path) -> list[dict[str, object]]:
@@ -45,7 +51,7 @@ class RunRetentionTests(unittest.TestCase):
 
     def test_removed_files_are_counted_in_one_record(self) -> None:
         """Nothing disappears without a trace."""
-        run_retention(str(self.folder), 30 * DAY_S, NOW, self.log)
+        run_retention(str(self.folder), older_than(30), self.log)
         self.assertFalse(self.old.exists(), msg="the old file is gone")
         (record,) = read_records(self.folder)
         self.assertEqual(record["action"], "log.retention", msg="the action")
@@ -53,7 +59,7 @@ class RunRetentionTests(unittest.TestCase):
 
     def test_a_pass_that_removes_nothing_writes_nothing(self) -> None:
         """A quiet log stays quiet."""
-        run_retention(str(self.folder), 100000 * DAY_S, NOW, self.log)
+        run_retention(str(self.folder), older_than(100000), self.log)
         self.assertEqual(len(read_records(self.folder)), 0, msg="no record")
 
     def test_a_file_that_cannot_be_removed_is_a_warning_record_with_the_path(self) -> None:
@@ -67,7 +73,7 @@ class RunRetentionTests(unittest.TestCase):
             real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
 
         with mock.patch.object(Path, "unlink", unlink):
-            run_retention(str(self.folder), 30 * DAY_S, NOW, self.log)
+            run_retention(str(self.folder), older_than(30), self.log)
         failures = [r for r in read_records(self.folder) if r["action"] == "log.retention_failed"]
         self.assertEqual(len(failures), 1, msg="one failure record")
         self.assertEqual(failures[0]["level"], "warning", msg="a warning")

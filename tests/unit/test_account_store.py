@@ -1,6 +1,7 @@
 """The store of the real account notes that the account was seen."""
 
 import ast
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +54,16 @@ class AccountStoreTests(unittest.TestCase):
         records = Records()
         apply_account_retention(self.settings, records)
         self.assertIn("retention.sighting_failed", records.actions, msg="told")
+
+    def test_an_old_log_file_stays_until_the_account_was_seen_long_enough(self) -> None:
+        """A wall clock alone removes nothing."""
+        folder = Path(self.settings.logging_directory)
+        folder.mkdir(parents=True)
+        old = folder / "agentsd-2000-01-01.log"
+        old.write_text("record\n", encoding="utf-8")
+        os.utime(old, (946_684_800.0, 946_684_800.0))
+        apply_account_retention(self.settings, Records())
+        self.assertTrue(old.exists(), msg="kept")
 
     def test_no_other_part_of_the_composition_opens_a_store_that_ends_runs(self) -> None:
         """A store without the account clock would end a run without noting it."""
