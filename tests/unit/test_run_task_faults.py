@@ -1,0 +1,234 @@
+"""A run always ends with its true reason, whatever fails around the worker (RunTask)."""
+
+import unittest
+from collections.abc import Callable
+from unittest import mock
+
+from agents_dispatcher.application.errors import RunStoreError, WorkLogError, WorkspaceError
+from agents_dispatcher.application.ports import ExecutionOutcome
+from agents_dispatcher.domain.run import (
+    LimitKind,
+    RunReport,
+    RunState,
+    Survivor,
+    TerminalReason,
+)
+from tests.support.routing import ROUTING
+from tests.support.run_spies import RUN_ID
+from tests.unit.test_run_task import SPEC, SUPERVISOR, Rig, make_rig
+
+GONE = "the store is gone"
+NO_DISK = "disk full"
+FINISHED = ExecutionOutcome(exit_status=0, stdout="{}")
+
+
+def refusing(error: Exception, *, when: object = None) -> Callable[..., None]:
+    """Return a stand-in that raises `error`, only for calls that carry `when` if it is given."""
+
+    def stand_in(*args: object, **_kwargs: object) -> None:
+        if when is None or when in args:
+            raise error
+
+    return stand_in
+
+
+class RunCase(unittest.TestCase):
+    """One run over spies."""
+
+    def setUp(self) -> None:
+        """Build the rig."""
+        self.rig: Rig = make_rig()
+
+    def supervise(self) -> RunReport:
+        """Run the task."""
+        return self.rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
+
+    def outcome_is(self, outcome: ExecutionOutcome) -> None:
+        """Make the confinement return `outcome`."""
+        self.rig.confinement.outcome = outcome
+
+    def assert_noted(self, report: RunReport, text: str) -> None:
+        """Assert that some note of the report holds `text`."""
+        self.assertTrue(any(text in note for note in report.notes), msg=f"{text}: {report.notes}")
+
+    def assert_folder_kept(self, report: RunReport) -> None:
+        """Assert that the sandbox stays and the report says where it is."""
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
+        self.assert_noted(report, "the run folder is kept: ")
+
+
+class UndeliveredResultTests(RunCase):
+    """A finished write task whose result is not on its branch has not delivered it."""
+
+    def seal_fails(self, error: Exception) -> RunReport:
+        """Supervise with a seal that raises `error`."""
+        with mock.patch.object(self.rig.workspace, "seal", refusing(error)):
+            return self.supervise()
+
+    def test_a_seal_that_fails_makes_the_run_failed_and_keeps_the_work(self) -> None:
+        """Never COMPLETED, and the worktree stays."""
+        report = self.seal_fails(WorkspaceError("git cannot write the tree"))
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assert_noted(report, "result not sealed: git cannot write the tree")
+        self.assert_folder_kept(report)
+        self.assertNotIn("worker made no changes", report.notes, msg="one sentence on the result")
+
+    def test_a_seal_that_fails_for_the_log_names_the_log(self) -> None:
+        """The dead log is the reason."""
+        report = self.seal_fails(WorkLogError(NO_DISK))
+        self.assertEqual(report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="reason")
+        self.assert_folder_kept(report)
+
+    def test_a_limit_stays_the_reason_when_the_seal_fails(self) -> None:
+        """The limit is what ended the run."""
+        self.outcome_is(ExecutionOutcome(exit_status=None, stdout="", limit_hit=LimitKind.TIME))
+        report = self.seal_fails(WorkspaceError("git failed"))
+        self.assertEqual(report.terminal_reason, TerminalReason.RESOURCE_LIMIT, msg="reason")
+        self.assert_noted(report, "result not sealed: ")
+
+    def test_a_stop_stays_the_reason_when_the_seal_fails(self) -> None:
+        """So does a stop."""
+        self.outcome_is(ExecutionOutcome(exit_status=None, stdout="", stopped=True))
+        report = self.seal_fails(WorkspaceError("git failed"))
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="reason")
+
+
+class NotStartedTests(RunCase):
+    """A fault before the start ends the run as FAILED with the cause."""
+
+    def assert_refused(self, report: RunReport, cause: str) -> None:
+        """TERMINAL, FAILED, the cause in a note, the empty sandbox removed."""
+        self.assertEqual(report.state, RunState.TERMINAL, msg="the run ended")
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assert_noted(report, cause)
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [False], msg="nothing to keep")
+        self.assertNotIn("confinement.run", self.rig.journal.events, msg="nothing was started")
+
+    def test_a_workspace_that_cannot_be_recorded(self) -> None:
+        """`record_workspace` fails."""
+        failing = refusing(RunStoreError(GONE))
+        with mock.patch.object(self.rig.store, "record_workspace", failing):
+            self.assert_refused(self.supervise(), GONE)
+
+    def test_a_state_that_cannot_be_set_to_running(self) -> None:
+        """`set_state(RUNNING)` fails."""
+        failing = refusing(RunStoreError(GONE), when=RunState.RUNNING)
+        with mock.patch.object(self.rig.store, "set_state", failing):
+            self.assert_refused(self.supervise(), GONE)
+        self.assertIn("egress.stop", self.rig.journal.events, msg="the proxy is stopped")
+
+    def test_a_proxy_that_cannot_start(self) -> None:
+        """`egress.start` fails."""
+        with mock.patch.object(self.rig.egress, "start", refusing(OSError("no free port"))):
+            self.assert_refused(self.supervise(), "no free port")
+
+    def test_a_command_that_cannot_be_built(self) -> None:
+        """`worker.command` fails."""
+        with mock.patch.object(self.rig.worker, "command", refusing(OSError("no home"))):
+            self.assert_refused(self.supervise(), "no home")
+
+    def test_a_store_that_refuses_the_end_too_leaves_the_run_unfinished_and_kept(self) -> None:
+        """Then the orphan sweep tells it; the sandbox stays."""
+        with (
+            mock.patch.object(self.rig.store, "record_workspace", refusing(RunStoreError(GONE))),
+            mock.patch.object(self.rig.store, "finish", refusing(RunStoreError(GONE))),
+            self.assertRaises(RunStoreError, msg="the supervisor ends with the error"),
+        ):
+            self.supervise()
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
+
+
+class AfterTheWorkerTests(RunCase):
+    """A fault after the worker is a note; the reason stays."""
+
+    def test_a_proxy_that_will_not_stop(self) -> None:
+        """`egress.stop` fails."""
+        with mock.patch.object(self.rig.egress, "stop", refusing(OSError("still open"))):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="reason")
+        self.assert_noted(report, "still open")
+
+    def test_a_state_that_cannot_be_set_to_stopping_does_not_hinder_the_stop(self) -> None:
+        """The stop proceeds and is the reason."""
+        self.rig.stops.requested_from_call = 2  # not before the launch, then at every scan
+        self.rig.confinement.stop_polled_true_after = 0
+        failing = refusing(RunStoreError(GONE), when=RunState.STOPPING)
+        with mock.patch.object(self.rig.store, "set_state", failing):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.STOPPED, msg="reason")
+        self.assert_noted(report, GONE)
+
+    def test_a_state_that_cannot_be_set_to_finalizing(self) -> None:
+        """The end is still stored."""
+        failing = refusing(RunStoreError(GONE), when=RunState.FINALIZING)
+        with mock.patch.object(self.rig.store, "set_state", failing):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="reason")
+        self.assert_noted(report, GONE)
+
+    def test_a_verdict_that_cannot_be_read_is_a_failed_run_with_the_folder_kept(self) -> None:
+        """`worker.parse` raises."""
+        with mock.patch.object(self.rig.worker, "parse", refusing(ValueError("bad output"))):
+            report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assert_noted(report, "bad output")
+        self.assert_folder_kept(report)
+
+    def test_an_output_that_was_not_read_is_not_a_success(self) -> None:
+        """Even when the worker exited 0."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="", output_unread=True))
+        report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
+        self.assert_folder_kept(report)
+
+    def test_the_faults_of_the_confinement_are_notes_beside_the_true_reason(self) -> None:
+        """A clean exit with a fault while ending stays COMPLETED."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="{}", faults=("reap failed",)))
+        report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.COMPLETED, msg="reason")
+        self.assert_noted(report, "reap failed")
+
+    def test_a_watch_broken_by_the_log_ends_as_log_unavailable(self) -> None:
+        """Before a lost observation, after a limit."""
+        self.outcome_is(ExecutionOutcome(exit_status=None, stdout="", log_unavailable=NO_DISK))
+        report = self.supervise()
+        self.assertEqual(report.terminal_reason, TerminalReason.LOG_UNAVAILABLE, msg="reason")
+        self.assert_noted(report, f"the work log cannot be written: {NO_DISK}")
+
+    def test_a_limit_comes_before_a_broken_log(self) -> None:
+        """The precedence of the reasons."""
+        self.outcome_is(
+            ExecutionOutcome(
+                exit_status=None, stdout="", limit_hit=LimitKind.TIME, log_unavailable=NO_DISK
+            )
+        )
+        reason = self.supervise().terminal_reason
+        self.assertEqual(reason, TerminalReason.RESOURCE_LIMIT, msg="reason")
+
+    def test_a_held_run_names_its_folder(self) -> None:
+        """A quarantined run keeps the sandbox, and the report says where."""
+        left = Survivor(pid=9, start_time=1000.0, sources=("group",))
+        self.outcome_is(
+            ExecutionOutcome(exit_status=0, stdout="{}", unresolved=(left,), cleanup_uncertain=True)
+        )
+        self.assert_folder_kept(self.supervise())
+
+    def test_an_end_that_cannot_be_stored_keeps_the_sandbox(self) -> None:
+        """`finish` fails: the result is still in the folder."""
+        with (
+            mock.patch.object(self.rig.store, "finish", refusing(RunStoreError(GONE))),
+            self.assertRaises(RunStoreError, msg="the supervisor ends with the error"),
+        ):
+            self.supervise()
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [True], msg="the folder stays")
+
+    def test_a_clean_run_removes_its_sandbox(self) -> None:
+        """The default turned round must not keep everything."""
+        self.outcome_is(FINISHED)
+        report = self.supervise()
+        self.assertEqual(self.rig.workspace.keep_sandbox_calls, [False], msg="removed")
+        self.assertFalse(any("run folder" in note for note in report.notes), msg="not named")
+
+
+if __name__ == "__main__":
+    unittest.main()
