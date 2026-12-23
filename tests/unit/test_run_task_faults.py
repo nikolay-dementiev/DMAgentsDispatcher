@@ -12,6 +12,7 @@ from agents_dispatcher.application.errors import (
     WorkspaceError,
 )
 from agents_dispatcher.application.ports import ExecutionOutcome
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.run import (
     LimitKind,
     RunReport,
@@ -225,6 +226,32 @@ class UnreadStopTests(RunCase):
             report = self.supervise()
         self.assertEqual(report.terminal_reason, TerminalReason.FAILED, msg="reason")
         self.assertNotIn("confinement.run", self.rig.journal.events, msg="nothing was started")
+
+
+class KeptReasonTests(RunCase):
+    """The end of a run says why its folder was kept."""
+
+    def kept(self) -> KeptReason | None:
+        """Return the reason stored with the end."""
+        return self.rig.store.finished[-1].kept_reason
+
+    def test_a_clean_end_keeps_nothing(self) -> None:
+        """No reason without a kept folder."""
+        self.supervise()
+        self.assertIsNone(self.kept(), msg="nothing kept")
+
+    def test_output_that_was_not_read(self) -> None:
+        """The result is delivered; the folder stays for the output."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="", output_unread=True))
+        self.supervise()
+        self.assertEqual(self.kept(), KeptReason.OUTPUT_UNREAD, msg="unread")
+
+    def test_a_result_that_could_not_be_delivered(self) -> None:
+        """It outranks unread output: the folder may be the only copy."""
+        self.outcome_is(ExecutionOutcome(exit_status=0, stdout="", output_unread=True))
+        with mock.patch.object(self.rig.workspace, "seal", refusing(OSError("disk full"))):
+            self.supervise()
+        self.assertEqual(self.kept(), KeptReason.NOT_DELIVERED, msg="not delivered")
 
 
 class UnexpectedBeforeStartTests(RunCase):
