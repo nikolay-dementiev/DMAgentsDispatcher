@@ -270,6 +270,7 @@ class DetachedLauncherTests(HardTimeoutCase):
             start_new_session=True,
         )
         self.addCleanup(child.wait)
+        self.addCleanup(child.kill)  # runs before the wait
         if child.stdout is not None:
             self.addCleanup(child.stdout.close)
         line = child.stdout.readline() if child.stdout else ""

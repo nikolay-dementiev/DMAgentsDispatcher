@@ -63,33 +63,48 @@ class LibprocCensus:
         self._table = table
         self._pause = pause
 
-    def look(self, *, paths: bool, marker_since: float | None = None) -> CensusSnapshot:
+    def look(
+        self, *, paths: bool, marker_since: float | None = None, newer_only: bool = False
+    ) -> CensusSnapshot:
         """Return the live processes of this user; `paths` adds cwd and open files.
 
         `marker_since` is the start time of the run's shim: a process older than that cannot have
-        inherited the marker, so an unreadable environment of such a process is no gap.
+        inherited the marker, so an unreadable environment of such a process is no gap. With
+        `newer_only` neither environment nor paths of such a process are read, which is what
+        keeps a look short on a machine with many processes. A process that could not be read is
+        read once more after all the others: an exec that was in progress has finished by then.
         """
         pids = self._table.listing()
         if pids is None:
             return CensusSnapshot((), complete=False)
+        older_than = marker_since if newer_only else None
         rows: list[ProcessRow] = []
-        complete = True
+        refused: list[int] = []
         own = os.getpid()
         for pid in pids:
             if pid == own:
                 continue
-            row = self._row(pid, paths=paths, marker_since=marker_since)
+            row = self._row(pid, paths=paths, marker_since=marker_since, older_than=older_than)
             if row is _Skipped.UNREADABLE:
-                complete = False
+                refused.append(pid)
             elif isinstance(row, ProcessRow):
                 rows.append(row)
-        return CensusSnapshot(tuple(rows), complete=complete)
+        unread = 0
+        for pid in refused:
+            row = self._row(pid, paths=paths, marker_since=marker_since, older_than=older_than)
+            if row is _Skipped.UNREADABLE:
+                unread += 1
+            elif isinstance(row, ProcessRow):
+                rows.append(row)
+        return CensusSnapshot(tuple(rows), complete=not unread, unread=unread)
 
     def footprint(self, pid: int) -> int | None:
         """Return the physical footprint in bytes, or None when the process is gone."""
         return self._table.footprint(pid)
 
-    def _row(self, pid: int, *, paths: bool, marker_since: float | None) -> ProcessRow | _Skipped:
+    def _row(
+        self, pid: int, *, paths: bool, marker_since: float | None, older_than: float | None
+    ) -> ProcessRow | _Skipped:
         """Read one process: a row, or why there is none.
 
         Unreadable means a live process whose environment, and so whose marker, could not be read
@@ -98,6 +113,17 @@ class LibprocCensus:
         basics = self._table.basics(pid)
         if isinstance(basics, Absence):
             return _Skipped.OUTSIDE
+        if older_than is not None and basics.start_time < older_than:
+            return ProcessRow(
+                key=ProcessKey(pid, basics.start_time),
+                ppid=basics.ppid,
+                pgid=basics.pgid,
+                marker=None,
+                cwd=None,
+                open_paths=(),
+                descriptors=basics.descriptor_count,
+                environment_read=False,
+            )
         environment = self._environment(pid)
         environment_read = environment is not None
         if environment is None:

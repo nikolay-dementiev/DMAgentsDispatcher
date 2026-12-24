@@ -13,6 +13,10 @@ class ReadmeTests(unittest.TestCase):
         """Read the README once per test."""
         self.text = README.read_text(encoding="utf-8")
 
+    def test_it_says_where_github_runs_the_checks(self) -> None:
+        """A contributor learns which versions and systems are checked, and by whom."""
+        self.assertIn("GitHub runs these checks", self.text, msg="CI is documented")
+
     def test_the_selection_flags_and_the_default_mode_are_documented(self) -> None:
         """`--task-type`, `--provider`, and that a result branch needs `--task-type implement`."""
         for phrase in ("--task-type", "--provider", "--task-type implement", "read task"):

@@ -1,0 +1,79 @@
+# Checks every pull request and every push to main with the commands of the README.
+#
+# The product is macOS only, so the tests run on macOS: every version on xcode-27 (arm64,
+# macOS 27). macOS 26 is checked apart, in macos-26.yml, because GitHub often gives no machine
+# for it. The xcode-27 label may later be replaced by a macos-27 one.
+#
+# Reading a red check: a failed command leaves a red step with its output (a failed test prints
+# FAIL: or ERROR:). A job that got no machine ends red with no step run and no log; "Re-run
+# failed jobs" is the remedy, not a change in the code.
+#
+# Actions are pinned to full commit ids, so updates are made by hand.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.14"
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.3"
+          require-checksums: "true"
+          enable-cache: false
+          cache-python: false
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy
+      - run: uv build
+
+  tests:
+    name: tests (${{ matrix.python }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.12", runner: xcode-27}
+          - {python: "3.13", runner: xcode-27}
+          - {python: "3.14", runner: xcode-27}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.3"
+          require-checksums: "true"
+          enable-cache: false
+          cache-python: false
+      - run: uv sync --locked
+      - run: uv run --locked python -W error -m unittest discover -s tests -t . -v

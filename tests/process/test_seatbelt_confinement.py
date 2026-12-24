@@ -51,6 +51,7 @@ from tests.support.confinement_kit import (
 )
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.narrow import present
+from tests.support.whole_file import python_writer
 
 BIG = Limits(hard_s=60.0, memory_bytes=8 * 1024**3)
 TERM_GRACE_S = 0.5
@@ -720,6 +721,8 @@ class DeadParentTests(ConfinementCase):
     def test_killing_the_supervisor_ends_the_worker_group(self) -> None:
         """The shim sees end-of-file on the control pipe and stops the group."""
         pid_file = self.sandbox / "worker.pid"
+        write_pid = python_writer(repr(str(pid_file)), "str(os.getpid())")
+        worker_code = f"import os, time; {write_pid}; time.sleep(300)"
         supervisor_code = textwrap.dedent(
             f"""
             import sys
@@ -734,11 +737,7 @@ class DeadParentTests(ConfinementCase):
             workspace = PreparedWorkspace(base_commit="b" * 40, run_id=run_id,
                 sandbox_dir={str(self.sandbox)!r}, worktree_dir={str(self.worktree)!r},
                 branch_name=run_id.branch_name)
-            worker_code = (
-                "import os, pathlib, time; "
-                "pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-                "time.sleep(300)"
-            )
+            worker_code = {worker_code!r}
             command = WorkerCommand(
                 argv=(sys.executable, "-B", "-c", worker_code),
                 environment={{"PATH": "/usr/bin:/bin"}}, stdin="", cwd={str(self.worktree)!r})
@@ -752,6 +751,7 @@ class DeadParentTests(ConfinementCase):
             [sys.executable, "-B", "-c", supervisor_code], stderr=subprocess.PIPE
         )
         self.addCleanup(supervisor.wait)
+        self.addCleanup(supervisor.kill)  # runs first: a failed assertion leaves it running
         self.addCleanup(present(supervisor.stderr).close)
         deadline = time.monotonic() + 30.0
         while not pid_file.exists() and time.monotonic() < deadline:

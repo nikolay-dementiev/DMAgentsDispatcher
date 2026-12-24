@@ -22,6 +22,7 @@ from agents_dispatcher.application.errors import ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import PipedProcess, ProcessSpec
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.start_times import start_time_of
+from tests.support.whole_file import python_writer
 
 NOW = 1796205005.25
 IDENTITY = LogIdentity(process_name="agentsd", pid=4242, process_start=1796200000.5, caller=None)
@@ -176,7 +177,7 @@ class SubprocessStarterTests(HardTimeoutCase):
             "import json, os, sys\n"
             "data = sys.stdin.read()\n"
             "seen = {'data': data, 'sid': os.getsid(0), 'pid': os.getpid()}\n"
-            "json.dump(seen, open(sys.argv[1], 'w'))\n"
+            f"{python_writer('sys.argv[1]', 'json.dumps(seen)')}\n"
         )
         spec = ProcessSpec("supervisor", (sys.executable, "-c", script, str(out)), cwd="/")
         process = self.starter.start_detached(spec)

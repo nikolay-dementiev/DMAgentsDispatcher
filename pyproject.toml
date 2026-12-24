@@ -42,6 +42,8 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.12"
+# The product is macOS only: read `sys.platform` branches as macOS code on any host.
+platform = "darwin"
 strict = true
 warn_unused_configs = true
 warn_unreachable = true

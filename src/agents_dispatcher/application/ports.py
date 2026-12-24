@@ -776,13 +776,19 @@ class CensusSnapshot:
 
     rows: tuple[ProcessRow, ...]
     complete: bool
+    unread: int = 0  # live processes that could not be read; 0 too when there was no list
 
 
 class ProcessCensus(Protocol):
     """Looks at the process table."""
 
-    def look(self, *, paths: bool, marker_since: float | None = None) -> CensusSnapshot:
+    def look(
+        self, *, paths: bool, marker_since: float | None = None, newer_only: bool = False
+    ) -> CensusSnapshot:
         """Return every process of this user; `paths` adds working directories and open files.
+
+        With `newer_only`, a process older than `marker_since` is listed by what the table itself
+        says of it: neither its environment nor its paths are read.
 
         A process that started before `marker_since` cannot carry the run marker, so its
         unreadable environment does not make the look incomplete.

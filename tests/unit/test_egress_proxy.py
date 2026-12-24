@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
+from agents_dispatcher.adapters.system import egress_proxy
 from agents_dispatcher.adapters.system.egress_proxy import (
     MAX_FAULTS,
     ConnectAllowlistProxy,
@@ -397,7 +398,20 @@ class AcceptFailureTests(ProxyCase):
         )
 
 
-class AcceptFailureStreakTests(ProxyCase):
+class QuickRetryCase(ProxyCase):
+    """A proxy that retries a failed accept almost at once.
+
+    These tests sit through one retry for each failure. With the pause of the product their length
+    is the machine's sleeps, which a busy runner doubles.
+    """
+
+    def setUp(self) -> None:
+        """Shorten the pause between the retries."""
+        super().setUp()
+        self.enterContext(mock.patch.object(egress_proxy, "POLL_S", 0.001))
+
+
+class AcceptFailureStreakTests(QuickRetryCase):
     """A stuck listener must not grow the decision log without bound."""
 
     def test_a_streak_of_identical_accept_errors_is_recorded_once(self) -> None:
@@ -420,7 +434,7 @@ class AcceptFailureStreakTests(ProxyCase):
         self.assertEqual(len(proxy.faults()), 1, msg="one entry for the whole streak")
 
 
-class FaultCapTests(ProxyCase):
+class FaultCapTests(QuickRetryCase):
     """A flapping listener cannot grow the fault list without bound."""
 
     def test_alternating_accept_errors_stop_being_listed_at_the_cap(self) -> None:
