@@ -4,6 +4,7 @@ The folder and the record go through the one removal Git workspaces already use,
 followed and nobody else's record is touched.
 """
 
+import stat
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
@@ -26,6 +27,19 @@ def _there(path: Path) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _repository_gone(repo: Path) -> bool:
+    """Say whether no repository is at `repo` any more: no folder, or no `.git` here or above.
+
+    Only absence counts. A repository that Git refuses (its owner, its config, a permission) is
+    there, and its record is still to be removed.
+    """
+    try:
+        folder = stat.S_ISDIR(repo.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    return not folder or not any(_there(above / ".git") for above in (repo, *repo.parents))
 
 
 class DiskFolderRemover:
@@ -74,10 +88,9 @@ class DiskFolderRemover:
 
         Git drops a record whose folder is gone after its own expiry time.
         """
-        workspace = GitWorkspace(self._run_area, self._starter)
         try:
-            if workspace.is_repository(repo):
-                workspace.forget(repo, run_id)
+            if not _repository_gone(Path(repo)):
+                GitWorkspace(self._run_area, self._starter).forget(repo, run_id)
         except (WorkspaceError, WorkLogError, ProcessStartError, UnicodeError, OSError) as error:
             message = (
                 f"{sandbox}: the folder is gone; the lock file and the worktree record in "
