@@ -40,6 +40,7 @@ from agents_dispatcher.application.containment import (
 )
 from agents_dispatcher.application.errors import LaunchError, ProcessStartError, WorkLogError
 from agents_dispatcher.application.ports import (
+    AwakeClock,
     CleanupObserver,
     Clock,
     DiskWalk,
@@ -199,6 +200,7 @@ class SeatbeltConfinement:
         *,
         table: ProcessTable,
         clock: Clock,
+        awake: AwakeClock,
         census: ProcessCensus,
         signaller: Signaller,
         sleeper: Sleeper,
@@ -216,7 +218,8 @@ class SeatbeltConfinement:
         """
         self._config = config
         self._table = table
-        self._clock = clock
+        self._clock = clock  # counts a sleep of the machine: the hard limit, the durations
+        self._awake = awake  # does not: the age of a look, the intervals of the watch
         self._census = census
         self._signaller = signaller
         self._sleeper = sleeper
@@ -259,8 +262,8 @@ class SeatbeltConfinement:
         except BaseException:
             self._stop(launched, logs)
             raise
-        observer = RunObserver(self._census, self._clock, self._config.observation, facts)
-        disk = DiskWatch(self._disk_walk, self._clock, self._config.walk, facts.roots)
+        observer = RunObserver(self._census, self._awake, self._config.observation, facts)
+        disk = DiskWatch(self._disk_walk, self._awake, self._config.walk, facts.roots)
         tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
         meters = _Meters(observer, disk, logs, tail)
         try:

@@ -16,7 +16,7 @@ from agents_dispatcher.application.errors import (
 )
 from agents_dispatcher.application.ports import (
     AcceptedRun,
-    Clock,
+    AwakeClock,
     DecisionLog,
     FinishRecord,
     IdGenerator,
@@ -55,7 +55,7 @@ class StartRun:
         store: StartStore,
         sweeper: RunSweeper,
         launcher: SupervisorLauncher,
-        clock: Clock,
+        awake: AwakeClock,
         sleeper: Sleeper,
         renderer: ReportRenderer,
         default_limits: Limits,
@@ -76,7 +76,7 @@ class StartRun:
         self._store = store
         self._sweeper = sweeper
         self._launcher = launcher
-        self._clock = clock
+        self._awake = awake  # the supervisor sleeps with the machine, so the bound does too
         self._sleeper = sleeper
         self._renderer = renderer
         self._defaults = default_limits
@@ -189,14 +189,14 @@ class StartRun:
 
     def _await_claim(self, run_id: RunId) -> tuple[bool, str | None]:
         """Poll until the run is claimed, a fault is reported or the start-up bound passes."""
-        deadline = self._clock.now() + self._startup_s
+        deadline = self._awake.awake_s() + self._startup_s
         while True:
             found = self._store.find(run_id)
             if found is not None and found.state is not RunState.ACCEPTED:
                 return True, None
             if found is not None and found.fault:
                 return False, found.fault
-            left = deadline - self._clock.now()
+            left = deadline - self._awake.awake_s()
             if left <= 0:
                 return False, None
             self._sleeper.sleep(min(self._scan_s, left))

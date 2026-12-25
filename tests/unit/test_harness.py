@@ -73,6 +73,14 @@ class FakeClockTests(unittest.TestCase):
         clock.advance(0.5)
         self.assertEqual(clock.now(), 3.0, msg="advances accumulate")
 
+    def test_a_sleep_of_the_machine_moves_only_the_suspend_inclusive_time(self) -> None:
+        """What the awake time does not see."""
+        clock = FakeClock()
+        clock.advance(2.0)
+        clock.suspend(100.0)
+        self.assertEqual(clock.now(), 102.0, msg="the sleep counts here")
+        self.assertEqual(clock.awake_s(), 2.0, msg="and not here")
+
     def test_advance_rejects_going_backwards(self) -> None:
         """A negative step is a test bug and fails loudly."""
         with self.assertRaises(ValueError):

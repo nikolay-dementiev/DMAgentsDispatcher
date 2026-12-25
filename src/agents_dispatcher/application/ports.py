@@ -200,6 +200,19 @@ class Clock(Protocol):
         ...
 
 
+class AwakeClock(Protocol):
+    """A monotonic clock that stands still while the machine sleeps (ARCH section 4.7).
+
+    It measures the age of a sample and the intervals of a watch: what is watched sleeps too, so
+    nothing gets old meanwhile. Its method has its own name, so that neither clock can be handed
+    over for the other.
+    """
+
+    def awake_s(self) -> float:
+        """Return seconds of awake time on a monotonic scale."""
+        ...
+
+
 class Workspace(Protocol):
     """The Git side of a run (ARCH `GitBroker`, narrowed)."""
 

@@ -39,7 +39,10 @@ from agents_dispatcher.adapters.system.sqlite_held_runs import SqliteHeldRuns
 from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import write_warning
 from agents_dispatcher.adapters.system.storage_inventory import DiskStorageInventory, Places
-from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
+from agents_dispatcher.adapters.system.system_clock import (
+    MonotonicAwakeClock,
+    SuspendInclusiveClock,
+)
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.thread_warnings import ThreadWarnings
 from agents_dispatcher.adapters.system.timestamps import iso_utc
@@ -272,7 +275,7 @@ def build_services(  # noqa: PLR0913 - one keyword per fact about the account an
             launcher=DetachedSupervisorLauncher(
                 launcher_config(settings, environment, user_settings=user_settings), starter
             ),
-            clock=clock,
+            awake=MonotonicAwakeClock(),
             sleeper=sleeper,
             renderer=JsonReportRenderer(),
             default_limits=Limits(hard_s=settings.hard_s, memory_bytes=settings.memory_bytes),
