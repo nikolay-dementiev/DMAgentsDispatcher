@@ -597,7 +597,9 @@ class WatchFailureTests(unittest.TestCase):
         self.assertIn("store.finish FAILED", rig.journal.events, msg="the run was closed")
         self.assertIn("store is busy", " ".join(report.notes), msg="the cause is shown")
         self.assertEqual(
-            rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="cleaned up"
+            rig.journal.events[-3:],
+            ["workspace.retire", "owner.discard", "owner.release"],
+            msg="cleaned up",
         )
 
     def test_a_look_before_the_launch_that_the_log_refuses_ends_the_run_as_log_unavailable(

@@ -1,5 +1,6 @@
 """`gc --apply` as the program builds it: a real store, a real repository, a real folder."""
 
+import shutil
 import tempfile
 import time
 import unittest
@@ -81,11 +82,12 @@ class WiringTests(unittest.TestCase):
 
     def test_a_lock_without_a_folder_is_found_and_removed(self) -> None:
         """The command looks for it."""
-        self.owners.hold(LATER).release()
-        time.sleep(1.1)
-        open_account_store(self.settings).note_seen()
+        self.owners.hold(RUN_ID).release()
+        shutil.rmtree(self.sandbox)
         report = self.apply()
-        self.assertEqual(self.done(report, LATER)["leftovers"][0], "removed", msg=f"{report.items}")
+        self.assertEqual(
+            self.done(report, RUN_ID)["leftovers"][0], "removed", msg=f"{report.items}"
+        )
 
 
 if __name__ == "__main__":

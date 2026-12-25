@@ -9,12 +9,17 @@ from pathlib import Path
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
 from agents_dispatcher.adapters.system.run_folder_remover import DiskFolderRemover
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
-from agents_dispatcher.application.errors import WorkLogError, WorkspaceError
+from agents_dispatcher.application.errors import (
+    ProcessStartError,
+    WorkLogError,
+    WorkspaceError,
+)
 from agents_dispatcher.application.ports import (
-    CompletedRun,
+    PipedProcess,
+    ProcessResult,
     ProcessSpec,
     ProcessStarter,
-    ProcessStartError,
+    StartedProcess,
 )
 from tests.support.git_repo import git, make_repo
 from tests.support.process_kit import plain_starter
@@ -29,10 +34,18 @@ class Watching:
         self._look = look
         self._real = plain_starter()
 
-    def run(self, spec: ProcessSpec) -> CompletedRun:
+    def run(self, spec: ProcessSpec) -> ProcessResult:
         """Look, then run."""
         self._look()
         return self._real.run(spec)
+
+    def start_piped(self, spec: ProcessSpec) -> PipedProcess:
+        """Not looked at."""
+        return self._real.start_piped(spec)
+
+    def start_detached(self, spec: ProcessSpec) -> StartedProcess:
+        """Not looked at."""
+        return self._real.start_detached(spec)
 
 
 class Refusing:
@@ -42,7 +55,15 @@ class Refusing:
         """Keep what every start ends with."""
         self._error = error
 
-    def run(self, _spec: ProcessSpec) -> CompletedRun:
+    def run(self, _spec: ProcessSpec) -> ProcessResult:
+        """Refuse."""
+        raise self._error
+
+    def start_piped(self, _spec: ProcessSpec) -> PipedProcess:
+        """Refuse."""
+        raise self._error
+
+    def start_detached(self, _spec: ProcessSpec) -> StartedProcess:
         """Refuse."""
         raise self._error
 
@@ -138,14 +159,14 @@ class NoRepositoryTests(RemoverCase):
     def test_a_moved_repository(self) -> None:
         """Its record is left to Git, which drops one whose folder is gone."""
         moved = self.root / "moved"
-        self.repo.rename(moved)
+        Path(self.repo).rename(moved)
         self.gone()
         listed = str(git(moved, "worktree", "list", "--porcelain"))
         self.assertIn(RUN_ID.sandbox_name, listed, msg="left")
 
     def test_a_folder_that_is_no_longer_a_repository(self) -> None:
         """Its `.git` went."""
-        shutil.rmtree(self.repo / ".git")
+        shutil.rmtree(Path(self.repo) / ".git")
         self.gone()
 
 
