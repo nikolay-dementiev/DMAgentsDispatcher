@@ -1,8 +1,12 @@
 """The one rule for when something a run left may go: ages count only time the account was seen."""
 
+import random
 import unittest
+from collections.abc import Sequence
 from dataclasses import replace
+from itertools import pairwise
 
+from agents_dispatcher.domain import retention
 from agents_dispatcher.domain.retention import (
     Ages,
     Because,
@@ -10,12 +14,11 @@ from agents_dispatcher.domain.retention import (
     KeptReason,
     RunFacts,
     Sighting,
+    Timeline,
+    Verdict,
     gap_s,
-    judge,
-    judge_file,
     only_copy,
     sighting_due,
-    verified_age,
 )
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunState
@@ -38,6 +41,29 @@ ENDED = RunFacts(
     kept_reason=None,
     folder_present=True,
 )
+
+
+def verified_age(since: float, seen: Sequence[Sighting]) -> float | None:
+    """Return the age of what ended at `since`, over these rows."""
+    return Timeline(seen).age_since(since)
+
+
+def judge(
+    kind: DataKind, facts: RunFacts, ages: Ages, seen: Sequence[Sighting], now: float
+) -> Verdict:
+    """Judge one kind of a run over these rows."""
+    return retention.judge(kind, facts, ages, Timeline(seen), now)
+
+
+def judge_file(
+    written_at: float,
+    first_seen: int | None,
+    needed: float,
+    seen: Sequence[Sighting],
+    now: float,
+) -> Verdict:
+    """Judge a file over these rows."""
+    return retention.judge_file(written_at, first_seen, needed, Timeline(seen), now)
 
 
 def seen_at(wall_s: float, continuous_s: float, boot: str | None = "one") -> Sighting:
@@ -329,6 +355,37 @@ class JudgeFileTests(unittest.TestCase):
         """The larger of the two times that are missing."""
         verdict = judge_file(END, 0, 90 * DAY, numbered(daily(30)), END + 30 * DAY)
         self.assertEqual(verdict.not_before, END + 90 * DAY, msg="sixty days on")
+
+
+class SumOnceTests(unittest.TestCase):
+    """The running sum gives what summing the gaps of each item alone gives."""
+
+    def rows(self, dice: random.Random) -> list[Sighting]:
+        """Return rows with reboots, unknown boots and a wall clock that jumps both ways."""
+        rows, wall, continuous = [], END, 0.0
+        for number in range(1, dice.randint(1, 30) + 1):
+            wall += dice.choice((-9 * DAY, -5.0, 0.0, 60.0, DAY / 2, 3 * DAY))
+            continuous += dice.choice((-500.0, 0.0, 60.0, DAY))
+            boot = dice.choice(("one", "one", "two", None))
+            rows.append(Sighting(wall, boot, max(0.0, continuous), number * 2))
+        return rows
+
+    def test_every_age_is_the_sum_of_the_gaps_from_its_row(self) -> None:
+        """Both kinds of age against the definition, on random rows."""
+        dice = random.Random(26)  # noqa: S311 - test data, the same on every run
+        for _ in range(300):
+            rows = self.rows(dice)
+            timeline = Timeline(rows)
+            for since in (*(row.wall_s for row in rows), END - 99 * DAY, END + 99 * DAY):
+                before = [index for index, row in enumerate(rows) if row.wall_s <= since]
+                start = before[-1] if before else 0
+                wanted = sum(gap_s(*pair) for pair in pairwise(rows[start:]))
+                self.assertAlmostEqual(timeline.age_since(since) or 0.0, wanted, msg=str(rows))
+            for first_seen in range(rows[-1].number + 2):
+                later = [row for row in rows if row.number > first_seen]
+                wanted = sum(gap_s(*pair) for pair in pairwise(later))
+                age = timeline.age_of_file(first_seen)
+                self.assertAlmostEqual(age or 0.0, wanted, msg=f"{first_seen} {rows}")
 
 
 if __name__ == "__main__":
