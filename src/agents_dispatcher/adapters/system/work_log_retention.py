@@ -1,10 +1,10 @@
 """The retention of the work log: old files this SDK named are removed, nothing else.
 
 Only a regular file with one of the names the writers make is a candidate: `agentsd-YYYY-MM-DD.log`
-and `agentsd-YYYY-MM-DD.N.log` in the log folder, `run.log` and `run.N.log` in a run's folder. A
-link, a folder and a file of any other name is never removed, followed or changed. A run's folder
-is removed only when this pass emptied it. A file that cannot be removed is reported, and the
-others are still handled.
+and `agentsd-YYYY-MM-DD.N.log` in the log folder, `run.log` and `run.N.log` in a run's folder,
+which is a folder named by a run id. A link, a folder and a file of any other name is never
+removed, followed or changed. A run's folder is removed only when this pass emptied it. A file that
+cannot be removed is reported, and the others are still handled.
 """
 
 import errno
@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agents_dispatcher.domain.retention import FileState
+from agents_dispatcher.domain.run import RunId
 
 DAILY_NAME = re.compile(r"agentsd-\d{4}-\d{2}-\d{2}(\.\d+)?\.log", re.ASCII)
 RUN_NAME = re.compile(r"run(\.\d+)?\.log", re.ASCII)
@@ -60,6 +61,15 @@ def apply_retention(
     return RetentionReport(tuple(removed), tuple(failed))
 
 
+def is_run_folder(entry: os.DirEntry[str]) -> bool:
+    """Say whether an entry of the run logs is a folder, not a link, named by a run id."""
+    try:
+        RunId(entry.name)
+    except ValueError:
+        return False  # not a name this SDK gives, so nothing inside is its own
+    return entry.is_dir(follow_symlinks=False)
+
+
 def file_state(relative: str, status: os.stat_result) -> FileState:
     """Return the state of a file as one stat shows it."""
     return FileState(relative, status.st_ino, status.st_size, status.st_mtime_ns)
@@ -71,7 +81,7 @@ def _candidates(directory: Path, failed: list[tuple[Path, str]]) -> list[tuple[P
     for entry in _entries(directory, failed):
         if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
             for folder in _entries(Path(entry.path), failed):
-                if folder.is_dir(follow_symlinks=False):
+                if is_run_folder(folder):
                     inside = _entries(Path(folder.path), failed)
                     named += [file for file in inside if RUN_NAME.fullmatch(file.name)]
         elif DAILY_NAME.fullmatch(entry.name):

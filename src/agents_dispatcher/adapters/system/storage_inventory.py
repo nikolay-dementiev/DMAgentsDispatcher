@@ -21,6 +21,7 @@ from agents_dispatcher.adapters.system.work_log_retention import (
     RUN_NAME,
     RUNS_FOLDER,
     file_state,
+    is_run_folder,
 )
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.storage_report import FoundFile, FoundRun, Inventory
@@ -155,7 +156,7 @@ class DiskStorageInventory:
         for entry in _entries(self._places.logs, failed):
             if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
                 for folder in _entries(entry.path, failed):
-                    if folder.is_dir(follow_symlinks=False):
+                    if is_run_folder(folder):
                         named += [
                             (file, folder.name in held)
                             for file in _entries(folder.path, failed)
