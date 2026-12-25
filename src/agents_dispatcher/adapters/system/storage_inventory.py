@@ -26,10 +26,11 @@ from agents_dispatcher.adapters.system.work_log_retention import (
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.storage_report import FoundFile, FoundRun, Inventory
 from agents_dispatcher.domain.retention import FileState, RunFacts, Sighting
-from agents_dispatcher.domain.run import RunState
+from agents_dispatcher.domain.run import RunId, RunState
 
 # The scratch of the login inspector lies in the run area; it has no run and is not listed.
 INSPECT_FOLDER = "inspect"
+SCRATCH_PREFIX = "inspect-"
 DIAGNOSTICS_FOLDER = "logs"
 _TEXT_BYTES = (
     "SELECT run_id, length(CAST(task AS BLOB))"
@@ -82,6 +83,27 @@ class DiskStorageInventory:
             seen=rows.seen,
             store_bytes=_size(self._places.store, failed),
             failed=tuple(failed),
+            scratch=self._scratch(failed),
+        )
+
+    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[Sighting, ...]]:
+        """Return one run as it is now, None without a row, and the sightings."""
+        rows = self._rows()
+        texts = dict(rows.text_bytes)
+        for run in rows.runs:
+            if run.run_id == run_id:
+                return self._found_run(run, texts.get(run_id.value, 0), []), rows.seen
+        return None, rows.seen
+
+    def _scratch(self, failed: list[tuple[str, str]]) -> tuple[FoundFile, ...]:
+        """Return the scratch folders the login inspector left; a link is not one."""
+        inside = os.path.join(self._places.run_area, INSPECT_FOLDER)  # noqa: PTH118
+        if _is_folder(inside, failed) is not True:
+            return ()
+        return tuple(
+            FoundFile(entry.path, _size(entry.path, failed), _written(entry, failed))
+            for entry in _entries(inside, failed)
+            if entry.name.startswith(SCRATCH_PREFIX) and entry.is_dir(follow_symlinks=False)
         )
 
     def _rows(self) -> _Rows:

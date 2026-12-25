@@ -153,6 +153,14 @@ class FileRunOwners:
         )
         return RunOwnership(descriptor, beat)
 
+    def discard(self, run_id: RunId) -> None:
+        """Remove the lock file of a run that is over; the caller holds its lock."""
+        try:
+            Path(self._path(run_id)).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"cannot remove the owner lock of run {run_id.value}: {error}"
+            raise OwnerLockError(message) from error
+
     def last_alive(self, run_id: RunId) -> float | None:
         """Return when the owner last showed a sign of life, or None when nothing is known.
 

@@ -1,5 +1,6 @@
 """The look at the store, the run area and the log folder: everything named, nothing changed."""
 
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -118,6 +119,37 @@ class FoundTests(InventoryCase):
         before = self.state()
         self.take()
         self.assertEqual(self.state(), before, msg="untouched")
+
+
+class LookAgainTests(InventoryCase):
+    """What the removal asks for just before it removes."""
+
+    def look(self) -> DiskStorageInventory:
+        """Build the look."""
+        return DiskStorageInventory(self.places, busy_s=2.0)
+
+    def test_one_run_as_it_is_now(self) -> None:
+        """A folder that went since the list is seen as gone."""
+        found, seen = self.look().take_run(ENDED)
+        assert found is not None  # noqa: S101 - narrows the type for mypy
+        self.assertIsNotNone(found.folder, msg="there")
+        self.assertEqual(len(seen), 1, msg="with the sightings")
+        shutil.rmtree(found.folder or "")
+        again, _ = self.look().take_run(ENDED)
+        self.assertIsNone(again.folder if again else "no run", msg="gone")
+
+    def test_a_run_without_a_row(self) -> None:
+        """Nothing to look at."""
+        missing = RunId("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d")
+        self.assertIsNone(self.look().take_run(missing)[0], msg="none")
+
+    def test_the_scratch_the_inspector_left(self) -> None:
+        """Its own folders only; neither a link nor another name."""
+        self.write("runs/inspect/inspect-a/home/file", "x")
+        self.write("runs/inspect/notes", "mine")
+        (self.root / "runs" / "inspect" / "inspect-link").symlink_to(self.root / "logs")
+        found = self.take()
+        self.assertEqual([Path(item.path).name for item in found.scratch], ["inspect-a"], msg="one")
 
 
 class PreviewAgreesWithThePassTests(InventoryCase):
