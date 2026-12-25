@@ -1,4 +1,4 @@
-"""The GitHub workflows keep its rights small, its actions pinned and its commands the README's.
+"""The GitHub workflows keep their rights small, its actions pinned and its commands the README's.
 
 The workflows are read as text: the standard library has no YAML reader, and no dependency is added.
 """
@@ -10,8 +10,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
-# Each file with its job ids.
+# Each file that tests the code, with its job ids.
 JOBS = {"ci.yml": ["lint", "tests"], "macos-26.yml": ["tests"]}
+# The one file with a write right; it has rules of its own.
+RERUN = "rerun-lost-jobs.yml"
 
 SYNC = "uv sync --locked"
 LINT_COMMANDS = [
@@ -59,7 +61,7 @@ class WorkflowRuleTests(unittest.TestCase):
     def test_there_is_no_workflow_that_these_checks_do_not_read(self) -> None:
         """A new file has to be named here before it can pass."""
         found = sorted(path.name for path in WORKFLOWS.iterdir())
-        self.assertEqual(found, sorted(JOBS), msg="the two files")
+        self.assertEqual(found, sorted([*JOBS, RERUN]), msg="the three files")
 
     def test_every_action_is_pinned_to_a_full_commit(self) -> None:
         """A tag can be moved by its owner; a commit id cannot."""
@@ -201,6 +203,64 @@ class MacOs26WorkflowTests(unittest.TestCase):
     def test_no_newer_run_cancels_it(self) -> None:
         """A machine may come late; the run that waits for it must stay."""
         self.assertNotIn("concurrency:", self.text, msg="no group, nothing is cancelled")
+
+
+class RerunLostJobsWorkflowTests(unittest.TestCase):
+    """`rerun-lost-jobs.yml`, which may restart runs and therefore runs nothing of anybody else."""
+
+    def setUp(self) -> None:
+        """Read the workflow once per test."""
+        self.text = read(RERUN)
+        self.job = jobs_of(self.text)["rerun"]
+
+    def test_it_follows_the_two_test_workflows_and_nothing_else(self) -> None:
+        """The names are the `name:` lines of the files it follows."""
+        names = [re.findall(r"^name: (.+)$", read(file), flags=re.MULTILINE)[0] for file in JOBS]
+        triggers = (
+            f"\non:\n  workflow_run:\n    workflows: [{', '.join(names)}]\n"
+            "    types: [completed]\n\npermissions:\n"
+        )
+        self.assertIn(triggers, self.text, msg="one trigger")
+
+    def test_its_only_right_is_to_write_actions(self) -> None:
+        """It can restart a run; it cannot read or change the code."""
+        self.assertIn("\npermissions:\n  actions: write\n\n", self.text, msg="one scope")
+        self.assertEqual(self.text.count("permissions:"), 1, msg="no job widens it")
+        self.assertEqual(len(re.findall(r":\s*write\b", self.text)), 1, msg="no other write")
+        self.assertNotIn("secrets.", self.text, msg="no secret is used")
+
+    def test_it_takes_no_code_from_outside_the_file(self) -> None:
+        """No checkout and no action: what runs is what is written here."""
+        self.assertNotRegex(self.text, r"(?m)^\s*(?:- )?uses:", msg="no action, no checkout")
+        self.assertEqual(list(jobs_of(self.text)), ["rerun"], msg="one job")
+        steps = re.findall(r"(?m)^      - ", self.job)
+        self.assertEqual(len(steps), 1, msg="one step, however it is written")
+
+    def test_only_numbers_of_the_run_reach_the_job(self) -> None:
+        """A branch name or a title is text of a stranger and must not be put into the script."""
+        used = set(re.findall(r"\$\{\{\s*([^}]*?)\s*\}\}", self.text))
+        self.assertEqual(
+            used,
+            {
+                "github.token",
+                "github.event.workflow_run.id",
+                "github.event.workflow_run.run_attempt",
+            },
+            msg="the expressions",
+        )
+        _, _, block = self.job.partition("run: |\n")
+        self.assertNotIn("${{", block, msg="nothing is pasted into the script")
+
+    def test_it_is_short_and_starts_only_for_a_failed_run(self) -> None:
+        """A passed or cancelled run takes no machine."""
+        self.assertIn(
+            "if: github.event.workflow_run.conclusion == 'failure'\n",
+            self.job,
+            msg="only after a failure",
+        )
+        self.assertIn("runs-on: ubuntu-24.04\n", self.job, msg="no macOS machine")
+        self.assertIn("timeout-minutes: 5\n", self.job, msg="bounded")
+        self.assertNotIn("continue-on-error", self.text, msg="a failure stays visible")
 
 
 if __name__ == "__main__":
