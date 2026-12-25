@@ -200,7 +200,7 @@ class OnlyCopyTests(unittest.TestCase):
     def test_doubt_counts_as_the_only_copy(self) -> None:
         """A write task without a result branch whose folder is there."""
         lost = replace(ENDED, result_branch=None)
-        for reason in (None, KeptReason.PROCESSES, KeptReason.NOT_DELIVERED, KeptReason.ORPHANED):
+        for reason in (None, KeptReason.NOT_DELIVERED, KeptReason.ORPHANED):
             with self.subTest(reason=reason):
                 self.assertTrue(only_copy(replace(lost, kept_reason=reason)), msg="only copy")
 

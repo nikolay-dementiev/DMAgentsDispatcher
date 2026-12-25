@@ -42,7 +42,6 @@ class FileState:
 class KeptReason(Enum):
     """Why the folder of a run was kept when the run ended."""
 
-    PROCESSES = "processes"
     OUTPUT_UNREAD = "output_unread"
     NOT_DELIVERED = "not_delivered"
     ORPHANED = "orphaned"
