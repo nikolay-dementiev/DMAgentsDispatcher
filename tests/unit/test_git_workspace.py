@@ -6,9 +6,14 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
-from agents_dispatcher.application.errors import WorkspaceError, WorkspaceNotGitError
+from agents_dispatcher.application.errors import (
+    WorkLogError,
+    WorkspaceError,
+    WorkspaceNotGitError,
+)
 from agents_dispatcher.application.ports import PreparedWorkspace, SealedResult
 from tests.support.fake_executable import FakeExecutable, SourceRef
 from tests.support.git_repo import checkout_bytes, git, make_repo
@@ -69,6 +74,51 @@ class RefusalTests(WorkspaceCase):
         with self.assertRaises(WorkspaceError):
             self.workspace.prepare(str(empty), RUN_ID)
         self.assertFalse(self.run_area.exists(), msg="the run area was not created")
+
+
+class UndoTests(WorkspaceCase):
+    """A prepare that does not finish leaves neither a folder nor a worktree record."""
+
+    def prepare_failing_at(self, word: str, error: Exception) -> None:
+        """Prepare with the one Git call that carries `word` raising `error`."""
+        tool = self.workspace._git  # noqa: SLF001 - the call that fails is inside the adapter
+        real = tool.run
+
+        def run(folder: str, *args: str, **options: object) -> object:
+            if word in args:
+                raise error
+            return real(folder, *args, **options)  # type: ignore[arg-type]
+
+        with mock.patch.object(tool, "run", run):
+            self.workspace.prepare(self.repo, RUN_ID)
+
+    def assert_nothing_left(self) -> None:
+        """No sandbox and no registration."""
+        self.assertEqual(list(self.run_area.iterdir()), [], msg="no sandbox")
+        listed = git(Path(self.repo), "worktree", "list", "--porcelain")
+        self.assertNotIn(str(self.run_area.name) + "/", str(listed), msg="no worktree record")
+
+    def test_a_log_that_dies_at_the_worktree_leaves_nothing(self) -> None:
+        """Not only a Git refusal."""
+        with self.assertRaises(WorkLogError):
+            self.prepare_failing_at("add", WorkLogError("disk full"))
+        self.assert_nothing_left()
+
+    def test_a_failure_after_the_worktree_was_made_leaves_nothing(self) -> None:
+        """The record of the worktree goes too."""
+        with self.assertRaises(WorkspaceError):
+            self.prepare_failing_at("--git-dir", WorkspaceError("rev-parse failed"))
+        self.assert_nothing_left()
+
+    def test_a_folder_that_cannot_be_removed_does_not_replace_the_first_error(self) -> None:
+        """The first error is raised and names what is left."""
+        with (
+            mock.patch("shutil.rmtree", side_effect=OSError("busy")),
+            self.assertRaisesRegex(WorkspaceError, "rev-parse failed", msg="first") as raised,
+        ):
+            self.prepare_failing_at("--git-dir", WorkspaceError("rev-parse failed"))
+        notes = " ".join(getattr(raised.exception, "__notes__", ()))
+        self.assertIn("could not be removed", notes, msg="what is left is told")
 
 
 class RequireGitTests(WorkspaceCase):

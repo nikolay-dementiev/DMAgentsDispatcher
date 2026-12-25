@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 from agents_dispatcher.adapters.system.protection import never_signalled
+from agents_dispatcher.adapters.system.run_folders import run_folders
 from agents_dispatcher.adapters.system.run_group import verified_group
 from agents_dispatcher.adapters.system.seatbelt_confinement import ProcessTable
 from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun
@@ -95,7 +96,7 @@ class QuarantineLook:
             marker=marker,
             shim=ProcessKey(group, max(run.pg_start_time or 0.0, run.started_at)),
             group=group,
-            roots=(str(sandbox.resolve()), str((sandbox / "worktree").resolve())),
+            roots=run_folders(sandbox),
             remembered=frozenset(
                 ProcessKey(item.pid, item.start_time) for item in self._store.survivors(run.run_id)
             ),

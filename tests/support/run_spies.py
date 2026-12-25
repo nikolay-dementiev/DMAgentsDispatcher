@@ -69,6 +69,7 @@ class SpyWorkspace:
         self.sealed = SealedResult(branch=RUN_ID.branch_name, commits_on_branch=1)
         self.notes: tuple[str, ...] = ("uncommitted changes not included",)
         self.keep_sandbox_calls: list[bool] = []
+        self.retire_error: Exception | None = None
 
     def prepare(self, repo: str, run_id: RunId) -> PreparedWorkspace:
         """Return a prepared workspace or refuse a non-Git directory."""
@@ -98,6 +99,8 @@ class SpyWorkspace:
         """Record the retirement and whether the sandbox stays."""
         self.journal.add("workspace.retire")
         self.keep_sandbox_calls.append(keep_sandbox)
+        if self.retire_error is not None:
+            raise self.retire_error
 
 
 class SpyEgress:
@@ -324,7 +327,14 @@ class SpyResidualLog:
         """Remember the journal; `failure` makes the next write fail."""
         self.journal = journal
         self.calls: list[tuple[RunId, tuple[str, ...]]] = []
+        self.folders: list[tuple[RunId, str, str]] = []
         self.failure: Exception | None = None
+
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Keep the folder that could not be removed, or fail as an unwritable log would."""
+        if self.failure is not None:
+            raise self.failure
+        self.folders.append((run_id, folder, reason))
 
     def unreadable(self, run_id: RunId, names: tuple[str, ...]) -> None:
         """Keep the call, or fail as an unwritable log would."""

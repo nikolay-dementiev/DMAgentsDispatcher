@@ -69,14 +69,23 @@ EXIT_CODES = (
         "or a run that is QUARANTINED (`wait`, `agentsd run` and `quarantine resolve` "
         "return at once with it)",
     ),
-    ExitCode(10, "FAILED", "the worker failed"),
+    ExitCode(
+        10, "FAILED", "the worker failed, or the run could not be completed (the report says why)"
+    ),
     ExitCode(13, "STOPPED", "stopped"),
     ExitCode(
-        14, "ORPHANED", "orphaned (the supervisor died; `wait` closes the run and stops its worker)"
+        14,
+        "ORPHANED",
+        "orphaned (the supervisor died or could not store the end; "
+        "`wait` closes the run and stops its worker)",
     ),
     ExitCode(16, "RESOURCE_LIMIT", "a resource limit was hit"),
     ExitCode(EXIT_LAUNCH_LOST, "LAUNCH_LOST", "the worker never started"),
-    ExitCode(18, "LOG_UNAVAILABLE", "the work log could not be written and the run was stopped"),
+    ExitCode(
+        18,
+        "LOG_UNAVAILABLE",
+        "the work log could not be written: the run was stopped, or its result not published",
+    ),
     ExitCode(
         EXIT_REJECTED,
         "EXIT_REJECTED",

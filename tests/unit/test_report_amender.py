@@ -10,6 +10,7 @@ from tests.support.cli_book import make_report
 
 UNCERTAIN = "CLEANUP_UNCERTAIN: a worker process could not be ended or shown gone (pid 9)"
 NOT_SEALED = "result not sealed: a worker process is still alive"
+FOLDER = "the run folder is kept: /state/runs/agentsd-run-x"
 
 
 def kept_report() -> str:
@@ -20,7 +21,7 @@ def kept_report() -> str:
             report,
             branch=None,
             commits_on_branch=0,
-            notes=("proxy: none", NOT_SEALED, UNCERTAIN),
+            notes=("proxy: none", NOT_SEALED, UNCERTAIN, FOLDER),
             problem="CLEANUP_UNCERTAIN",
         )
     )
@@ -64,7 +65,7 @@ class AmenderTests(unittest.TestCase):
         self.assertEqual(shown["problem"], "CLEANUP_UNCERTAIN", msg="the problem stays")
         self.assertEqual(
             shown["notes"],
-            ["proxy: none", NOT_SEALED, UNCERTAIN, "released by operator"],
+            ["proxy: none", NOT_SEALED, UNCERTAIN, FOLDER, "released by operator"],
             msg="nothing true is dropped",
         )
         self.assertEqual(shown["state"], "TERMINAL", msg="still shown as terminal")

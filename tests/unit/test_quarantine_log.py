@@ -92,6 +92,14 @@ class ResidualLogTests(unittest.TestCase):
             msg="neither claims it came late nor that it came early",
         )
 
+    def test_a_folder_that_stays_is_named_with_the_reason(self) -> None:
+        """The only place this is told."""
+        with tempfile.TemporaryDirectory() as root:
+            FileResidualLog(make_work_log(root)).folder_kept(RUN_ID, "/runs/x", "refused")
+            (record,) = read_records(root)
+        self.assertEqual(record["action"], "residual.folder", msg="the action")
+        self.assertEqual(record["data"], {"folder": "/runs/x", "reason": "refused"}, msg="data")
+
     def test_a_record_that_no_sign_of_life_was_found_names_the_run(self) -> None:
         """The run left nothing the reaper could see."""
         with tempfile.TemporaryDirectory() as root:

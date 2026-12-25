@@ -562,6 +562,11 @@ class StoreDisciplineTests(RunStoreCase):
             )
         self.assertIn("busy_timeout", str(caught.exception), msg="message names the pragma")
 
+    def test_the_configured_wait_is_set_before_any_statement_that_can_meet_a_lock(self) -> None:
+        """Until then only the module's own default waits, whatever the setting says."""
+        SqliteRunStore(self.path, epoch_s=lambda: 0.0, busy_s=7.0, connect=self.traced)
+        self.assertEqual(self.trace[0], "PRAGMA busy_timeout=7000", msg="the first statement")
+
     def test_every_write_runs_in_an_immediate_transaction(self) -> None:
         """A deferred BEGIN could lose the race to a second writer."""
         store = SqliteRunStore(self.path, epoch_s=lambda: 0.0, busy_s=2.0, connect=self.traced)

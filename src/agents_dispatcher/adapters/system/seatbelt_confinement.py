@@ -10,23 +10,28 @@ cleanup rounds find what is left by group, ancestry, marker and folder, stop it 
 import contextlib
 import json
 import os
+import stat
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
 from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.disk_watch import DiskReading, DiskWatch
-from agents_dispatcher.adapters.system.log_excerpt import digest_file, digest_of
+from agents_dispatcher.adapters.system.log_excerpt import digest_of, digest_stream
 from agents_dispatcher.adapters.system.output_tail import OutputTail
 from agents_dispatcher.adapters.system.protection import never_signalled
+from agents_dispatcher.adapters.system.run_folders import run_folders
+from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
 from agents_dispatcher.adapters.system.seatbelt_profile import (
     ProfileInputs,
     ProviderProfile,
     render_profile,
 )
+from agents_dispatcher.application.cleanup_notes import told
 from agents_dispatcher.application.containment import (
     CleanupResult,
     CleanupVerdict,
@@ -66,6 +71,7 @@ PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 SHIM_EXIT_MARGIN_S = 2.0
 LAUNCHER_LOST = "the launcher of the worker ended without reporting how the worker ended"
+WATCH_FAILED = "the watch of the worker failed"
 CAPTURED_LOGS = ("stdout.txt", "stderr.txt")
 TAIL_CHUNK_BYTES = 1_048_576  # one look at the output of the worker reads at most this much
 STARTED_PREFIX = "STARTED "
@@ -152,6 +158,24 @@ class _WatchEnd:
     limit_hit: LimitKind | None = None
     stopped: bool = False
     observation_lost: str | None = None
+    log_unavailable: str | None = None
+
+
+@dataclass
+class _Watched:
+    """What the watch and the steps that ended it brought."""
+
+    end: _WatchEnd
+    faults: list[str]
+    unstarted: LaunchError | None = None  # the launcher refused, or vanished
+    gone: bool = False  # the launcher vanished: the worker ends only in the sweep
+
+
+def _broken(error: Exception) -> _WatchEnd:
+    """Return the end of a watch that `error` broke: nothing is known about the worker's end."""
+    if isinstance(error, WorkLogError):
+        return _WatchEnd(log_unavailable=str(error))
+    return _WatchEnd(observation_lost=f"{WATCH_FAILED}: {told(error)}")
 
 
 def _output_size(logs: Path) -> int:
@@ -159,9 +183,11 @@ def _output_size(logs: Path) -> int:
     total = 0
     for name in CAPTURED_LOGS:
         try:
-            total += (logs / name).stat().st_size
+            status = (logs / name).lstat()
         except FileNotFoundError:
             continue  # not created yet: nothing written
+        if stat.S_ISREG(status.st_mode):  # a link has no size of the worker's own
+            total += status.st_size
     return total
 
 
@@ -214,95 +240,166 @@ class SeatbeltConfinement:
         should_stop: Callable[[], bool],
         mode: TaskMode,
     ) -> ExecutionOutcome:
-        """Run, watch, stop and sweep; raise `LaunchError` when the worker never started."""
+        """Run, watch, stop and sweep.
+
+        Once the launcher has the specification, a fault is told in the outcome. `LaunchError` is
+        raised only when the run is shown to have started nothing.
+        """
         marker = workspace.run_id.value
         self._require_executable(command)
-        logs = self._prepare_logs(workspace, command)
         before_start = time.time()
-        launched = self._start_shim(command, workspace, egress, logs, marker, mode)
+        try:
+            logs = self._prepare_logs(workspace, command)
+            launched = self._start_shim(command, workspace, egress, logs, marker, mode)
+        except (OSError, ValueError) as error:  # before the launcher has the specification
+            message = f"the launch could not be prepared: {error!r}"
+            raise LaunchError(message) from error
         shim = launched.shim
         try:
             facts = self._facts(shim.pid, before_start, marker, workspace)
+        except Exception as error:  # noqa: BLE001 - told in the outcome
+            return self._give_up(launched, logs, error)
         except BaseException:
-            self._stop(launched, logs)  # without the facts there is no sweep, only the group's end
+            self._stop(launched, logs)
             raise
         observer = RunObserver(self._census, self._awake, self._config.observation, facts)
         disk = DiskWatch(self._disk_walk, self._awake, self._config.walk, facts.roots)
         tail = OutputTail(logs / "stdout.txt", command.output_sink, chunk_bytes=TAIL_CHUNK_BYTES)
-        end = _WatchEnd()  # replaced when the watch ends; an error leaves it as it is
-        gone: _LauncherGoneError | None = None
-
-        def record_the_end() -> None:
-            self._follow(tail, logs, everything=True)
-            self._worker_ended(launched.worker, end, logs)
-
+        meters = _Meters(observer, disk, logs, tail)
         try:
-            watched = False
-            try:
-                disk.start()
-                on_started(self._shim_identity(shim.pid, logs))
-                end = self._watch(
-                    shim, limits, _Meters(observer, disk, logs, tail), should_stop, launched.worker
-                )
-                watched = True
-            except _LauncherGoneError as error:
-                gone = error  # judged below, by what the sweep finds
-                _note(logs, f"{LAUNCHER_LOST}\n")
-            finally:
-                steps = [disk.stop, lambda: self._stop(launched, logs)]
-                if gone is None:
-                    steps.append(record_the_end)
-                self._run_each(steps, logs, already_failing=not watched)
+            watched = self._attend(launched, limits, meters, on_started, should_stop)
         except BaseException:
             self._sweep_after_failure(facts, observer, logs)
             raise
+        faults = watched.faults
+        result: CleanupResult | None = None
         try:
             result = self._sweep(facts, observer, logs)
+        except Exception as error:  # noqa: BLE001 - told in the outcome
+            faults.append(f"the cleanup of the run did not finish: {told(error)}")
+            _note(logs, f"{faults[-1]}\n")
         finally:
-            if gone is not None:  # nothing else ends the worker, so it has ended only now
-                self._run_each([record_the_end], logs, already_failing=True)
-        if gone is not None:
-            nobody = result.verdict is CleanupVerdict.OBSERVED_EMPTY and not result.killed
-            if launched.worker.started_at is None and nobody:
-                raise gone  # no report and the run shown empty: nothing was started
-            end = _WatchEnd(observation_lost=LAUNCHER_LOST)
-        return self._outcome(logs, end, result)
+            if watched.gone:  # nothing else ends the worker, so it has ended only now
+                record = partial(self._record_the_end, launched.worker, meters, watched.end)
+                faults += self._run_each([record], logs)
+        nobody = (
+            result is not None
+            and result.verdict is CleanupVerdict.OBSERVED_EMPTY
+            and not result.killed
+        )
+        # No report of a start and the run shown empty: nothing was started.
+        if watched.unstarted is not None and nobody and launched.worker.started_at is None:
+            if not faults:
+                raise watched.unstarted
+            # The sandbox of a run that started nothing is removed, and the notes in it with it.
+            message = "; ".join((str(watched.unstarted), *faults))
+            raise LaunchError(message) from watched.unstarted
+        return self._outcome(logs, watched.end, result, faults)
+
+    def _give_up(self, launched: _Launched, logs: Path, error: Exception) -> ExecutionOutcome:
+        """End a run whose facts could not be read: the group is ended, nothing is swept."""
+        faults = self._run_each(
+            [
+                lambda: self._stop(launched, logs),
+                lambda: self._worker_ended(launched.worker, _WatchEnd(), logs),
+            ],
+            logs,
+        )
+        first = f"the facts of the run could not be read: {told(error)}"
+        _note(logs, f"{first}\n")
+        return self._outcome(logs, _broken(error), None, [first, *faults])
+
+    def _attend(
+        self,
+        launched: _Launched,
+        limits: Limits,
+        meters: _Meters,
+        on_started: Callable[[ProcessIdentity], None],
+        should_stop: Callable[[], bool],
+    ) -> _Watched:
+        """Watch the worker to its end and close the launcher; a fault is kept, not raised."""
+        logs = meters.logs
+        watched = _Watched(_WatchEnd(), [])
+        try:
+            meters.disk.start()
+            on_started(self._shim_identity(launched.shim.pid, logs))
+            watched.end = self._watch(launched.shim, limits, meters, should_stop, launched.worker)
+        except _LauncherGoneError as error:
+            watched.unstarted, watched.gone = error, True  # judged by what the sweep finds
+            watched.end = _WatchEnd(observation_lost=LAUNCHER_LOST)
+            _note(logs, f"{LAUNCHER_LOST}\n")
+        except LaunchError as error:
+            watched.unstarted = error
+            lost = f"the worker could not be launched: {error}"
+            watched.end = _WatchEnd(observation_lost=lost)
+        except Exception as error:  # noqa: BLE001 - told in the outcome
+            watched.faults.append(f"{WATCH_FAILED}: {told(error)}")
+            _note(logs, f"{watched.faults[-1]}\n")
+            watched.end = _broken(error)
+        finally:
+            steps = [meters.disk.stop, lambda: self._stop(launched, logs)]
+            if not watched.gone:
+                steps.append(lambda: self._record_the_end(launched.worker, meters, watched.end))
+            watched.faults += self._run_each(steps, logs)
+        return watched
+
+    def _record_the_end(self, worker: _Worker, meters: _Meters, end: _WatchEnd) -> None:
+        """Hand over the rest of the output, then write how the worker ended."""
+        self._follow(meters.tail, meters.logs, everything=True)
+        self._worker_ended(worker, end, meters.logs)
 
     @staticmethod
-    def _outcome(logs: Path, end: _WatchEnd, result: CleanupResult) -> ExecutionOutcome:
-        """Put together what the watch saw and what the sweep found."""
-        survivors = tuple(
-            f"pid {pid}"
-            for pid in sorted(
-                {key.pid for key in result.killed} | {item.key.pid for item in result.survivors}
-            )
-        )
+    def _outcome(
+        logs: Path, end: _WatchEnd, result: CleanupResult | None, faults: list[str]
+    ) -> ExecutionOutcome:
+        """Put together what the watch saw, what the sweep found and what failed on the way.
+
+        `result` is None when no sweep was made: then nothing is shown empty.
+        """
+        survivors: tuple[str, ...] = ()
+        if result is not None:
+            pids = {key.pid for key in result.killed} | {s.key.pid for s in result.survivors}
+            survivors = tuple(f"pid {pid}" for pid in sorted(pids))
+        unread = False
+        stdout = ""
+        try:
+            descriptor = open_in_sandbox(logs / "stdout.txt", os.O_RDONLY)
+            with os.fdopen(descriptor, encoding="utf-8", errors="replace") as handle:
+                stdout = handle.read()
+        except OSError as error:
+            unread = True
+            faults = [*faults, f"the output of the worker could not be read: {error}"]
+            _note(logs, f"{faults[-1]}\n")
         return ExecutionOutcome(
             exit_status=end.exit_status,
-            stdout=(logs / "stdout.txt").read_text(encoding="utf-8", errors="replace"),
+            stdout=stdout,
             survivors=survivors,
-            unresolved=result.unresolved(),
+            unresolved=() if result is None else result.unresolved(),
             limit_hit=end.limit_hit,
             stopped=end.stopped,
             observation_lost=end.observation_lost,
-            cleanup_uncertain=result.verdict is CleanupVerdict.CLEANUP_UNCERTAIN,
-            unreadable=tuple(f"pid {key.pid}" for key in result.unreadable),
+            cleanup_uncertain=(
+                result is None or result.verdict is CleanupVerdict.CLEANUP_UNCERTAIN
+            ),
+            unreadable=(
+                () if result is None else tuple(f"pid {key.pid}" for key in result.unreadable)
+            ),
+            faults=tuple(faults),
+            log_unavailable=end.log_unavailable,
+            output_unread=unread,
         )
 
     @staticmethod
-    def _run_each(steps: list[Callable[[], None]], logs: Path, *, already_failing: bool) -> None:
-        """Run every step that ends the watch; a later fault is noted, the first one is kept."""
-        fault: Exception | None = None
+    def _run_each(steps: list[Callable[[], None]], logs: Path) -> list[str]:
+        """Run every step that ends the watch; return what failed, noted as it happened."""
+        faults: list[str] = []
         for step in steps:
             try:
                 step()
-            except Exception as error:  # noqa: BLE001 - raised below, or noted beside the first
-                if already_failing or fault is not None:
-                    _note(logs, f"a step of ending the run failed: {error!r}\n")
-                else:
-                    fault = error
-        if fault is not None:
-            raise fault
+            except Exception as error:  # noqa: BLE001 - told in the outcome, and noted
+                faults.append(f"a step of ending the run failed: {told(error)}")
+                _note(logs, f"{faults[-1]}\n")
+        return faults
 
     def _sweep(self, facts: RunFacts, observer: RunObserver, logs: Path) -> CleanupResult:
         """End every process of the run that is still there and note what could not be recorded."""
@@ -418,9 +515,10 @@ class SeatbeltConfinement:
         launched = _Launched(shim, shim_spec, write_end, worker)
         try:
             shim.send(json.dumps(spec))
-        except (ProcessStartError, LaunchError) as error:
-            self._stop(launched, logs)
+        except (ProcessStartError, LaunchError, OSError) as error:
+            faults = self._run_each([lambda: self._stop(launched, logs)], logs)
             message = f"cannot hand the specification to the launcher shim: {error}"
+            message = "; ".join((message, *faults))
             raise LaunchError(message) from error
         return launched
 
@@ -482,7 +580,9 @@ class SeatbeltConfinement:
         started = worker.started_at
         output: OutputDigest | None
         try:
-            output = digest_file(logs / "stdout.txt", TAIL_CHUNK_BYTES)
+            descriptor = open_in_sandbox(logs / "stdout.txt", os.O_RDONLY)
+            with os.fdopen(descriptor, "rb") as handle:
+                output = digest_stream(handle, TAIL_CHUNK_BYTES)
         except FileNotFoundError:
             output = digest_of(b"")  # the worker never wrote: an empty output is the truth
         except OSError as error:
@@ -586,9 +686,7 @@ class SeatbeltConfinement:
         basics = self._table.basics(shim_pid)
         # A shim that is already unreadable still started after `before_start`.
         start = basics.start_time if isinstance(basics, ProcessBasics) else before_start
-        roots = tuple(
-            str(Path(path).resolve()) for path in (workspace.sandbox_dir, workspace.worktree_dir)
-        )
+        roots = run_folders(Path(workspace.sandbox_dir))
         return RunFacts(
             marker=marker,
             shim=ProcessKey(shim_pid, start),
@@ -611,14 +709,18 @@ class SeatbeltConfinement:
             os.close(launched.control)
         patience = self._config.term_grace_s + self._config.kill_wait_s + SHIM_EXIT_MARGIN_S
         deadline = time.monotonic() + patience
-        for line in self._drain(shim, deadline):
-            self._record_table_look(launched, line, logs)
         try:
-            self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
-        except ProcessStartError:
-            shim.kill_group()
-            self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
-        shim.stdout.close()
+            try:
+                for line in self._drain(shim, deadline):
+                    self._record_table_look(launched, line, logs)
+            finally:  # the launcher is waited for, whatever became of its reports
+                try:
+                    self._reap(shim, max(deadline - time.monotonic(), 0.05), logs)
+                except ProcessStartError:
+                    shim.kill_group()
+                    self._reap(shim, self._config.kill_wait_s + SHIM_EXIT_MARGIN_S, logs)
+        finally:
+            shim.stdout.close()
 
     def _reap(self, shim: PipedProcess, timeout_s: float, logs: Path) -> None:
         """Wait for the shim; its end record that cannot be written is noted, never raised.
@@ -677,7 +779,9 @@ def _note(logs: Path, text: str) -> None:
     It must not also stop the cleanup of the run.
     """
     try:
-        with (logs / "supervisor.txt").open("a", encoding="utf-8") as handle:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        descriptor = open_in_sandbox(logs / "supervisor.txt", flags)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
             handle.write(text)
     except OSError as error:
         sys.stderr.write(f"supervisor note lost ({error}): {text}")

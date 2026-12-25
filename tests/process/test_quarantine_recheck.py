@@ -100,6 +100,16 @@ class RecheckTests(HardTimeoutCase):
         self.assertFalse(alive(survivor.pid), msg="the survivor was ended")
         self.assertTrue(found.empty, msg="and the run is shown empty")
 
+    def test_a_run_held_without_any_recorded_process_can_still_be_shown_empty(self) -> None:
+        """A supervisor that could not read the facts of the run stored no worker process."""
+        self.store.accept(
+            AcceptedRun(self.run_id, "/work/example", "t", Limits(60.0, 1024), ROUTING)
+        )
+        self.store.claim(self.run_id, ProcessIdentity(pgid=1, start_time_s=None))
+        self.store.quarantine(self.run_id, KEPT, [])
+        found = self.look().look(self.run_id)
+        self.assertTrue(found.empty, msg="the look settles it")
+
     def test_a_process_started_after_the_quarantine_in_the_kept_folder_is_never_signalled(
         self,
     ) -> None:

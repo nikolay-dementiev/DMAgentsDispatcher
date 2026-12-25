@@ -248,6 +248,10 @@ class FileResidualLog:
         """Write the record that no sign of life was found; a failure raises."""
         self._observe("residual.unseen", run_id, {})
 
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Write that the run's folder could not be removed; a failure raises."""
+        self._observe("residual.folder", run_id, {"folder": folder, "reason": reason})
+
     def _observe(self, action: str, run_id: RunId, data: dict[str, object]) -> None:
         """Write one observation of the reaper about a run."""
         write_record(

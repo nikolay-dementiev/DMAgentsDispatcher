@@ -424,10 +424,12 @@ class RobustnessTests(unittest.TestCase):
     def test_a_workspace_error_while_removing_after_settling_is_a_warning(self) -> None:
         """The run is already over; the leftover sandbox is reported, not thrown."""
         rig = make_rig()
-        rig.kept.remove_error = WorkspaceError("git worktree prune failed")
+        rig.kept.remove_error = WorkspaceError("git worktree remove failed")
         result = rig.use_case.resolve(RUN_ID)
         self.assertIs(result.outcome, ResolutionOutcome.SETTLED, msg="still settled")
-        self.assertIn("prune failed", " ".join(said(result.warnings)), msg="and the cause is shown")
+        self.assertIn(
+            "remove failed", " ".join(said(result.warnings)), msg="and the cause is shown"
+        )
 
     def test_an_unreadable_process_seen_by_the_look_is_written_to_the_log(self) -> None:
         """The re-check leaves the same trace as the end of a run does."""

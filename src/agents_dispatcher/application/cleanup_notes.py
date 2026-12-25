@@ -16,3 +16,22 @@ def held_notes(names: tuple[str, ...]) -> tuple[str, ...]:
         "it was not signalled and the run stays held"
         for name in names
     )
+
+
+TOLD_CHARS = 500
+
+
+def told(error: BaseException) -> str:
+    """Return the error for a note: its type and message, cut to a readable length.
+
+    Some errors carry the whole input in their text, and a note is stored and printed.
+    """
+    return repr(error)[:TOLD_CHARS]
+
+
+def added_notes(error: BaseException) -> tuple[str, ...]:
+    """Return what was added to the error with `add_note`; there is no attribute until then."""
+    try:
+        return tuple(error.__notes__)
+    except AttributeError:
+        return ()

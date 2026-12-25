@@ -111,6 +111,9 @@ class ExecutionOutcome:
     cleanup_uncertain: bool = (
         False  # the table was never shown empty, whether or not a survivor was seen
     )
+    faults: tuple[str, ...] = ()  # everything that failed after the start, the first one first
+    log_unavailable: str | None = None  # set when the work log broke the watch
+    output_unread: bool = False  # the output of the worker could not be read back
 
 
 @dataclass(frozen=True)
@@ -220,7 +223,7 @@ class Workspace(Protocol):
         ...
 
     def retire(self, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
-        """Remove the worktree and prune it; keep the sandbox when asked."""
+        """Remove the sandbox and its own worktree record, no other; keep both when asked."""
         ...
 
 
@@ -336,7 +339,9 @@ class Confinement(Protocol):
 
         A READ `mode` confines the worker so that it cannot change the worktree at all.
 
-        Raise `LaunchError` when the worker never started.
+        Raise `LaunchError` only when the run is shown to have started nothing. Once the worker
+        may have started, a fault is part of the outcome, not an exception: the caller learns
+        what was seen, what is left and what failed.
         """
         ...
 
@@ -974,6 +979,10 @@ class ResidualLog(Protocol):
 
     def unseen(self, run_id: RunId) -> None:
         """Write one line saying that no sign of life of the run could be found."""
+        ...
+
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Write one line naming a run folder whose removal failed, or its record's, and why."""
         ...
 
 
