@@ -740,10 +740,11 @@ class SqliteRunStore:
             message = f"run store: cannot open {self._path}: {error}"
             raise RunStoreError(message) from error
         try:
+            # First: until it is set, a lock is waited for only as long as the module's default.
+            connection.execute(f"PRAGMA busy_timeout={self._busy_ms}")
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=EXTRA")
             connection.execute("PRAGMA fullfsync=ON")
-            connection.execute(f"PRAGMA busy_timeout={self._busy_ms}")
             self._verify_pragmas(connection)
             self._verify_busy_timeout(connection)
         except sqlite3.Error as error:

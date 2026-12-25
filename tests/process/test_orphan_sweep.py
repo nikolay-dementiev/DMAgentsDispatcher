@@ -86,6 +86,9 @@ class RecordingResiduals:
             raise DecisionLogError(self.fail_held_with)
         self.held_calls.append((run_id, names))
 
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
+        """Ignore it; a sweep removes no folder."""
+
     def unseen(self, run_id: RunId) -> None:
         """Keep the run whose sign of life could not be found."""
         if self.fail_unseen_with is not None:
@@ -539,6 +542,16 @@ class OrphanSweepTests(HardTimeoutCase):
         )
         sweeper.sweep()
         self.assertEqual(self.store.get(self.run_id).duration_s, 0.0, msg="clamped at zero")
+
+    def test_the_report_of_an_orphaned_run_names_the_run_folder_that_is_still_there(
+        self,
+    ) -> None:
+        """A kept sandbox is worth nothing when nobody can find it."""
+        self.register(None)
+        sandbox = self.run_folder().parent
+        self.sweeper().sweep()
+        notes = json.loads(str(self.store.get(self.run_id).report_json))["notes"]
+        self.assertIn(f"the run folder is kept: {sandbox}", notes, msg="named")
 
     def test_a_marked_process_outside_the_group_is_stopped(self) -> None:
         """What left the group by setsid is found through the marker."""

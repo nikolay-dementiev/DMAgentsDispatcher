@@ -62,6 +62,7 @@ class ProcessReadTests(HardTimeoutCase):
         code = f"print({READY!r}, flush=True); input()"
         child = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
             [sys.executable, "-c", textwrap.dedent(code)],
+            stdin=subprocess.PIPE,  # without it `input()` meets the end of a suite with no terminal
             stdout=subprocess.PIPE,
             text=True,
             cwd=self.real,

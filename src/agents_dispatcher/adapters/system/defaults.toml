@@ -48,13 +48,13 @@ hard_s = "14400"
 term_grace_s = "10"
 # How long to wait for a killed process to be gone, in seconds.
 kill_wait_s = "2"
-# How often the watchdog loop wakes to check a run, in seconds.
+# The longest the watchdog loop waits before it checks a run again, in seconds.
 scan_s = "1"
 # How long `start` waits for the supervisor to take over a run before it ends it as LAUNCH_LOST.
 startup_s = "30"
 
-# Process observation of a run (O1 layer 3). `watchdog.scan_s` is how often the watchdog loop
-# wakes; the process look below runs on its own clock and only when the loop is awake.
+# Process observation of a run (O1 layer 3). The looks below have their own intervals, counted in
+# awake time; the watchdog loop wakes when one is due, and at least every `watchdog.scan_s`.
 [process.observation]
 # How often the process table is read, in seconds.
 process_interval_s = "1"

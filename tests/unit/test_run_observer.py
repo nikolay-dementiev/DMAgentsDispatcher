@@ -166,13 +166,21 @@ class ObserverTests(unittest.TestCase):
         """Not of a cheaper look that was taken since."""
         self.world.paths_incomplete_from = 1
         self.world.unread = 4
-        for _ in range(12):
-            self.observer.memory()
-            self.clock.advance(0.5)
         self.observer.memory()
+        for _ in range(5):
+            self.clock.advance(1.0)
+            self.observer.memory()
+        self.assertEqual(self.world.path_looks, 4, msg="the last look was a cheap one")
+        self.clock.advance(0.6)
         lost = self.observer.lost() or ""
         self.assertIn("path", lost, msg="the path look is named")
         self.assertIn("could not read 4 processes", lost, msg="and what it could not read")
+
+    def test_a_complete_look_counts_its_interval_from_its_start(self) -> None:
+        """A slow one does not push the next one further out."""
+        self.world.after_look = lambda: self.clock.advance(0.6)
+        self.observer.memory()
+        self.assertAlmostEqual(self.observer.next_look_in(), 0.4, msg="one interval from the start")
 
     def test_a_loss_says_how_many_processes_could_not_be_read(self) -> None:
         """So that a refused read is not mistaken for a slow machine."""
@@ -203,6 +211,44 @@ class ObserverTests(unittest.TestCase):
             self.clock.advance(1.0)
             self.observer.memory()
         self.assertIsNone(self.observer.lost(), "nothing lost")
+
+
+class SleepTests(unittest.TestCase):
+    """A sleep of the machine ages no look; a stall of the awake machine still does."""
+
+    def setUp(self) -> None:
+        """Create a world, a clock and an observer that has looked once."""
+        super().setUp()
+        self.world = FakeWorld()
+        self.clock = FakeClock()
+        self.observer = RunObserver(self.world, self.clock, SETTINGS, facts())
+        self.observer.memory()
+
+    def test_a_sleep_between_two_looks_is_no_loss(self) -> None:
+        """Neither before the next look nor after it."""
+        self.clock.suspend(3600.0)
+        self.assertIsNone(self.observer.lost(), "the last look is as fresh as before the sleep")
+        self.observer.memory()
+        self.assertIsNone(self.observer.lost(), "and after the next one")
+
+    def test_a_sleep_during_a_look_is_no_loss(self) -> None:
+        """The look that was slept through is not a slow one."""
+        self.world.after_look = lambda: self.clock.suspend(3600.0)
+        self.clock.advance(1.0)
+        self.observer.memory()
+        self.assertIsNone(self.observer.lost(), "nothing lost by sleeping")
+
+    def test_the_time_until_the_next_look_does_not_shrink_in_a_sleep(self) -> None:
+        """The interval is one of awake time."""
+        self.clock.advance(0.4)
+        self.clock.suspend(3600.0)
+        self.assertAlmostEqual(self.observer.next_look_in(), 0.6, msg="still to wait")
+
+    def test_a_stall_of_the_awake_machine_is_still_a_loss(self) -> None:
+        """Time that passed awake counts, also after a sleep."""
+        self.clock.suspend(3600.0)
+        self.clock.advance(SETTINGS.process_max_age_s + 0.1)
+        self.assertIsNotNone(self.observer.lost(), "too old")
 
 
 if __name__ == "__main__":

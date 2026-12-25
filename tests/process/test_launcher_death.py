@@ -217,10 +217,10 @@ class LauncherDeathTests(LauncherCase):
         self.assertFalse(self.pids.exists(), msg="no worker ran")
 
     def test_a_worker_is_swept_when_its_identity_cannot_be_stored(self) -> None:
-        """The first error reaches the caller, and the run's processes are ended."""
+        """The loss is named, and the run's processes are ended."""
         self.started = RefusingIdentities(self.pids)
-        with self.assertRaisesRegex(RuntimeError, "cannot be stored", msg="the first error"):
-            self.execute(self.worker())
+        outcome = self.execute(self.worker())
+        self.assertIn("cannot be stored", outcome.observation_lost or "", msg="the loss")
         self.assertEqual(self.running(), [], msg="the worker and its child are gone")
 
     def test_a_sweep_that_could_not_look_does_not_say_that_nothing_was_started(self) -> None:
@@ -233,15 +233,15 @@ class LauncherDeathTests(LauncherCase):
         self.assertIn("launcher", outcome.observation_lost or "", msg="and the loss is named")
 
     def test_an_uncertain_sweep_of_a_failed_run_is_noted(self) -> None:
-        """Nobody is named, so the note says that nothing was shown."""
+        """Nobody is named, so the run is held back."""
         self.table = BlindTable()
         self.started = RefusingIdentities(self.pids)
-        with self.assertRaisesRegex(RuntimeError, "cannot be stored", msg="the first error"):
-            self.execute(self.worker())
-        self.assertIn("could not be shown empty", self.notes(), msg="the doubt is written")
+        outcome = self.execute(self.worker())
+        self.assertIn("cannot be stored", outcome.observation_lost or "", msg="the loss")
+        self.assertTrue(outcome.cleanup_uncertain, msg="nothing was shown empty")
 
     def test_a_fault_while_ending_does_not_replace_the_first_error(self) -> None:
-        """The first error reaches the caller; the second is noted."""
+        """The first fault is the reason; the second is told after it."""
         self.started = RefusingIdentities(self.pids)
         stop = DiskWatch.stop
 
@@ -250,11 +250,10 @@ class LauncherDeathTests(LauncherCase):
             message = "the walk would not stop"
             raise OSError(message)
 
-        with (
-            mock.patch.object(DiskWatch, "stop", stop_then_fail),
-            self.assertRaisesRegex(RuntimeError, "cannot be stored", msg="the first error"),
-        ):
-            self.execute(self.worker())
+        with mock.patch.object(DiskWatch, "stop", stop_then_fail):
+            outcome = self.execute(self.worker())
+        self.assertIn("cannot be stored", outcome.faults[0], msg="the first fault first")
+        self.assertIn("would not stop", " ".join(outcome.faults[1:]), msg="then the second")
         self.assertIn("would not stop", self.notes(), msg="the second fault is written")
         self.assertEqual(self.running(), [], msg="the worker and its child are gone")
 

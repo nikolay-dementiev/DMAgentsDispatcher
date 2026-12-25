@@ -1,13 +1,12 @@
 """Tests of describing an output by size, hash and head without holding all of it."""
 
 import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
-from unittest import mock
 
-from agents_dispatcher.adapters.system.log_excerpt import digest_file, digest_of, result_of_output
+from agents_dispatcher.adapters.system.log_excerpt import digest_of, digest_stream, result_of_output
 from agents_dispatcher.application.ports import DIGEST_HEAD_BYTES
 
 CHUNK = 4096
@@ -25,25 +24,14 @@ class OutputDigestTests(unittest.TestCase):
     def test_a_file_larger_than_the_chunk_is_described_whole_but_read_in_chunks(self) -> None:
         """The size and hash are those of everything; no single read is larger than the chunk."""
         data = bytes(range(256)) * 2000  # 512000 bytes, many chunks
-        path = self.folder / "out"
-        path.write_bytes(data)
         reads: list[int] = []
-        real_open = Path.open
 
-        def counting_open(self_path: Path, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
-            handle = real_open(self_path, *args, **kwargs)
-            real_read = handle.read
+        class Counting(io.BytesIO):
+            def read(self, size: int | None = -1) -> bytes:
+                reads.append(-1 if size is None else size)
+                return super().read(size)
 
-            def read(size: int = -1) -> bytes:
-                reads.append(size)
-                data: bytes = real_read(size)
-                return data
-
-            handle.read = read
-            return handle
-
-        with mock.patch.object(Path, "open", counting_open):
-            digest = digest_file(path, CHUNK)
+        digest = digest_stream(Counting(data), CHUNK)
         self.assertEqual(digest.size, len(data), msg="the size of the whole file")
         self.assertEqual(digest.sha256, hashlib.sha256(data).hexdigest(), msg="the whole hash")
         self.assertEqual(digest.head, data[:DIGEST_HEAD_BYTES], msg="only the head is kept")
@@ -54,7 +42,8 @@ class OutputDigestTests(unittest.TestCase):
         data = b"hello " * 50000
         path = self.folder / "out"
         path.write_bytes(data)
-        self.assertEqual(digest_of(data), digest_file(path, 1000), msg="the same description")
+        with path.open("rb") as handle:
+            self.assertEqual(digest_of(data), digest_stream(handle, 1000), msg="the same")
 
     def test_an_output_that_could_not_be_read_claims_no_size_hash_or_excerpt(self) -> None:
         """A missing reading is not an empty output."""

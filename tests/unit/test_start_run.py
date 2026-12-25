@@ -100,6 +100,7 @@ class Rig:
 def make_rig(  # noqa: PLR0913 - one knob per thing a test scripts
     *,
     claim_at_sleep: int | None = None,
+    suspend_at_sleep: int | None = None,
     fault_at_sleep: int | None = None,
     interrupt_at_sleep: int | None = None,
     startup_s: float = STARTUP_S,
@@ -115,6 +116,8 @@ def make_rig(  # noqa: PLR0913 - one knob per thing a test scripts
     storage = SpyStorage(journal)
 
     def on_sleep(call: int) -> None:
+        if suspend_at_sleep == call:
+            clock.suspend(3600.0)
         if claim_at_sleep == call:
             book.claim_run(RUN_ID)
         if interrupt_at_sleep == call:
@@ -132,7 +135,7 @@ def make_rig(  # noqa: PLR0913 - one knob per thing a test scripts
         store=book,
         sweeper=SpySweeper(journal),
         launcher=launcher,
-        clock=clock,
+        awake=clock,
         sleeper=sleeper,
         renderer=JsonReportRenderer(),
         default_limits=DEFAULTS,
@@ -545,6 +548,13 @@ class LaunchLostTests(_AfterTheAccept):
         self.assertEqual(rig.sleeper.calls, [], msg="no wait")
         self.assertIn("work log", str(failure), msg="the cause names the log")
         self.assertEqual(rig.book.reasons[RUN_ID], TerminalReason.LAUNCH_LOST, msg="closed")
+
+    def test_a_sleep_of_the_machine_does_not_use_up_the_bound(self) -> None:
+        """The supervisor slept too: it gets its time after the machine wakes."""
+        rig = make_rig(suspend_at_sleep=1, claim_at_sleep=3)
+        summary = rig.start.start(SPEC)
+        assert isinstance(summary, RunSummary)  # noqa: S101 - narrows the outcome for the checker
+        self.assertEqual(summary.state, RunState.STARTING, msg="not lost")
 
     def test_a_supervisor_that_claims_at_the_last_moment_wins(self) -> None:
         """If the close finds the run already claimed, the run started after all."""

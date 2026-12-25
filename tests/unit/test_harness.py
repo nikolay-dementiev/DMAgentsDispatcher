@@ -12,6 +12,7 @@ from tests.support.fake_executable import (
     SourceRef,
     unsourced_fake_executables,
 )
+from tests.support.folder_modes import set_folder_mode
 from tests.support.home import TemporaryHome
 
 TESTS_ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +72,14 @@ class FakeClockTests(unittest.TestCase):
         clock.advance(2.5)
         clock.advance(0.5)
         self.assertEqual(clock.now(), 3.0, msg="advances accumulate")
+
+    def test_a_sleep_of_the_machine_moves_only_the_suspend_inclusive_time(self) -> None:
+        """What the awake time does not see."""
+        clock = FakeClock()
+        clock.advance(2.0)
+        clock.suspend(100.0)
+        self.assertEqual(clock.now(), 102.0, msg="the sleep counts here")
+        self.assertEqual(clock.awake_s(), 2.0, msg="and not here")
 
     def test_advance_rejects_going_backwards(self) -> None:
         """A negative step is a test bug and fails loudly."""
@@ -168,6 +177,15 @@ class FakeExecutableTests(unittest.TestCase):
         """The helper is the one place allowed to set the executable bit."""
         sources = {"tests/support/fake_executable.py": "path.chmod(0o755)\n"}
         self.assertEqual(unsourced_fake_executables(sources), [], msg="helper is exempt")
+
+    def test_the_folder_helper_refuses_a_file(self) -> None:
+        """Its exemption is safe only because it cannot make a file executable."""
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "script"
+            script.write_text("x", encoding="utf-8")
+            with self.assertRaises(NotADirectoryError, msg="a file is refused"):
+                set_folder_mode(script, 0o700)
+            self.assertEqual(script.stat().st_mode & 0o111, 0, msg="not executable")
 
     def test_every_fake_in_the_repository_names_a_source(self) -> None:
         """No test in the repository builds an unsourced fake."""

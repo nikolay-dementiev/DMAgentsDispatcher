@@ -20,7 +20,7 @@ def report_text(report: RunReport) -> str:
 
 
 STATE_TERMINAL = RunState.TERMINAL.name
-OPEN_NOTES = ("CLEANUP_UNCERTAIN", "result not sealed")
+OPEN_NOTES = ("CLEANUP_UNCERTAIN", "result not sealed", "the run folder is kept")
 
 
 class JsonReportAmender:

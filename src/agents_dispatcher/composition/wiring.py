@@ -45,7 +45,10 @@ from agents_dispatcher.adapters.system.settings_loader import (
     user_settings_path,
 )
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
-from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
+from agents_dispatcher.adapters.system.system_clock import (
+    MonotonicAwakeClock,
+    SuspendInclusiveClock,
+)
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.adapters.system.tool_lookup import resolve_tool
 from agents_dispatcher.adapters.system.uuid_ids import UuidRunIds
@@ -139,6 +142,7 @@ def build_run_task(  # noqa: PLR0913 - the composition root wires exactly these 
             ),
             table=table,
             clock=clock,
+            awake=MonotonicAwakeClock(),
             census=LibprocCensus(table),
             signaller=OsSignaller(table),
             sleeper=SystemSleeper(),
@@ -341,6 +345,7 @@ def _inspector(  # noqa: PLR0913, PLR0917 - the composition root wires exactly t
         ),
         table=table,
         clock=SuspendInclusiveClock(),
+        awake=MonotonicAwakeClock(),
         census=LibprocCensus(table),
         signaller=OsSignaller(table),
         sleeper=SystemSleeper(),

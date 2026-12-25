@@ -52,7 +52,7 @@ class DiskWatchTests(unittest.TestCase):
         """Create the walk, the clock and a started watch; stop everything afterwards."""
         super().setUp()
         self.walk = GatedWalk()
-        self.clock = FakeClock()
+        self.clock = FakeClock.slept()
         self.watch = DiskWatch(self.walk, self.clock, SETTINGS, ROOTS)
         self.addCleanup(self.watch.stop)
         self.addCleanup(self.release_walk)
@@ -90,6 +90,27 @@ class DiskWatchTests(unittest.TestCase):
         self.walk.allow_one_and_wait()
         self.clock.advance(7.0)
         self.assertIsNotNone(self.watch.reading().lost, "the last walk is too old")
+
+    def test_a_sleep_of_the_machine_between_two_walks_does_not_age_the_result(self) -> None:
+        """While the machine sleeps the run does nothing, so the result stays as fresh."""
+        self.walk.allow_one_and_wait()
+        self.clock.suspend(3600.0)
+        self.assertIsNone(self.watch.reading().lost, "nothing lost by sleeping")
+
+    def test_a_sleep_of_the_machine_during_a_walk_does_not_age_it(self) -> None:
+        """The walk that has not ended yet is not older for the sleep."""
+        self.clock.suspend(3600.0)
+        self.assertIsNone(self.watch.reading().lost, "while it runs")
+        self.walk.allow_one_and_wait()
+        self.assertIsNone(self.watch.reading().lost, "and once it has ended")
+
+    def test_walks_that_keep_ending_never_age_however_long_the_run(self) -> None:
+        """Each result counts from its own end, not from the start of the watch."""
+        for _ in range(4):
+            self.clock.advance(4.0)
+            self.walk.allow_one_and_wait()
+            self.walk.allow_one_and_wait()  # the first of the two is recorded by now
+            self.assertIsNone(self.watch.reading().lost, "fresh")
 
     def test_a_walk_that_fails_is_a_loss_at_once(self) -> None:
         """An error is not waited out: what cannot be measured is reported."""

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HELPER_PATH = "tests/support/fake_executable.py"
+# Sets a mode on a folder only and refuses anything else, so it cannot make a fake.
+FOLDER_HELPER_PATH = "tests/support/folder_modes.py"
 SOURCE_KINDS = ("captured_output", "spec_excerpt")
 _VERSION = re.compile(r"\d+(\.\d+)+([-+.][0-9A-Za-z.]+)?")
 _EXECUTABLE_BITS = 0o111
@@ -68,7 +70,7 @@ def unsourced_fake_executables(sources: Mapping[str, str]) -> list[str]:
     """
     findings = []
     for path, text in sorted(sources.items()):
-        if path == HELPER_PATH:
+        if path in (HELPER_PATH, FOLDER_HELPER_PATH):
             continue
         try:
             tree = ast.parse(text)

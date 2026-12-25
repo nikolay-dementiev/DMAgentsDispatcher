@@ -203,6 +203,17 @@ class ReadmeTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text, msg=phrase)
 
+    def test_how_a_run_ends_when_the_dispatcher_itself_fails_is_documented(self) -> None:
+        """The true reason, the undelivered result and the folder that stays."""
+        text = " ".join(self.text.split())
+        for phrase in (
+            "or whose watch failed",
+            "keeps the reason the watch had already seen",
+            "could not be committed to its branch",
+            "the run folder is kept",
+        ):
+            self.assertIn(phrase, text, msg=phrase)
+
     def test_the_quarantine_and_its_command_are_documented(self) -> None:
         """The state, the problem code, the command, the release and what the release proves."""
         for phrase in (

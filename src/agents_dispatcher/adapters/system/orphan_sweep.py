@@ -18,6 +18,7 @@ from typing import Protocol
 
 from agents_dispatcher.adapters.system.json_report import report_text
 from agents_dispatcher.adapters.system.protection import never_signalled
+from agents_dispatcher.adapters.system.run_folders import run_folders
 from agents_dispatcher.adapters.system.run_group import (
     SYSTEM_GROUP_MAX,
     group_is_ours,
@@ -247,6 +248,7 @@ class OrphanSweeper:
             *read_notes,
             *self._log_held(run, held),
             *(self._log_failed(run, DecisionLogError(fault)) for fault in result.log_faults),
+            *self._kept_folder(run),
         )
         survivors = tuple(
             f"pid {pid}"
@@ -344,6 +346,11 @@ class OrphanSweeper:
             return (self._log_failed(run, error),)
         return ()
 
+    def _kept_folder(self, run: StoredRun) -> tuple[str, ...]:
+        """Name the run's sandbox when it is still there: nothing was sealed from it."""
+        sandbox = Path(self._run_area) / run.run_id.sandbox_name
+        return (f"the run folder is kept: {sandbox}",) if sandbox.is_dir() else ()
+
     def _facts(self, run: StoredRun, bound: float) -> RunFacts:
         """Collect what is known about a dead run: no ledger survives, so only what is stored."""
         marker = run.run_id.value
@@ -355,7 +362,7 @@ class OrphanSweeper:
             # whatever the stored leader start time says.
             shim=ProcessKey(group, max(run.pg_start_time or 0.0, run.started_at)),
             group=group,
-            roots=(str(sandbox.resolve()), str((sandbox / "worktree").resolve())),
+            roots=run_folders(sandbox),
             remembered=frozenset(),
             protected_pids=never_signalled(self._table),
             protected_keys=self._protected(marker),

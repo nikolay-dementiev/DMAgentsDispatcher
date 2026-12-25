@@ -14,12 +14,12 @@ Every command answers `-h` and `--help` with its arguments, its output, its exit
 | 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
 | 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
 | 3 | pending: `wait` timed out or was interrupted, `report` of an unfinished run, or a run that is QUARANTINED (`wait`, `agentsd run` and `quarantine resolve` return at once with it) |
-| 10 | the worker failed |
+| 10 | the worker failed, or the run could not be completed (the report says why) |
 | 13 | stopped |
-| 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
+| 14 | orphaned (the supervisor died or could not store the end; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
-| 18 | the work log could not be written and the run was stopped |
+| 18 | the work log could not be written: the run was stopped, or its result not published |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 21 | unknown run id |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
@@ -142,12 +142,12 @@ Exit codes:
 | 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
 | 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
 | 3 | pending: `wait` timed out or was interrupted, `report` of an unfinished run, or a run that is QUARANTINED (`wait`, `agentsd run` and `quarantine resolve` return at once with it) |
-| 10 | the worker failed |
+| 10 | the worker failed, or the run could not be completed (the report says why) |
 | 13 | stopped |
-| 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
+| 14 | orphaned (the supervisor died or could not store the end; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
-| 18 | the work log could not be written and the run was stopped |
+| 18 | the work log could not be written: the run was stopped, or its result not published |
 | 20 | the submission was rejected: no provider of the chain could take the task |
 | 24 | a write task type that `security.allow_write_tasks` does not list |
 | 25 | the report is unavailable |
@@ -420,12 +420,12 @@ Exit codes:
 | 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
 | 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
 | 3 | pending: `wait` timed out or was interrupted, `report` of an unfinished run, or a run that is QUARANTINED (`wait`, `agentsd run` and `quarantine resolve` return at once with it) |
-| 10 | the worker failed |
+| 10 | the worker failed, or the run could not be completed (the report says why) |
 | 13 | stopped |
-| 14 | orphaned (the supervisor died; `wait` closes the run and stops its worker) |
+| 14 | orphaned (the supervisor died or could not store the end; `wait` closes the run and stops its worker) |
 | 16 | a resource limit was hit |
 | 17 | the worker never started |
-| 18 | the work log could not be written and the run was stopped |
+| 18 | the work log could not be written: the run was stopped, or its result not published |
 | 21 | unknown run id |
 
 Example:

@@ -8,7 +8,9 @@ import uuid
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+from agents_dispatcher.adapters.system import launcher_shim
 from agents_dispatcher.adapters.system.process_ledger import WorkLogProcessLedger
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.seatbelt_confinement import SeatbeltConfinement
@@ -16,8 +18,10 @@ from agents_dispatcher.adapters.system.seatbelt_profile import CLAUDE_CODE, Prov
 from agents_dispatcher.adapters.system.subprocess_starter import SubprocessStarter
 from agents_dispatcher.adapters.system.work_log import LogIdentity, WorkLog
 from agents_dispatcher.application.errors import WorkLogError
+from tests.process.test_launcher_shim_stop import PS_SOURCE
 from tests.process.test_seatbelt_confinement import ConfinementCase
 from tests.support.confinement_kit import real_confinement
+from tests.support.fake_executable import FakeExecutable
 from tests.support.start_times import start_time_of
 
 NOW = 1796205005.25
@@ -119,8 +123,23 @@ class ConfinementRecordsTests(ConfinementCase):
         self.assertEqual(actions[-1], "process.end", msg="the shim end closes its records")
 
     def test_every_look_of_a_longer_stop_is_recorded_before_the_end_of_the_shim(self) -> None:
-        """A process that ignores TERM makes the shim look again and again; no look is lost."""
+        """A process that ignores TERM makes the shim look again and again; no look is lost.
+
+        The `ps` of this test answers at once and names a member of the group, so the number of
+        looks does not depend on how fast the real one is on a loaded machine.
+        """
         self.term_grace_s = 3.0
+        fake = FakeExecutable("ps", 'echo "1 $PPID"\n', PS_SOURCE)  # the shim leads its group
+        fake_ps = fake.write_to(self.outside)
+        source = Path(launcher_shim.__file__).read_text(encoding="utf-8")
+        self.assertIn('PS = "/bin/ps"', source, msg="the line to replace is in the shim")
+        shim_copy = self.outside / "shim.py"
+        shim_copy.write_text(
+            source.replace('PS = "/bin/ps"', f"PS = {str(fake_ps)!r}"), encoding="utf-8"
+        )
+        patched = mock.patch.object(launcher_shim, "__file__", str(shim_copy))
+        patched.start()
+        self.addCleanup(patched.stop)
         self.execute(
             """
             import subprocess, sys

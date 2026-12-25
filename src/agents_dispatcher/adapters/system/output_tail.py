@@ -5,8 +5,15 @@ the final drain reads what is left. A character cut between two reads is held un
 """
 
 import codecs
+import errno
+import os
 from collections.abc import Callable
 from pathlib import Path
+
+from agents_dispatcher.adapters.system.sandbox_files import open_in_sandbox
+
+# A link (two ways) or something that is no regular file: the next look would find the same.
+REFUSALS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EINVAL, errno.EOPNOTSUPP})
 
 
 class OutputTail:
@@ -18,6 +25,7 @@ class OutputTail:
         self._sink = sink
         self._chunk_bytes = chunk_bytes
         self._offset = 0
+        self._refused = False
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def pump(self) -> None:
@@ -35,14 +43,18 @@ class OutputTail:
 
     def _deliver(self, limit: int) -> bool:
         """Read up to `limit` new bytes and give them to the sink; return whether any came."""
-        if self._sink is None:
+        if self._sink is None or self._refused:
             return False
         try:
-            with self._path.open("rb") as handle:
+            with os.fdopen(open_in_sandbox(self._path, os.O_RDONLY), "rb") as handle:
                 handle.seek(self._offset)
                 data = handle.read(limit)
         except FileNotFoundError:
             return False  # the worker has not written yet
+        except OSError as error:
+            # What was put in the file's place stays there: told once, not at every look.
+            self._refused = error.errno in REFUSALS
+            raise
         if not data:
             return False
         self._offset += len(data)

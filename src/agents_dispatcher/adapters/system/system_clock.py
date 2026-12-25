@@ -1,4 +1,4 @@
-"""The production clock."""
+"""The production clocks."""
 
 import time
 
@@ -14,3 +14,11 @@ class SuspendInclusiveClock:
     def now(self) -> float:
         """Return seconds on a suspend-inclusive monotonic scale."""
         return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+class MonotonicAwakeClock:
+    """`time.monotonic()`: on macOS it does not count while the machine sleeps."""
+
+    def awake_s(self) -> float:
+        """Return seconds of awake time on a monotonic scale."""
+        return time.monotonic()

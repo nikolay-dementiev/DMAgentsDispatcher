@@ -7,12 +7,12 @@ by `GitCli` on every call.
 
 import os
 import re
-import shutil
 import stat
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.git_cli import GitCli
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
+from agents_dispatcher.adapters.system.tree_removal import remove_tree
 from agents_dispatcher.application.errors import WorkspaceError, WorkspaceNotGitError
 from agents_dispatcher.application.ports import PreparedWorkspace, ProcessStarter, SealedResult
 from agents_dispatcher.domain.run import RunId
@@ -39,6 +39,7 @@ class GitWorkspace:
     def __init__(self, run_area: str, starter: ProcessStarter) -> None:
         """Keep the run area (created on first use) and the Git wrapper over the starter."""
         self._run_area = run_area
+        self._starter = starter
         self._git = GitCli(starter)
         self._repos: dict[str, str] = {}
         self._gitdirs: dict[str, str] = {}
@@ -62,17 +63,15 @@ class GitWorkspace:
         sandbox.mkdir(mode=SANDBOX_MODE)
         try:
             self._git.run(top, "worktree", "add", "--detach", str(worktree), base)
-        except WorkspaceError:
-            shutil.rmtree(sandbox)
+            # Read now, before the worker ran: the worker can rewrite `worktree/.git` later, so
+            # every later call names this directory explicitly instead of trusting the file.
+            found = self._git.run(str(worktree), "rev-parse", "--path-format=absolute", "--git-dir")
+            gitdir = found.stdout.decode("utf-8").strip()
+        except BaseException as error:  # undone on every way out, then raised as it was
+            self._undo_prepare(top, sandbox, error)
             raise
         self._repos[str(sandbox)] = top
-        # Read now, before the worker ran: the worker can rewrite `worktree/.git` later, so every
-        # later call names this directory explicitly instead of trusting the file.
-        self._gitdirs[str(sandbox)] = (
-            self._git.run(str(worktree), "rev-parse", "--path-format=absolute", "--git-dir")
-            .stdout.decode("utf-8")
-            .strip()
-        )
+        self._gitdirs[str(sandbox)] = gitdir
         return PreparedWorkspace(
             base_commit=base,
             run_id=run_id,
@@ -81,6 +80,15 @@ class GitWorkspace:
             branch_name=run_id.branch_name,
             notes=tuple(notes),
         )
+
+    def _undo_prepare(self, top: str, sandbox: Path, first: BaseException) -> None:
+        """Remove what `prepare` made; what cannot be removed is added to the first error."""
+        try:
+            self._remove_own(top, sandbox)
+        except Exception as error:  # noqa: BLE001 - the first error is the one raised
+            first.add_note(
+                f"the folder or worktree record of {sandbox} could not be removed: {error}"
+            )
 
     def adopt(self, repo: str, run_id: RunId, base_commit: str) -> PreparedWorkspace:
         """Take over a workspace that another instance prepared, trusting only the repository.
@@ -136,6 +144,8 @@ class GitWorkspace:
         runs. The branch is created with expected absence, so a second seal fails.
         """
         top = self._repository_for(prepared)
+        for folder in (prepared.sandbox_dir, prepared.worktree_dir):
+            _require_own_folder(Path(folder))  # whoever prepared it, the worker ran beside it
         index_file = Path(prepared.sandbox_dir) / "seal.index"
         index_file.unlink(missing_ok=True)
         env = {"GIT_INDEX_FILE": str(index_file), **SDK_IDENTITY}
@@ -186,9 +196,40 @@ class GitWorkspace:
             raise _unprepared(prepared)
         del self._repos[prepared.sandbox_dir]
         self._gitdirs.pop(prepared.sandbox_dir, None)
-        if Path(prepared.sandbox_dir).exists():
-            shutil.rmtree(prepared.sandbox_dir)
-        self._git.run(repository, "worktree", "prune")
+        self._remove_own(repository, Path(prepared.sandbox_dir))
+
+    def forget(self, repo: str, run_id: RunId) -> None:
+        """Remove the worktree record of a run whose sandbox is already gone."""
+        if not Path(repo).is_dir():
+            return  # no repository to ask: gone for good, or on a disk that is not there now
+        try:
+            top = self._repository_root(repo)
+        except WorkspaceNotGitError as error:
+            message = f"the worktree record of the run could not be looked for: {error}"
+            raise WorkspaceError(message) from error
+        self._remove_own(top, Path(self._run_area) / run_id.sandbox_name)
+
+    def _remove_own(self, top: str, sandbox: Path) -> None:
+        """Remove the run's folder and then the record of its worktree; nothing of anybody else.
+
+        Never `worktree prune`: that drops the record of every worktree whose folder is away.
+        The worker may write in its sandbox, so a link left there is never followed, and Git is
+        asked to remove a record only when nothing of the run is left on disk: given a path that
+        leads elsewhere, it would delete what is there.
+        """
+        if sandbox.is_symlink():
+            message = f"{sandbox} is a link, not the sandbox of a run; nothing was removed"
+            raise WorkspaceError(message)
+        if sandbox.exists():
+            remove_tree(sandbox, self._starter)
+        common = (
+            self._git.run(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            .stdout.decode("utf-8")
+            .strip()
+        )
+        worktree = sandbox.parent.resolve() / sandbox.name / "worktree"
+        if _registered_gitdir(Path(common), worktree) is not None:
+            self._git.run(top, "worktree", "remove", "--force", str(worktree))
 
     def _repository_root(self, repo: str) -> str:
         """Return the top-level directory of the repository containing `repo`."""
@@ -282,7 +323,9 @@ class GitWorkspace:
             if "\n" in path or "\r" in path:
                 message = f"path {path!r} contains a line break and cannot be sealed"
                 raise WorkspaceError(message)
-        listing = "".join(f"{path}\n" for path in paths).encode("utf-8", errors="surrogateescape")
+        # Git reads a line that opens with a quote as a quoted path, which may lead anywhere.
+        lines = "".join(f"./{path}\n" for path in paths)
+        listing = lines.encode("utf-8", errors="surrogateescape")
         result = self._git.run(
             prepared.worktree_dir,
             *self._explicit_dirs(prepared),
@@ -326,7 +369,8 @@ def _registered_gitdir(common: Path, worktree: Path) -> Path | None:
     wanted = worktree.resolve() / ".git"
     for admin in sorted((common / "worktrees").glob("*")):
         try:
-            recorded = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+            # a repository may record the path relative to the record itself
+            recorded = admin / (admin / "gitdir").read_text(encoding="utf-8").strip()
         except OSError:
             continue  # a half-made or half-removed record names no worktree
         if recorded.resolve() == wanted:
