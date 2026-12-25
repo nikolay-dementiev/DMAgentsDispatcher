@@ -9,6 +9,14 @@ class FakeClock:
         self._now = start
         self._asleep = 0.0
 
+    @classmethod
+    def slept(cls) -> "FakeClock":
+        """Return a clock of a machine that has run and slept: its two times differ."""
+        clock = cls()
+        clock.advance(1000.0)
+        clock.suspend(130_000.0)
+        return clock
+
     def now(self) -> float:
         """Return the current time in seconds; reading never moves it."""
         return self._now

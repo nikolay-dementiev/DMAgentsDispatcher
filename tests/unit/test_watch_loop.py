@@ -136,7 +136,7 @@ class WatchLoopTests(unittest.TestCase):
         (root / "tree").mkdir()
         (root / "logs").mkdir()
         (root / "logs" / "stdout.txt").touch()  # the shim would have opened it
-        clock = FakeClock()
+        clock = FakeClock.slept()
         shim = QuietShim(clock)
         shim.sleep_at = sleep_at
         shim.stall_s = stall_s
