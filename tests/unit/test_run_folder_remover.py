@@ -1,5 +1,6 @@
 """Removing from disk: the run's own folder and record, its lock, and the inspector's scratch."""
 
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +79,25 @@ class FolderTests(RemoverCase):
     def remover_is_free(self) -> bool:
         """Say whether nobody holds the run."""
         return not self.owners.owner_alive(RUN_ID)
+
+
+class LeftoverTests(RemoverCase):
+    """The folder went and the record stayed."""
+
+    def test_the_record_and_the_lock_of_a_folder_that_is_gone_go(self) -> None:
+        """Also when the removal before stopped between the two."""
+        shutil.rmtree(self.sandbox)
+        self.assertEqual(self.records(), 2, msg="the record stayed")
+        self.assertTrue(self.remover().remove_folder(RUN_ID), msg="done")
+        self.assertEqual(self.records(), 1, msg="theirs only")
+        self.assertFalse(self.lock.exists(), msg="lock")
+
+    def test_a_run_area_that_cannot_be_searched_is_not_reported_as_removed(self) -> None:
+        """Not seeing the folder is not the folder being gone."""
+        self.run_area.chmod(0o600)
+        self.addCleanup(self.run_area.chmod, 0o700)
+        with self.assertRaises((WorkspaceError, OSError), msg="said"):
+            self.remover().remove_folder(RUN_ID)
 
 
 class ScratchTests(RemoverCase):

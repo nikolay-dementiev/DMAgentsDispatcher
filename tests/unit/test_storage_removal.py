@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 
-from agents_dispatcher.application.errors import WorkspaceError
+from agents_dispatcher.application.errors import WorkLogError, WorkspaceError
 from agents_dispatcher.application.storage_removal import ApplyStorage
 from agents_dispatcher.application.storage_report import (
     FoundFile,
@@ -15,7 +15,7 @@ from agents_dispatcher.application.storage_report import (
 )
 from agents_dispatcher.domain.retention import RunFacts, Sighting
 from agents_dispatcher.domain.run import RunId, RunState
-from tests.unit.test_storage_report import DAY, END, FOUND, POLICY, SEEN, inventory
+from tests.unit.test_storage_report import DAY, END, FACTS, FOUND, POLICY, SEEN, inventory
 
 OTHER = RunId("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
 LATER = END + 10 * DAY
@@ -47,12 +47,12 @@ class Remover:
         self.scratch: list[str] = []
         self.held: set[RunId] = set()
         self.broken: set[RunId] = set()
+        self.error: Exception = WorkspaceError("the folder could not be removed")
 
     def remove_folder(self, run_id: RunId) -> bool:
         """Remove unless the test says it is held or broken."""
         if run_id in self.broken:
-            message = "the folder could not be removed"
-            raise WorkspaceError(message)
+            raise self.error
         if run_id in self.held:
             return False
         self.folders.append(run_id)
@@ -206,6 +206,9 @@ class ShortenedTests(unittest.TestCase):
             (ages.rescue_s, short.log_s), (30 * DAY, 90 * DAY), msg="only copy and logs"
         )
         self.assertEqual(shortened(POLICY, 400 * DAY), POLICY, msg="never longer")
+        old = FoundFile("/state/runs/inspect/inspect-a", 5, LATER - DAY)
+        report = build_report(inventory(runs=(), scratch=(old,)), shortened(POLICY, 1.0), LATER)
+        self.assertFalse(report.items[0].gc_removes, msg="a login check may be using it")
 
 
 class FailureTests(ApplyCase):
@@ -222,6 +225,60 @@ class FailureTests(ApplyCase):
         self.assertEqual({item.run_id for item in broken}, {FOUND.run_id}, msg="named")
         self.assertIn("could not be removed", broken[0].error or "", msg="with the reason")
         self.assertEqual(report.totals.removed_bytes, 1000, msg="only what went")
+
+
+class LeftoverTests(ApplyCase):
+    """A folder that is gone while its lock stayed: the worktree record may have stayed too."""
+
+    GONE = replace(
+        FOUND,
+        facts=replace(FACTS, folder_present=False),
+        folder=None,
+        folder_bytes=0,
+        diagnostics_bytes=None,
+        leftovers=True,
+    )
+
+    def test_they_are_listed_and_removed(self) -> None:
+        """So a removal that stopped half way is finished by the next one."""
+        self.disk = Disk(inventory(runs=(self.GONE,)))
+        report = self.apply()
+        self.assertEqual(self.remover.folders, [FOUND.run_id], msg="asked")
+        self.assertEqual(
+            outcomes(report)[-1], ("leftovers", "removed", "expired"), msg="said and done"
+        )
+
+    def test_of_a_young_or_held_run_they_are_not_listed(self) -> None:
+        """Nothing to tell about them yet."""
+        for facts in ({"state": RunState.RUNNING}, {"finished_at": LATER - DAY}):
+            with self.subTest(facts=facts):
+                run = with_facts(self.GONE, **facts)
+                report = build_report(inventory(runs=(run,)), POLICY, LATER)
+                self.assertNotIn("leftovers", [i.kind for i in report.items], msg="quiet")
+
+
+class WorkLogTests(ApplyCase):
+    """The work log takes the record of each Git call."""
+
+    def test_a_log_that_cannot_be_written_fails_the_item_and_keeps_the_report(self) -> None:
+        """What was removed before is still told."""
+        second = replace(FOUND, run_id=OTHER)
+        self.disk = Disk(inventory(runs=(FOUND, second)))
+        self.remover.error = WorkLogError("the log is full")
+        self.remover.broken.add(OTHER)
+        report = self.apply()
+        self.assertEqual(self.remover.folders, [FOUND.run_id], msg="the first went")
+        failed = [item for item in report.items if item.outcome == "failed"]
+        self.assertIn("the log is full", failed[0].error or "", msg="the second is named")
+
+    def test_the_notes_of_an_error_reach_the_answer(self) -> None:
+        """They say what could not be unlocked."""
+        error = WorkspaceError("Permission denied")
+        error.add_note("the unlocker did not start")
+        self.remover.error = error
+        self.remover.broken.add(FOUND.run_id)
+        report = self.apply()
+        self.assertIn("unlocker did not start", report.items[-1].error or "", msg="why")
 
 
 class ScratchTests(ApplyCase):

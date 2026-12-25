@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
@@ -137,6 +138,16 @@ class LookAgainTests(InventoryCase):
         shutil.rmtree(found.folder or "")
         again, _ = self.look().take_run(ENDED)
         self.assertIsNone(again.folder if again else "no run", msg="gone")
+
+    def test_a_lock_without_a_folder_is_a_leftover(self) -> None:
+        """A run with its folder is not one, and neither is a run without a lock."""
+        for run_id in (ENDED, LIVE):
+            self.write(f"control/locks/{run_id.value}.lock", "")
+        places = replace(self.places, locks=str(self.root / "control" / "locks"))
+        found = DiskStorageInventory(places, busy_s=2.0).take()
+        leftovers = {run.run_id: run.leftovers for run in found.runs}
+        self.assertEqual(leftovers, {ENDED: False, LIVE: True}, msg="only without a folder")
+        self.assertFalse(any(run.leftovers for run in self.take().runs), msg="without locks")
 
     def test_a_run_without_a_row(self) -> None:
         """Nothing to look at."""
