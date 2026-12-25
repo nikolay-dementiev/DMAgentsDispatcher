@@ -214,7 +214,7 @@ class ViewShapeTests(unittest.TestCase):
 
 
 class StopDispositionTests(unittest.TestCase):
-    """What a stop request means in each run state (KickOff 5, section 3)."""
+    """What a stop request means in each run state."""
 
     def test_the_disposition_follows_the_state(self) -> None:
         """Early states are effective, FINALIZING is too late, TERMINAL stays terminal."""

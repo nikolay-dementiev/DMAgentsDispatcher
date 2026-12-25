@@ -20,7 +20,9 @@ class WaitTests(unittest.TestCase):
         self.store = Path(directory.name) / "state" / "runs.sqlite3"
         self.store.parent.mkdir()
         with sqlite3.connect(self.store) as connection:
-            connection.execute("CREATE TABLE runs (run_id TEXT, state TEXT, supervisor_pid INTEGER)")
+            connection.execute(
+                "CREATE TABLE runs (run_id TEXT, state TEXT, supervisor_pid INTEGER)"
+            )
 
     def record(self, pid: int | None) -> None:
         """Record a run with this supervisor pid."""

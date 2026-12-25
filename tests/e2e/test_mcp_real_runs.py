@@ -87,7 +87,7 @@ class RealServerCase(BackgroundCase):
 
 
 class RealRunTests(RealServerCase):
-    """What the KickOff promises about a run that outlives the call or the connection."""
+    """What is promised about a run that outlives the call or the connection."""
 
     def test_cancelling_a_wait_ends_the_wait_and_the_run_continues_to_its_end(self) -> None:
         """The client gives up waiting; the run does not."""
