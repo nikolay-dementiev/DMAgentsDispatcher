@@ -501,8 +501,14 @@ the run is stopped; the run then ends with exit code 16 and the setting named in
 When a look cannot be completed within its maximum age the run is stopped with the problem
 `RESOURCE_OBSERVATION_LOST`. The same problem ends a run whose launcher process, which starts
 the worker and reports how it ended, is gone before that report: the run's processes are stopped
-and it ends with exit code 10. `watchdog.scan_s` is how often the watch loop wakes; the process
-look has its own interval and runs only when the loop is awake.
+and it ends with exit code 10. `watchdog.scan_s` is the longest the watch loop waits between two
+checks; it also wakes when a look at the process table is due.
+
+A sleep of the machine counts for the time limit and the durations: `watchdog.hard_s`, the
+duration in a report and the timeout of `wait` all run while it sleeps, and a run that slept past
+its limit is ended as overdue as soon as the machine wakes. It does not count for watching: the
+intervals and maximum ages of the looks (`process.observation.*`, `resources.walk.*`) and
+`watchdog.startup_s` are awake time, so a sleep alone ends no run.
 
 Known gaps, stated as residual risk: descendants are found by polling the process table, with
 no kqueue, so a process that starts and ends between two looks is not seen. A process that
