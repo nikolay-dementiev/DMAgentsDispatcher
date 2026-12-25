@@ -7,6 +7,7 @@ them. The run counts as empty after `empty_rounds` consecutive complete looks th
 a look that could not read the whole table proves nothing and resets the count.
 """
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -34,6 +35,7 @@ from agents_dispatcher.domain.process import ProcessKey
 from agents_dispatcher.domain.run import Survivor
 
 ROUND_PAUSE_S = 0.1  # between rounds of one cleanup: the processes were just signalled
+RETRY_S = 0.1  # before a watch looks again after a look that could not read everything
 
 
 class CleanupVerdict(Enum):
@@ -231,11 +233,16 @@ class RunObserver:
         self._clock = clock
         self._settings = settings
         self._facts = facts
-        self._last_look: float | None = None
+        self._next_look: float | None = None
         self._last_paths: float | None = None
         start = clock.now()
         self._complete_look = start
         self._complete_paths = start
+        self._incomplete = False  # whether the last look could not read everything
+        self._owed_paths = False  # a due path look failed: the next look reads them once more
+        self._unread = 0
+        self._took = 0.0
+        self._path_said = ""  # what was wrong with the last look that read paths
         self._weight = 0
         self._descriptors = 0
 
@@ -247,7 +254,7 @@ class RunObserver:
     def memory(self) -> int:
         """Return the footprint in bytes of the tracked tree, looking again when one is due."""
         now = self._clock.now()
-        if self._last_look is None or now - self._last_look >= self._settings.process_interval_s:
+        if self._next_look is None or now >= self._next_look:
             self._look(now)
         return self._weight
 
@@ -260,21 +267,50 @@ class RunObserver:
         ):
             age = now - last
             if age > maximum:
-                return f"no complete {name} look for {age:.1f} s (maximum {maximum:g} s)"
+                said = f"no complete {name} look for {age:.1f} s (maximum {maximum:g} s)"
+                told = self._path_said if name == "path" else ""
+                return f"{said}; {told or self._last_look_said()}"
         return None
 
+    def _last_look_said(self) -> str:
+        """Return what was wrong with the last look: what it could not read, or how long it took."""
+        if not self._incomplete:
+            return f"the last look took {self._took:.1f} s"
+        if not self._unread:
+            return "the process table could not be listed"
+        return f"the last look could not read {self._unread} processes"
+
     def descriptors(self) -> int:
-        """Return the open descriptors summed over the tracked tree, looking again when due."""
-        self.memory()
+        """Return the descriptors summed over the tracked tree in the look `memory` last took."""
         return self._descriptors
+
+    def next_look_in(self) -> float:
+        """Return the seconds until the next look is due; infinity before the first one."""
+        if self._next_look is None:
+            return math.inf  # nothing is owed yet: the first look follows the first report
+        return max(0.0, self._next_look - self._clock.now())
 
     def _look(self, now: float) -> None:
         """Read the table, attribute, remember and weigh."""
-        paths = self._last_paths is None or now - self._last_paths >= self._settings.path_interval_s
-        snapshot = self._census.look(paths=paths, marker_since=self._facts.shim.start_time)
-        self._last_look = now
+        due = self._last_paths is None or now - self._last_paths >= self._settings.path_interval_s
+        paths = due or self._owed_paths
+        snapshot = self._census.look(
+            paths=paths, marker_since=self._facts.shim.start_time, newer_only=True
+        )
+        end = self._clock.now()
+        self._took = end - now
+        self._incomplete = not snapshot.complete
+        self._unread = snapshot.unread
+        # A retry pauses from the end of the look, so a slow one is not followed at once; a
+        # complete look keeps its cadence from the start, which its maximum age is counted from.
+        if snapshot.complete:
+            self._next_look = now + self._settings.process_interval_s
+        else:
+            self._next_look = end + RETRY_S
+        self._owed_paths = due and not snapshot.complete  # once, so cheap looks still get through
         if paths:
             self._last_paths = now
+            self._path_said = self._last_look_said()
         if snapshot.complete:
             self._complete_look = now
             if paths:

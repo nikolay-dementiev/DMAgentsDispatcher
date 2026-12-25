@@ -18,6 +18,17 @@ MIB = 1024 * 1024
 READY = "ready"
 
 
+def system_protection_enabled() -> bool:
+    """Say whether this machine reports System Integrity Protection as on."""
+    done = subprocess.run(
+        ["/usr/bin/csrutil", "status"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return "status: enabled." in done.stdout
+
+
 def spawn_python(code: str, *, env: dict[str, str] | None = None) -> subprocess.Popen[str]:
     """Start a Python child in its own session, wait until it prints READY, and return it."""
     child = subprocess.Popen(  # noqa: S603 - argv array of this interpreter, no shell
@@ -153,6 +164,8 @@ class ProcessTableTests(HardTimeoutCase):
 
     def test_environment_of_a_platform_binary_has_no_marker(self) -> None:
         """SIP-protected Apple binaries show no environment (digest section 1)."""
+        if not system_protection_enabled():
+            self.skipTest("System Integrity Protection is off: the kernel hides no environment")
         sleeper = subprocess.Popen(
             ["/bin/sleep", "60"], env={**os.environ, "AGENTSD_RUN_ID": "hidden"}
         )

@@ -15,6 +15,7 @@ import time
 from agents_dispatcher.domain.run import LimitKind, Limits
 from tests.process.test_seatbelt_confinement import MIB, ConfinementCase, alive
 from tests.support.narrow import present
+from tests.support.whole_file import python_writer
 
 WAIT_S = 5.0
 POLL_S = 0.05
@@ -80,7 +81,7 @@ class HiddenDescendantTests(ConfinementCase):
         pid_file = self.sandbox / "daemon.pid"
         daemon = (
             "import os, pathlib, time; "
-            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(120)"
+            f"{python_writer(repr(str(pid_file)), 'str(os.getpid())')}; time.sleep(120)"
         )
         outcome = self.execute(
             f"""
@@ -117,7 +118,7 @@ class HiddenDescendantTests(ConfinementCase):
         )
         grandchild = (
             "import os, pathlib, time\n"
-            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+            f"{python_writer(repr(str(pid_file)), 'str(os.getpid())')}\n"
             "time.sleep(120)\n"
         )
         middle = f"{launcher}import time\ntime.sleep(1.2)\nhide({grandchild!r})\ntime.sleep(120)\n"

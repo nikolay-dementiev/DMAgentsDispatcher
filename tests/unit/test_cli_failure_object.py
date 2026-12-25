@@ -5,6 +5,7 @@ below are the failures that happen before any service is built; each stderr text
 command wrote before the change, byte for byte.
 """
 
+import argparse
 import io
 import unittest
 from dataclasses import dataclass
@@ -49,11 +50,40 @@ WAIT_USAGE = (
     "                    run_id\n"
 )
 QUARANTINE_USAGE = "usage: agentsd quarantine [-h] resolve ...\n"
-BOGUS_COMMAND = (
-    "argument command: invalid choice: 'bogus' "
-    "(choose from start, run, status, wait, stop, report, list, storage, gc, log, "
-    "quarantine, help, config, mcp)"
-)
+# The commands in help order.
+COMMANDS = [
+    "start",
+    "run",
+    "status",
+    "wait",
+    "stop",
+    "report",
+    "list",
+    "storage",
+    "gc",
+    "log",
+    "quarantine",
+    "help",
+    "config",
+    "mcp",
+]
+
+
+def invalid_choice(value: str, choices: list[str]) -> str:
+    """Return the sentence of the running argparse; its wording differs between patch releases."""
+    parser = argparse.ArgumentParser(exit_on_error=False)
+    commands = parser.add_subparsers(dest="command")
+    for choice in choices:
+        commands.add_parser(choice)
+    try:
+        parser.parse_args([value])
+    except argparse.ArgumentError as error:
+        return str(error)
+    message = f"{value!r} was accepted as a command"
+    raise AssertionError(message)
+
+
+BOGUS_COMMAND = invalid_choice("bogus", COMMANDS)
 BAD_RUN_ID = "argument run_id: run id must be a canonical lowercase UUIDv4, got 'zzz'"
 NO_METADATA = (
     "the package metadata is not installed, so the version is unknown; reinstall the package"

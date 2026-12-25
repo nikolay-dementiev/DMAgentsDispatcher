@@ -252,6 +252,7 @@ class DeadCallerTests(SupervisorCase):
             start_new_session=True,
         )
         self.addCleanup(caller.wait)
+        self.addCleanup(caller.kill)  # runs before the wait
         assert caller.stdout is not None  # noqa: S101 - narrows the type for the checker in a test
         self.addCleanup(caller.stdout.close)
         supervisor_pid = int(caller.stdout.readline())

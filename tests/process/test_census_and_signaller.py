@@ -22,6 +22,30 @@ POLL_S = 0.02
 GONE_PID = 4_194_000
 
 
+class ListingWithAPassingProcess:
+    """A table whose youngest entry is a process of another user that ends before the signal."""
+
+    def __init__(self, table: LibprocProcessTable) -> None:
+        """Wrap the real table."""
+        self._table = table
+
+    def listing(self) -> list[int]:
+        """Return the real list with the passing process at its young end."""
+        return [GONE_PID, *(self._table.listing() or [])]
+
+    def basics(self, pid: int) -> ProcessBasics | Absence:
+        """Answer that the passing process cannot be read, as another user's cannot."""
+        return Absence.DENIED if pid == GONE_PID else self._table.basics(pid)
+
+
+def foreign_pid(table: LibprocProcessTable | ListingWithAPassingProcess) -> int | None:
+    """Return the oldest process of another user but launchd, which lives as long as the machine."""
+    foreign = [
+        pid for pid in (table.listing() or []) if pid > 1 and table.basics(pid) is Absence.DENIED
+    ]
+    return min(foreign, default=None)
+
+
 class RealWorldCase(HardTimeoutCase):
     """A table, a census, a signaller and a private folder for each test."""
 
@@ -148,16 +172,19 @@ class SignallerTests(RealWorldCase):
         """A process that cannot even be read is not signalled."""
         if os.geteuid() == 0:
             self.skipTest("root can read every process")
-        foreign = [
-            pid
-            for pid in (self.table.listing() or [])
-            if pid > 1 and self.table.basics(pid) is Absence.DENIED
-        ]
-        if not foreign:
+        foreign = foreign_pid(self.table)
+        if foreign is None:
             self.skipTest("no process of another user is visible")
-        self.assertIs(
-            self.signaller.kill(ProcessKey(foreign[0], 1.0)), SignalResult.DENIED, "denied"
-        )
+        self.assertIs(self.signaller.kill(ProcessKey(foreign, 1.0)), SignalResult.DENIED, "denied")
+
+    def test_a_young_process_that_is_gone_at_the_signal_is_not_the_one_chosen(self) -> None:
+        """The list comes newest first, and its youngest member may be a passing `ps`."""
+        if os.geteuid() == 0:
+            self.skipTest("root can read every process")
+        chosen = foreign_pid(ListingWithAPassingProcess(self.table))
+        if chosen is None:
+            self.skipTest("no process of another user is visible")
+        self.assertIs(self.signaller.kill(ProcessKey(chosen, 1.0)), SignalResult.DENIED, "denied")
 
     def test_pid_zero_and_one_are_refused_up_front(self) -> None:
         """Pid 0 would signal our own group and pid 1 is launchd, whoever runs the test."""

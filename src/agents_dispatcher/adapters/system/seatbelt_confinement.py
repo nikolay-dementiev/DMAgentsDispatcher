@@ -609,7 +609,8 @@ class SeatbeltConfinement:
         started = self._clock.now()
         stream = shim.stdout
         while True:
-            reported = self._read_reports(stream, worker, meters.logs)
+            wait_s = min(self._config.scan_s, meters.observer.next_look_in())
+            reported = self._read_reports(stream, worker, meters.logs, wait_s)
             if reported is not None:
                 return reported
             self._follow(meters.tail, meters.logs, everything=False)
@@ -619,13 +620,15 @@ class SeatbeltConfinement:
             if should_stop():
                 return _WatchEnd(stopped=True)
 
-    def _read_reports(self, stream: LineStream, worker: _Worker, logs: Path) -> "_WatchEnd | None":
-        """Read what the shim reports for one scan; return the end of the worker when it is there.
+    def _read_reports(
+        self, stream: LineStream, worker: _Worker, logs: Path, wait_s: float
+    ) -> "_WatchEnd | None":
+        """Read what the shim reports within `wait_s`; return the worker's end when it is there.
 
         Every report that is already waiting is read before the caller judges a limit or a stop:
         a worker that has ended is not stopped, and not told as timed out.
         """
-        line = stream.read_line(self._config.scan_s)
+        line = stream.read_line(wait_s)
         while line is not None:
             text = line.strip()
             if not text:
