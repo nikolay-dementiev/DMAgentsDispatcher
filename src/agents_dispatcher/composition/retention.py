@@ -13,8 +13,9 @@ from agents_dispatcher.adapters.system.work_log_maintenance import run_retention
 from agents_dispatcher.adapters.system.work_log_retention import LogExpiry
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.settings import Settings
+from agents_dispatcher.application.storage_report import StoragePolicy
 from agents_dispatcher.composition.account_store import open_account_store
-from agents_dispatcher.domain.retention import FileState, judge_file
+from agents_dispatcher.domain.retention import Ages, FileState, Timeline, judge_file
 
 
 def runs_to_keep(settings: Settings, log: RecordWriter) -> frozenset[str] | None:
@@ -33,6 +34,17 @@ def runs_to_keep(settings: Settings, log: RecordWriter) -> frozenset[str] | None
     return frozenset(unfinished | awaiting)
 
 
+def storage_policy(settings: Settings) -> StoragePolicy:
+    """Return how old each thing must be; the only place that reads the retention times."""
+    ages = Ages(
+        text_s=settings.retention_text_s,
+        diagnostics_s=settings.retention_diagnostics_s,
+        sandbox_s=settings.retention_sandbox_s,
+        rescue_s=settings.retention_rescue_s,
+    )
+    return StoragePolicy(ages, log_s=settings.retention_log_s)
+
+
 def log_expiry(settings: Settings, log: RecordWriter) -> LogExpiry:
     """Return the decision for the log files; without the store no file is old enough."""
 
@@ -40,17 +52,18 @@ def log_expiry(settings: Settings, log: RecordWriter) -> LogExpiry:
         try:
             store = open_account_store(settings)
             first = store.note_logs(states)
-            seen = store.sightings()
+            timeline = Timeline(store.sightings())
         except (RunStoreError, OSError) as error:
             _warn(log, "retention.sightings_unreadable", error)
             return lambda _: False
         now = time.time()
+        log_s = storage_policy(settings).log_s
         return lambda state: (
             judge_file(
                 state.mtime_ns / 1e9,
                 first.get(state.path),
-                settings.retention_log_s,
-                seen,
+                log_s,
+                timeline,
                 now,
             ).removable
         )

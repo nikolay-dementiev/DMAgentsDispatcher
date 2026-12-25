@@ -10,6 +10,7 @@ from agents_dispatcher.domain.retention import (
     DataKind,
     RunFacts,
     Sighting,
+    Timeline,
     Verdict,
     judge,
     judge_file,
@@ -136,8 +137,9 @@ class ReadStorage:
 
 def build_report(found: Inventory, policy: StoragePolicy, now: float) -> StorageReport:
     """Judge everything that was found."""
-    of_runs = [item for run in found.runs for item in _run_items(run, found.seen, policy, now)]
-    logs = [_log_item(file, found.seen, policy, now) for file in found.files]
+    timeline = Timeline(found.seen)
+    of_runs = [item for run in found.runs for item in _run_items(run, timeline, policy, now)]
+    logs = [_log_item(file, timeline, policy, now) for file in found.files]
     stray = [
         ReportItem(None, UNKNOWN, file.path, file.bytes, removable=False, because=Because.UNKNOWN)
         for file in found.unknown
@@ -154,7 +156,7 @@ def build_report(found: Inventory, policy: StoragePolicy, now: float) -> Storage
 
 
 def _run_items(
-    run: FoundRun, seen: tuple[Sighting, ...], policy: StoragePolicy, now: float
+    run: FoundRun, timeline: Timeline, policy: StoragePolicy, now: float
 ) -> Iterable[ReportItem]:
     """Return what of one run is there: its text, its diagnostics and the rest of its folder."""
     sizes: list[tuple[DataKind, int, str | None]] = []
@@ -166,7 +168,7 @@ def _run_items(
             sizes.append((DataKind.DIAGNOSTICS, inside, f"{run.folder}/logs"))
         sizes.append((DataKind.SANDBOX, run.folder_bytes - (inside or 0), run.folder))
     for kind, size, path in sizes:
-        verdict = judge(kind, run.facts, policy.ages, seen, now)
+        verdict = judge(kind, run.facts, policy.ages, timeline, now)
         yield ReportItem(
             run.run_id,
             kind.value,
@@ -180,14 +182,12 @@ def _run_items(
         )
 
 
-def _log_item(
-    file: FoundFile, seen: tuple[Sighting, ...], policy: StoragePolicy, now: float
-) -> ReportItem:
+def _log_item(file: FoundFile, timeline: Timeline, policy: StoragePolicy, now: float) -> ReportItem:
     """Return a log file with its verdict."""
     verdict = (
         Verdict(removable=False, because=Because.NOT_ENDED)
         if file.held
-        else judge_file(file.written_at, file.first_seen, policy.log_s, seen, now)
+        else judge_file(file.written_at, file.first_seen, policy.log_s, timeline, now)
     )
     return ReportItem(
         None,

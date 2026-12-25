@@ -6,10 +6,11 @@ reboot it is the uptime, or the wall difference up to one day when that is longe
 jumps adds nothing within a boot and at most a day across one.
 """
 
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from itertools import pairwise
+from itertools import accumulate, pairwise
 
 from agents_dispatcher.domain.routing import TaskMode
 from agents_dispatcher.domain.run import RunState
@@ -130,46 +131,58 @@ def sighting_due(last: Sighting | None, now: Sighting, interval_s: float) -> boo
     return abs(drift) > CLOCK_SET_S
 
 
-def verified_age(since: float, seen: Sequence[Sighting]) -> float | None:
-    """Return the age of what ended at wall time `since`; None when there is no sighting at all.
+class Timeline:
+    """The sightings with their verified time summed once, so that each age is one lookup.
 
-    `seen` is in the order of writing. The age counts from the last one not later than the end.
-    Every end writes its own sighting, so when there is none the end is older than the table, and
-    the age counts from the first one.
+    `seen` is in the order of writing. One timeline serves a whole report or pass.
     """
-    if not seen:
-        return None
-    before = [index for index, sighting in enumerate(seen) if sighting.wall_s <= since]
-    start = before[-1] if before else 0
-    return sum((gap_s(*pair) for pair in pairwise(seen[start:])), 0.0)
 
+    def __init__(self, seen: Sequence[Sighting]) -> None:
+        """Sum the gaps, and keep what the two lookups search."""
+        gaps = (gap_s(*pair) for pair in pairwise(seen))
+        self._total = list(accumulate(gaps, initial=0.0)) if seen else []
+        self._numbers = [sighting.number for sighting in seen]
+        # The lowest wall time from each row to the newest; it never falls, so it can be searched.
+        walls = (sighting.wall_s for sighting in reversed(seen))
+        self._lowest_from = list(accumulate(walls, min))[::-1]
 
-def seen_age(first_seen: int | None, seen: Sequence[Sighting]) -> float | None:
-    """Return the verified age of a file first seen when row `first_seen` was the newest.
+    def age_since(self, since: float) -> float | None:
+        """Return the age of what ended at wall time `since`; None without any sighting.
 
-    It counts from the first row written after that: the one that stood then can be a whole
-    interval older than the file. `None` for `first_seen` is a file not yet noted. Without any
-    row nothing has an age.
-    """
-    if not seen:
-        return None
-    if first_seen is None:
-        return 0.0
-    later = [index for index, sighting in enumerate(seen) if sighting.number > first_seen]
-    return sum((gap_s(*pair) for pair in pairwise(seen[later[0] :])), 0.0) if later else 0.0
+        It counts from the last row not later than the end. Every end writes its own sighting, so
+        when there is none the end is older than the table, and the age counts from the first one.
+        """
+        if not self._total:
+            return None
+        start = max(0, bisect_right(self._lowest_from, since) - 1)
+        return self._total[-1] - self._total[start]
+
+    def age_of_file(self, first_seen: int | None) -> float | None:
+        """Return the verified age of a file first seen when row `first_seen` was the newest.
+
+        It counts from the first row written after that: the one that stood then can be a whole
+        interval older than the file. `None` for `first_seen` is a file not yet noted. Without any
+        row nothing has an age.
+        """
+        if not self._total:
+            return None
+        if first_seen is None:
+            return 0.0
+        start = bisect_right(self._numbers, first_seen)
+        return self._total[-1] - self._total[start] if start < len(self._total) else 0.0
 
 
 def judge_file(
     written_at: float,
     first_seen: int | None,
     needed: float,
-    seen: Sequence[Sighting],
+    timeline: Timeline,
     now: float,
 ) -> Verdict:
     """Return whether a file may be removed: old enough by the wall clock and by verified time."""
     if written_at > now:
         return Verdict(removable=False, because=Because.END_IN_FUTURE)
-    age = seen_age(first_seen, seen)
+    age = timeline.age_of_file(first_seen)
     if age is None:
         return Verdict(removable=False, because=Because.NO_AGE)
     missing = max(needed - age, needed - (now - written_at))
@@ -188,9 +201,7 @@ def only_copy(facts: RunFacts) -> bool:
     )
 
 
-def judge(
-    kind: DataKind, facts: RunFacts, ages: Ages, seen: Sequence[Sighting], now: float
-) -> Verdict:
+def judge(kind: DataKind, facts: RunFacts, ages: Ages, timeline: Timeline, now: float) -> Verdict:
     """Return whether this kind of data of the run may be removed, and why; `now` is wall time."""
     held = _held(facts)
     if held is not None:
@@ -207,7 +218,7 @@ def judge(
             needed = ages.rescue_s
     if needed is None:
         return Verdict(removable=False, because=Because.FOREVER)
-    return _by_age(needed, facts, seen, now)
+    return _by_age(needed, facts, timeline, now)
 
 
 def _held(facts: RunFacts) -> Because | None:
@@ -221,14 +232,14 @@ def _held(facts: RunFacts) -> Because | None:
     return None
 
 
-def _by_age(needed: float, facts: RunFacts, seen: Sequence[Sighting], now: float) -> Verdict:
+def _by_age(needed: float, facts: RunFacts, timeline: Timeline, now: float) -> Verdict:
     """Judge by the verified age since the run ended, or since it was shown to be gone."""
     since = facts.finished_at if facts.released_at is None else facts.absence_verified_at
     if since is None:
         return Verdict(removable=False, because=Because.NO_END_TIME)
     if since > now:
         return Verdict(removable=False, because=Because.END_IN_FUTURE)
-    age = verified_age(since, seen)
+    age = timeline.age_since(since)
     if age is None:
         return Verdict(removable=False, because=Because.NO_AGE)
     if age < needed:

@@ -1,7 +1,6 @@
 """Each retention setting reaches the age it names, and a pass reads the sightings once."""
 
 import contextlib
-import os
 import sqlite3
 import tempfile
 import time
@@ -9,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from agents_dispatcher.adapters.system.settings_loader import user_settings_path
 from agents_dispatcher.application.ports import AcceptedRun, FinishRecord
 from agents_dispatcher.application.storage_report import (
     FoundFile,
@@ -23,7 +23,6 @@ from agents_dispatcher.composition.retention import log_expiry
 from agents_dispatcher.composition.wiring import (
     STORE_FILE,
     load_account_settings,
-    user_settings_path,
 )
 from agents_dispatcher.domain import retention
 from agents_dispatcher.domain.retention import Ages, FileState, RunFacts, Sighting
@@ -159,7 +158,9 @@ class WorkTests(FiveValuesCase):
 
     def test_a_pass_sums_the_rows_once(self) -> None:
         """Fifty files over two hundred rows."""
-        states = tuple(FileState(f"f{n}", n, 1, os.stat(self.home).st_mtime_ns) for n in range(50))
+        states = tuple(
+            FileState(f"f{n}", n, 1, Path(self.home).stat().st_mtime_ns) for n in range(50)
+        )
         open_account_store(self.settings).note_seen()
         expiry = log_expiry(self.settings, Silent())
         expiry(states)  # the files are first seen at the one row there is

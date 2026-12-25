@@ -68,12 +68,12 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
-from agents_dispatcher.application.storage_report import ReadStorage, StoragePolicy
+from agents_dispatcher.application.storage_report import ReadStorage
 from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.mcp import serve_account
 from agents_dispatcher.composition.processes import build_process_starter
-from agents_dispatcher.composition.retention import apply_account_retention
+from agents_dispatcher.composition.retention import apply_account_retention, storage_policy
 from agents_dispatcher.composition.wiring import (
     CONTROL_DIR,
     STORE_FILE,
@@ -83,7 +83,6 @@ from agents_dispatcher.composition.wiring import (
     live_run_identities,
     load_account_settings,
 )
-from agents_dispatcher.domain.retention import Ages
 from agents_dispatcher.domain.run import Limits
 from agents_dispatcher.interfaces.cli.app import main as run_cli
 
@@ -190,15 +189,9 @@ def build_account_storage_reading() -> ReadStorage:
         run_area=settings.run_area_path,
         logs=settings.logging_directory,
     )
-    ages = Ages(
-        text_s=settings.retention_text_s,
-        diagnostics_s=settings.retention_diagnostics_s,
-        sandbox_s=settings.retention_sandbox_s,
-        rescue_s=settings.retention_rescue_s,
-    )
     return ReadStorage(
         DiskStorageInventory(places, busy_s=settings.sqlite_busy_s),
-        StoragePolicy(ages, log_s=settings.retention_log_s),
+        storage_policy(settings),
         time.time,
     )
 
