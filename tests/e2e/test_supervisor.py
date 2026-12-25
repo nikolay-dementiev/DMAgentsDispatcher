@@ -32,10 +32,9 @@ from tests.support.git_repo import git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
-from tests.support.supervisors import wait_for_supervisors
+from tests.support.supervisors import EXIT_LIMIT_S, describe_supervisors, wait_for_supervisors
 
 SRC = Path(__file__).resolve().parents[2] / "src"
-SUPERVISOR_EXIT_S = 20.0
 BOOTSTRAP_RELATIVE = "agents_dispatcher/composition/supervisor_bootstrap.py"
 SPEC = SourceRef(
     kind="spec_excerpt",
@@ -106,10 +105,10 @@ class SupervisorCase(HardTimeoutCase):
 
     def wait_until_supervisors_exit(self) -> None:
         """Wait for every supervisor the store names; one that stays alive fails the test."""
-        alive = wait_for_supervisors(
-            self.root / "state" / "runs.sqlite3", timeout_s=SUPERVISOR_EXIT_S
-        )
-        self.assertEqual(alive, [], msg="no supervisor is left when the account is removed")
+        store = self.root / "state" / "runs.sqlite3"
+        alive = wait_for_supervisors(store, timeout_s=EXIT_LIMIT_S)
+        told = describe_supervisors(store, alive)
+        self.assertEqual(alive, [], msg=f"no supervisor is left when the account is removed{told}")
 
     def supervisor_argv(self, tree: Path, bootstrap: Path) -> list[str]:
         """Return the command line `start` would use for this run."""

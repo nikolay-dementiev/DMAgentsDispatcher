@@ -27,7 +27,7 @@ from tests.support.git_repo import checkout_bytes, git, make_repo
 from tests.support.hard_timeout import HardTimeoutCase
 from tests.support.quiet import NoAttention
 from tests.support.reply import reply_success
-from tests.support.supervisors import wait_for_supervisors
+from tests.support.supervisors import EXIT_LIMIT_S, describe_supervisors, wait_for_supervisors
 
 SPEC = SourceRef(
     kind="spec_excerpt",
@@ -111,8 +111,10 @@ class SkeletonCase(HardTimeoutCase):
 
     def _supervisors_ended(self) -> None:
         """Let the detached supervisors finish their last steps before the account is removed."""
-        alive = wait_for_supervisors(self.root / "state" / "runs.sqlite3", timeout_s=20.0)
-        self.assertEqual(alive, [], msg="a supervisor is still running after the test")
+        store = self.root / "state" / "runs.sqlite3"
+        alive = wait_for_supervisors(store, timeout_s=EXIT_LIMIT_S)
+        told = describe_supervisors(store, alive)
+        self.assertEqual(alive, [], msg=f"a supervisor is still running after the test{told}")
 
     def settings(self) -> Settings:
         """Load settings that keep state under the temporary root and stop quickly."""
