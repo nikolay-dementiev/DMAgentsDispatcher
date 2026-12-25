@@ -137,8 +137,13 @@ _STORAGE = {
     "failed": [],
 }
 _STORAGE_OUTPUT = (
-    "one JSON object with the members items, totals and failed; action is remove or keep, "
-    "because says why, and failed names what could not be read"
+    "one JSON object with the members items, totals and failed; action is remove, due (old "
+    "enough, and this version does not remove it) or keep, because says why, and failed names "
+    "what could not be read"
+)
+_GC_OUTPUT = (
+    _STORAGE_OUTPUT + "; applied says whether it removed: then action may be removed or failed "
+    "(with error), and totals has removed_bytes"
 )
 _GROUP_OUTPUT = "nothing; the command needs a subcommand"
 
@@ -252,13 +257,19 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
         ),
         CommandEntry(
             path=("gc",),
-            summary="show what a cleanup would remove",
+            summary="show what a cleanup would remove, or remove it",
             description=(
-                "Show what is old enough to be removed and what stays, and why. It is a preview: "
-                "it removes nothing and changes nothing. Ages count only time in which the "
-                "account was seen, so a wrong clock cannot make anything old at once."
+                "Show what is old enough to be removed and what stays, and why; without `--apply` "
+                "nothing is removed or changed. With `--apply`, remove the run folders that are "
+                "due, with their diagnostics and worktree records, and the scratch the login "
+                "check left; each is judged again just before it goes. Text and reports that are "
+                "due are listed and stay for now, and log files go at the next start. The only "
+                "copy of a result and a quarantined run are never removed. `--older-than` with "
+                "`--confirm` shortens the times of the data of runs for this call. Ages count "
+                "only time in which the account was seen, so a wrong clock cannot make anything "
+                "old at once."
             ),
-            output=_STORAGE_OUTPUT + "; applied is false, because nothing was removed",
+            output=_GC_OUTPUT,
             members=("items", "totals", "failed", "applied"),
             exit_codes=(0, 1, 2),
             example="agentsd gc --format text",

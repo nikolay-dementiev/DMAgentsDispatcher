@@ -208,19 +208,23 @@ _STORED_PROPERTIES: dict[str, Schema] = {
     "kind": _text(minLength=1),
     "path": _NULLABLE_TEXT,
     "bytes": {"type": "integer", "minimum": 0},
-    "action": {"type": "string", "enum": ["remove", "keep"]},
+    "action": {"type": "string", "enum": ["remove", "keep", "due", "removed", "failed"]},
     "because": _text(minLength=1),
     "only_copy": {"type": "boolean"},
     "ended_at": _NULLABLE_TEXT,
     "removes_at": _NULLABLE_TEXT,
 }
+_STORED_ITEM = _object(_STORED_PROPERTIES | {"error": _text()}, list(_STORED_PROPERTIES))
 _TOTALS = ("runs", "store_bytes", "log_bytes", "folder_bytes", "removable_bytes")
 _STORAGE_PROPERTIES: dict[str, Schema] = {
     "items": {
         "type": "array",
-        "items": _object(_STORED_PROPERTIES, list(_STORED_PROPERTIES)),
+        "items": _STORED_ITEM,
     },
-    "totals": _object({name: {"type": "integer", "minimum": 0} for name in _TOTALS}, list(_TOTALS)),
+    "totals": _object(
+        {name: {"type": "integer", "minimum": 0} for name in (*_TOTALS, "removed_bytes")},
+        list(_TOTALS),
+    ),
     "failed": {
         "type": "array",
         "items": _object({"path": _text(), "error": _text()}, ["path", "error"]),

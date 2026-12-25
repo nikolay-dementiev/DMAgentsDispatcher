@@ -284,7 +284,7 @@ Usage: `agentsd storage [--format FORMAT] [--json]`
 | `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
 
-Output: one JSON object with the members items, totals and failed; action is remove or keep, because says why, and failed names what could not be read.
+Output: one JSON object with the members items, totals and failed; action is remove, due (old enough, and this version does not remove it) or keep, because says why, and failed names what could not be read.
 
 ```json
 {
@@ -328,16 +328,19 @@ agentsd storage --format text
 
 ### `agentsd gc`
 
-Show what is old enough to be removed and what stays, and why. It is a preview: it removes nothing and changes nothing. Ages count only time in which the account was seen, so a wrong clock cannot make anything old at once.
+Show what is old enough to be removed and what stays, and why; without `--apply` nothing is removed or changed. With `--apply`, remove the run folders that are due, with their diagnostics and worktree records, and the scratch the login check left; each is judged again just before it goes. Text and reports that are due are listed and stay for now, and log files go at the next start. The only copy of a result and a quarantined run are never removed. `--older-than` with `--confirm` shortens the times of the data of runs for this call. Ages count only time in which the account was seen, so a wrong clock cannot make anything old at once.
 
-Usage: `agentsd gc [--format FORMAT] [--json]`
+Usage: `agentsd gc [--format FORMAT] [--json] [--apply] [--older-than OLDER_THAN] [--confirm]`
 
 | Argument | Meaning |
 |---|---|
 | `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
 | `--json` | same as --format json |
+| `--apply` | remove what the preview lists |
+| `--older-than OLDER_THAN` | for this call only, how old is old enough, as 2d or 36h |
+| `--confirm` | needed together with --older-than |
 
-Output: one JSON object with the members items, totals and failed; action is remove or keep, because says why, and failed names what could not be read; applied is false, because nothing was removed.
+Output: one JSON object with the members items, totals and failed; action is remove, due (old enough, and this version does not remove it) or keep, because says why, and failed names what could not be read; applied says whether it removed: then action may be removed or failed (with error), and totals has removed_bytes.
 
 ```json
 {

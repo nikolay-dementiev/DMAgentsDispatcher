@@ -31,6 +31,23 @@ class StoragePolicy:
     log_s: float
 
 
+def shortened(policy: StoragePolicy, age_s: float) -> StoragePolicy:
+    """Return the policy with no time for the data of a run longer than `age_s`.
+
+    The only copy of a result and the log files keep their own times.
+    """
+    ages = policy.ages
+    return replace(
+        policy,
+        ages=replace(
+            ages,
+            text_s=min(ages.text_s, age_s),
+            diagnostics_s=min(ages.diagnostics_s, age_s),
+            sandbox_s=min(ages.sandbox_s, age_s),
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class FoundRun:
     """One stored run and what of it is on disk; `diagnostics_bytes` is None without that folder."""
@@ -90,6 +107,7 @@ class ReportItem:
     ended_at: float | None = None
     outcome: str | None = None  # what `gc --apply` did: removed or failed
     error: str | None = None
+    gc_removes: bool = False  # whether `gc --apply` of this version takes it
 
     @property
     def scratch(self) -> bool:
@@ -108,6 +126,7 @@ class ReportItem:
             because=Because.EXPIRED,
             outcome="failed",
             error=error,
+            gc_removes=True,
         )
 
 
@@ -175,7 +194,7 @@ def build_report(found: Inventory, policy: StoragePolicy, now: float) -> Storage
         store_bytes=found.store_bytes,
         log_bytes=sum(item.bytes for item in logs),
         folder_bytes=sum(run.folder_bytes for run in found.runs),
-        removable_bytes=sum(item.bytes for item in every if item.removable),
+        removable_bytes=sum(item.bytes for item in every if item.gc_removes),
     )
     return StorageReport(every, totals, found.failed)
 
@@ -200,6 +219,7 @@ def run_items(
             sizes.append((DataKind.DIAGNOSTICS, inside, f"{run.folder}/logs"))
         sizes.append((DataKind.SANDBOX, run.folder_bytes - (inside or 0), run.folder))
     diagnostics: Verdict | None = None
+    taken = _folder_taken(run, timeline, policy, now)
     for kind, size, path in sizes:
         verdict = judge(kind, run.facts, policy.ages, timeline, now)
         if kind is DataKind.DIAGNOSTICS:
@@ -217,7 +237,18 @@ def run_items(
             not_before=verdict.not_before,
             only_copy=kind is DataKind.SANDBOX and only_copy(run.facts),
             ended_at=run.facts.finished_at,
+            gc_removes=taken and kind is not DataKind.TEXT,
         )
+
+
+def _folder_taken(run: FoundRun, timeline: Timeline, policy: StoragePolicy, now: float) -> bool:
+    """Say whether the run folder goes now; the only copy of a result is never taken."""
+    if run.folder is None or only_copy(run.facts):
+        return False
+    kinds = [DataKind.SANDBOX]
+    if run.diagnostics_bytes is not None:
+        kinds.append(DataKind.DIAGNOSTICS)
+    return all(judge(kind, run.facts, policy.ages, timeline, now).removable for kind in kinds)
 
 
 def _scratch_item(
@@ -242,6 +273,7 @@ def _scratch_item(
         removable=verdict.removable,
         because=verdict.because,
         not_before=verdict.not_before,
+        gc_removes=verdict.removable,
     )
 
 

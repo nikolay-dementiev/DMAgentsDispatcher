@@ -18,6 +18,7 @@ _WHY = {
     "absence_unverified": "its processes are not yet shown gone",
     "no_age": "the account was not yet seen after it",
     "unknown": "not made by a run; never removed",
+    "in_use": "a process still holds the run",
 }
 _SUPERVISOR = (
     "A run whose supervisor is gone is closed at the next start; until then all of it stays."
@@ -43,20 +44,33 @@ def storage_text(payload: Mapping[str, object]) -> str:
 
 
 def _gc_lines(items: list[dict[str, object]], payload: Mapping[str, object]) -> list[str]:
-    going = [item for item in items if item.get("action") == "remove"]
-    staying = [item for item in items if item.get("action") != "remove"]
-    if not going:
-        lines = ["Nothing to remove."]
-    else:
-        lines = ["WOULD REMOVE (nothing was changed; gc only previews so far)"]
-        lines += [_line(item) for item in going]
+    applied = payload.get("applied") is True
+    lines: list[str] = []
+    for action, heading in _sections(applied=applied):
+        of_action = [item for item in items if item.get("action") == action]
+        if of_action:
+            lines.append(heading)
+            lines += [_line(item) for item in of_action]
+    if not lines:
+        lines.append("Nothing to remove.")
+    staying = [item for item in items if item.get("action") == "keep"]
     if staying:
         lines.append("STAYS")
         lines += _lines(staying)
     totals = payload.get("totals")
-    if going and isinstance(totals, dict):
-        lines.append(f"Would free {_size(totals.get('removable_bytes'))}.")
+    if isinstance(totals, dict):
+        freed = totals.get("removed_bytes" if applied else "removable_bytes")
+        if freed:
+            lines.append(f"{'Freed' if applied else 'Would free'} {_size(freed)}.")
     return lines
+
+
+def _sections(*, applied: bool) -> list[tuple[str, str]]:
+    """Return the parts above STAYS, each with the action it holds."""
+    due = ("due", "OLD ENOUGH, NOT REMOVED BY THIS VERSION")
+    if applied:
+        return [("removed", "REMOVED"), ("failed", "FAILED"), due]
+    return [("remove", "WOULD REMOVE (nothing was changed; add --apply)"), due]
 
 
 def _storage_lines(items: list[dict[str, object]], payload: Mapping[str, object]) -> list[str]:
@@ -79,7 +93,7 @@ def _storage_lines(items: list[dict[str, object]], payload: Mapping[str, object]
 
 def _lines(items: list[dict[str, object]]) -> list[str]:
     """Return one line per item; log files that stay are counted in one line."""
-    logs = [i for i in items if i.get("kind") == LOG_KIND and i.get("action") != "remove"]
+    logs = [i for i in items if i.get("kind") == LOG_KIND and i.get("action") == "keep"]
     lines = [_line(item) for item in items if item not in logs]
     for because in dict.fromkeys(str(item.get("because")) for item in logs):
         same = [item for item in logs if str(item.get("because")) == because]
@@ -101,6 +115,8 @@ def _line(item: Mapping[str, object]) -> str:
 
 
 def _why(item: Mapping[str, object]) -> str:
+    if item.get("action") == "failed":
+        return str(item.get("error"))
     because = str(item.get("because"))
     if because == "expired":
         ended = item.get("ended_at")

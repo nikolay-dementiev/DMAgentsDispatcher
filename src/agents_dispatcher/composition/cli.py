@@ -27,6 +27,7 @@ from agents_dispatcher.adapters.system.package_version import PackageMetadataVer
 from agents_dispatcher.adapters.system.process_census import LibprocCensus
 from agents_dispatcher.adapters.system.process_table import LibprocProcessTable
 from agents_dispatcher.adapters.system.quarantine_look import QuarantineLook
+from agents_dispatcher.adapters.system.run_folder_remover import DiskFolderRemover
 from agents_dispatcher.adapters.system.run_log_reader import RunLogProcessReader
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
 from agents_dispatcher.adapters.system.settings_loader import (
@@ -71,7 +72,8 @@ from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings import Settings
 from agents_dispatcher.application.start_run import StartRun
 from agents_dispatcher.application.storage_admission import StorageAdmission
-from agents_dispatcher.application.storage_report import ReadStorage
+from agents_dispatcher.application.storage_removal import ApplyStorage
+from agents_dispatcher.application.storage_report import ReadStorage, shortened
 from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.log_reading import build_log_reading
 from agents_dispatcher.composition.mcp import serve_account
@@ -86,7 +88,7 @@ from agents_dispatcher.composition.wiring import (
     live_run_identities,
     load_account_settings,
 )
-from agents_dispatcher.domain.run import Limits
+from agents_dispatcher.domain.run import Limits, RunId
 from agents_dispatcher.interfaces.cli.app import main as run_cli
 
 # A run is abandoned this long after the start-up bound: time for a slow `start` to answer.
@@ -110,6 +112,7 @@ def main() -> int:
         run_listing=build_account_run_listing,
         log_reading=build_account_log_reading,
         storage_reading=build_account_storage_reading,
+        storage_removal=build_account_storage_removal,
         actions=AccountActionLog(),
         warnings=warnings,
         attention=attention,
@@ -184,19 +187,40 @@ def build_account_run_listing() -> RunListingService:
     )
 
 
-def build_account_storage_reading() -> ReadStorage:
-    """Load the settings and build the reader of what is stored; it changes nothing."""
-    settings = load_account_settings(account_home_dir())
+def _storage_inventory(settings: Settings) -> DiskStorageInventory:
+    """Build the look at the three places of the account."""
     places = Places(
         store=f"{settings.store_path}/{STORE_FILE}",
         run_area=settings.run_area_path,
         logs=settings.logging_directory,
     )
-    return ReadStorage(
-        DiskStorageInventory(places, busy_s=settings.sqlite_busy_s),
-        storage_policy(settings),
-        time.time,
+    return DiskStorageInventory(places, busy_s=settings.sqlite_busy_s)
+
+
+def build_account_storage_reading() -> ReadStorage:
+    """Load the settings and build the reader of what is stored; it changes nothing."""
+    settings = load_account_settings(account_home_dir())
+    return ReadStorage(_storage_inventory(settings), storage_policy(settings), time.time)
+
+
+def build_account_storage_removal(older_than_s: float | None) -> ApplyStorage:
+    """Load the settings and build what removes the folders that are due."""
+    settings = load_account_settings(account_home_dir())
+    work_log = work_log_for(settings, caller="cli")
+
+    def repo_of(run_id: RunId) -> str:
+        return open_account_store(settings).get(run_id).repo
+
+    remover = DiskFolderRemover(
+        settings.run_area_path,
+        build_process_starter(settings, work_log),
+        repo_of,
+        FileRunOwners(f"{settings.store_path}/{CONTROL_DIR}"),
     )
+    policy = storage_policy(settings)
+    if older_than_s is not None:
+        policy = shortened(policy, older_than_s)
+    return ApplyStorage(_storage_inventory(settings), remover, policy, time.time)
 
 
 def build_services(  # noqa: PLR0913 - one keyword per fact about the account and the interpreter

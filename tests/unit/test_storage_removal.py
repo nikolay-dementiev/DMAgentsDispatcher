@@ -11,6 +11,7 @@ from agents_dispatcher.application.storage_report import (
     Inventory,
     StorageReport,
     build_report,
+    shortened,
 )
 from agents_dispatcher.domain.retention import RunFacts, Sighting
 from agents_dispatcher.domain.run import RunId, RunState
@@ -86,6 +87,10 @@ class ApplyCase(unittest.TestCase):
         return ApplyStorage(self.disk, self.remover, POLICY, lambda: now).apply()
 
 
+# The only copy old enough by its own time too: ten days seen, seven asked.
+OLD_ONLY_COPY = replace(POLICY, ages=replace(POLICY.ages, rescue_s=7 * DAY))
+
+
 class RemovedTests(ApplyCase):
     """What goes."""
 
@@ -114,7 +119,8 @@ class RemovedTests(ApplyCase):
     def test_an_only_copy_stays_however_old(self) -> None:
         """Its removal comes with its warning, not before."""
         self.disk = Disk(inventory(runs=(with_facts(FOUND, result_branch=None),)))
-        report = self.apply(END + 400 * DAY)
+        report = ApplyStorage(self.disk, self.remover, OLD_ONLY_COPY, lambda: LATER).apply()
+        self.assertTrue(report.items[-1].removable, msg="old enough")
         self.assertEqual(self.remover.folders, [], msg="kept")
         self.assertIsNone(report.items[-1].outcome, msg="listed, not done")
 
@@ -160,7 +166,7 @@ class MarkTests(unittest.TestCase):
 
     def test_only_what_is_removed_today_is_marked_and_counted(self) -> None:
         """A due text is old enough and stays; a folder goes with its diagnostics."""
-        report = build_report(inventory(), POLICY, END + 400 * DAY)
+        report = build_report(inventory(), shortened(POLICY, 7 * DAY), END + 10 * DAY)
         self.assertEqual(
             [(item.kind, item.removable, item.gc_removes) for item in report.items],
             [
@@ -172,11 +178,34 @@ class MarkTests(unittest.TestCase):
         )
         self.assertEqual(report.totals.removable_bytes, 1000, msg="what gc would free")
 
+    def test_a_folder_whose_diagnostics_are_young_is_not_marked(self) -> None:
+        """The diagnostics would go with it."""
+        young = replace(POLICY, ages=replace(POLICY.ages, diagnostics_s=20 * DAY))
+        report = build_report(inventory(), young, LATER)
+        self.assertEqual([item.gc_removes for item in report.items], [False] * 3, msg="kept")
+
     def test_an_expired_only_copy_is_not_marked(self) -> None:
         """Nor its diagnostics, which would go with it."""
         lost = with_facts(FOUND, result_branch=None)
-        report = build_report(inventory(runs=(lost,)), POLICY, END + 400 * DAY)
+        report = build_report(inventory(runs=(lost,)), OLD_ONLY_COPY, LATER)
+        self.assertTrue(report.items[-1].removable, msg="old enough")
         self.assertEqual([item.gc_removes for item in report.items], [False] * 3, msg="kept")
+
+
+class ShortenedTests(unittest.TestCase):
+    """`--older-than`."""
+
+    def test_it_shortens_the_data_of_runs_and_nothing_else(self) -> None:
+        """Never the only copy, never the log files; a longer age shortens nothing."""
+        short = shortened(POLICY, DAY)
+        ages = short.ages
+        self.assertEqual(
+            (ages.text_s, ages.diagnostics_s, ages.sandbox_s), (DAY, DAY, DAY), msg="runs"
+        )
+        self.assertEqual(
+            (ages.rescue_s, short.log_s), (30 * DAY, 90 * DAY), msg="only copy and logs"
+        )
+        self.assertEqual(shortened(POLICY, 400 * DAY), POLICY, msg="never longer")
 
 
 class FailureTests(ApplyCase):

@@ -119,9 +119,9 @@ def list_payload(listing: RunListing, format_time: Callable[[float], str]) -> di
 
 
 def storage_payload(
-    report: StorageReport, format_time: Callable[[float], str], *, preview: bool
+    report: StorageReport, format_time: Callable[[float], str], *, preview: bool | None
 ) -> dict[str, object]:
-    """Return what `storage` shows, and `gc` with the word that nothing was removed."""
+    """Return what `storage` shows; `preview` None means the report of a removal."""
     totals = report.totals
     payload: dict[str, object] = {
         "items": [_stored_item(item, format_time) for item in report.items],
@@ -134,23 +134,40 @@ def storage_payload(
         },
         "failed": [{"path": path, "error": error} for path, error in report.failed],
     }
-    if preview:
+    if preview is None:
+        payload["applied"] = True
+        totals_shown = payload["totals"]
+        assert isinstance(totals_shown, dict)  # noqa: S101 - built four lines up
+        totals_shown["removed_bytes"] = totals.removed_bytes
+    elif preview:
         payload["applied"] = False
     return payload
 
 
+def _action(item: ReportItem) -> str:
+    """Say what was done, or what would be: `due` is old enough and not removed by this version."""
+    if item.outcome is not None:
+        return item.outcome
+    if item.gc_removes:
+        return "remove"
+    return "due" if item.removable else "keep"
+
+
 def _stored_item(item: ReportItem, format_time: Callable[[float], str]) -> dict[str, object]:
-    return {
+    shown: dict[str, object] = {
         "run_id": None if item.run_id is None else item.run_id.value,
         "kind": item.kind,
         "path": item.path,
         "bytes": item.bytes,
-        "action": "remove" if item.removable else "keep",
+        "action": _action(item),
         "because": item.because.value,
         "only_copy": item.only_copy,
         "ended_at": None if item.ended_at is None else format_time(item.ended_at),
         "removes_at": _date_or_none(item.not_before, format_time),
     }
+    if item.error is not None:
+        shown["error"] = item.error
+    return shown
 
 
 def _date_or_none(epoch_s: float | None, format_time: Callable[[float], str]) -> str | None:
@@ -274,14 +291,15 @@ def list_answer(listing: RunListing, format_time: Callable[[float], str]) -> Ans
 
 
 def storage_answer(
-    report: StorageReport, format_time: Callable[[float], str], *, preview: bool
+    report: StorageReport, format_time: Callable[[float], str], *, preview: bool | None
 ) -> Answer:
-    """Answer `storage` or `gc`; what could not be read is one warning."""
+    """Answer `storage`, `gc` or `gc --apply`; what could not be read is one warning."""
     payload = storage_payload(report, format_time, preview=preview)
+    went_well = not any(item.outcome == "failed" for item in report.items)
     if not report.failed:
-        return Answer(payload, went_well=True)
+        return Answer(payload, went_well=went_well)
     message = f"{len(report.failed)} places could not be read; they are named in the answer"
-    return Answer(payload, went_well=True, warnings=(Notice(STORAGE_UNREAD, message),))
+    return Answer(payload, went_well=went_well, warnings=(Notice(STORAGE_UNREAD, message),))
 
 
 def log_answer(result: LogResult, run_id: str | None) -> Answer:

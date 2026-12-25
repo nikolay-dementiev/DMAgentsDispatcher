@@ -47,6 +47,18 @@ class FolderRemover(Protocol):
         ...
 
 
+class StorageRemoval(Protocol):
+    """Removes what is due."""
+
+    def apply(self) -> StorageReport:
+        """Return the report with what was done."""
+        ...
+
+
+StorageRemovalFactory = Callable[[float | None], StorageRemoval]
+"""Builds the removal; the argument shortens the times of the settings for one call."""
+
+
 class ApplyStorage:
     """Looks, judges, and removes what is due and can be removed today."""
 
@@ -69,10 +81,10 @@ class ApplyStorage:
         done: dict[RunId, list[ReportItem]] = {}
         items: list[ReportItem] = []
         for item in report.items:
-            if item.removable and item.kind == DataKind.SANDBOX.value and not item.only_copy:
+            if item.gc_removes and item.kind == DataKind.SANDBOX.value:
                 if item.run_id is not None:
                     done[item.run_id] = self._folder(item.run_id)
-            elif item.removable and item.scratch and item.path is not None:
+            elif item.gc_removes and item.scratch and item.path is not None:
                 item = self._scratch(item, item.path)  # noqa: PLW2901 - the item after the removal
             items.append(item)
         return with_items(report, _merged(items, done))
@@ -88,11 +100,13 @@ class ApplyStorage:
                 for item in run_items(found, Timeline(seen), self._policy, self._now())
                 if item.kind in _FOLDER_KINDS
             ]
-            folder = fresh[-1]
-            if not folder.removable or folder.only_copy:
+            if not fresh[-1].gc_removes:
                 return fresh
             if not self._remover.remove_folder(run_id):
-                return [replace(item, removable=False, because=Because.IN_USE) for item in fresh]
+                held = Because.IN_USE
+                return [
+                    replace(item, removable=False, because=held, gc_removes=False) for item in fresh
+                ]
         except (WorkspaceError, RunStoreError, OSError) as error:
             return [ReportItem.failure(run_id, str(error))]
         return [replace(item, outcome=REMOVED) for item in fresh]
