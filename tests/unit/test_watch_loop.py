@@ -48,6 +48,7 @@ class QuietShim:
         self._clock = clock
         self._ended = False
         self.sleep_at: tuple[int, float] | None = None  # the turn the machine sleeps in, how long
+        self.stall_s = 0.0  # awake time lost in that turn too
 
     def read_line(self, timeout_s: float) -> str | None:
         """Wait the whole timeout with nothing to say, until the last turn."""
@@ -57,6 +58,7 @@ class QuietShim:
         self._clock.advance(timeout_s)
         if self.sleep_at is not None and len(self.waits) == self.sleep_at[0]:
             self._clock.suspend(self.sleep_at[1])
+            self._clock.advance(self.stall_s)
         if len(self.waits) < TURNS:
             return None
         self._ended = True
@@ -125,6 +127,7 @@ class WatchLoopTests(unittest.TestCase):
         *,
         sleep_at: tuple[int, float] | None = None,
         sleep_in_look: tuple[int, float] | None = None,
+        stall_s: float = 0.0,
     ) -> tuple[QuietShim, ExecutionOutcome]:
         """Run one confined worker whose shim stays quiet."""
         folder = tempfile.TemporaryDirectory()
@@ -136,6 +139,7 @@ class WatchLoopTests(unittest.TestCase):
         clock = FakeClock()
         shim = QuietShim(clock)
         shim.sleep_at = sleep_at
+        shim.stall_s = stall_s
         if sleep_in_look is not None:
             number, seconds = sleep_in_look
             world.after_look = lambda: clock.suspend(seconds) if world.looks == number else None
@@ -204,8 +208,8 @@ class WatchLoopTests(unittest.TestCase):
         self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
 
     def test_a_run_that_slept_past_its_hard_limit_is_ended_as_overdue(self) -> None:
-        """The hard limit counts the sleep, and it is judged before any look."""
-        _shim, outcome = self.run_watch(FakeWorld(), sleep_at=(2, 3600.0))
+        """The hard limit counts the sleep, and it is judged before a view that is stale too."""
+        _shim, outcome = self.run_watch(FakeWorld(), sleep_at=(2, 3600.0), stall_s=10.0)
         self.assertEqual(outcome.limit_hit, LimitKind.TIME, msg="overdue")
         self.assertIsNone(outcome.observation_lost, msg="not a lost view")
 
