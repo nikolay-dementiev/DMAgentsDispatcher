@@ -21,7 +21,7 @@ from agents_dispatcher.application.storage_report import (
     run_items,
     with_items,
 )
-from agents_dispatcher.domain.retention import Because, DataKind, Sighting, Timeline
+from agents_dispatcher.domain.retention import Because, DataKind, Timeline
 from agents_dispatcher.domain.run import RunId
 
 REMOVED = "removed"
@@ -37,16 +37,16 @@ _REMOVAL_ERRORS = (WorkspaceError, RunStoreError, WorkLogError, UnicodeError, OS
 class RemovableInventory(StorageInventory, Protocol):
     """An inventory that can look at one run again."""
 
-    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[Sighting, ...]]:
-        """Return the run as it is now, None without a row, and the sightings."""
+    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[tuple[str, str], ...]]:
+        """Return the run as it is now, None without a row, and what of it could not be read."""
         ...
 
 
 class FolderRemover(Protocol):
     """Removes what a run or the inspector left on disk."""
 
-    def remove_folder(self, run_id: RunId) -> bool:
-        """Remove the folder and the worktree record; False while a process holds the run."""
+    def remove_folder(self, run_id: RunId, repo: str) -> bool:
+        """Remove the folder, the record in `repo` and the lock; False while the run is held."""
         ...
 
     def remove_scratch(self, path: str) -> None:
@@ -84,34 +84,43 @@ class ApplyStorage:
 
     def apply(self) -> StorageReport:
         """Return the report with what was done to each thing."""
-        report = build_report(self._inventory.take(), self._policy, self._now())
+        inventory = self._inventory.take()
+        report = build_report(inventory, self._policy, self._now())
+        # Rows written after the first look only make things older, so its timeline never
+        # lets something go too early.
+        timeline = Timeline(inventory.seen)
+        unread: list[tuple[str, str]] = []
         done: dict[RunId, list[ReportItem]] = {}
         items: list[ReportItem] = []
         for item in report.items:
             if item.gc_removes and item.kind in _TAKEN_BY:
                 if item.run_id is not None:
-                    done[item.run_id] = self._folder(item.run_id)
+                    done[item.run_id] = self._folder(item.run_id, timeline, unread)
             elif item.gc_removes and item.scratch and item.path is not None:
                 item = self._scratch(item, item.path)  # noqa: PLW2901 - the item after the removal
             items.append(item)
-        return with_items(report, _merged(items, done))
+        failed = tuple(dict.fromkeys((*report.failed, *unread)))
+        return with_items(replace(report, failed=failed), _merged(items, done))
 
-    def _folder(self, run_id: RunId) -> list[ReportItem]:
+    def _folder(
+        self, run_id: RunId, timeline: Timeline, unread: list[tuple[str, str]]
+    ) -> list[ReportItem]:
         """Judge the run as it is now and remove its folder; return its folder items."""
         try:
-            found, seen = self._inventory.take_run(run_id)
+            found, missed = self._inventory.take_run(run_id)
+            unread.extend(missed)
             if found is None:
                 return []
             fresh = [
                 item
-                for item in run_items(found, Timeline(seen), self._policy, self._now())
+                for item in run_items(found, timeline, self._policy, self._now())
                 if item.kind in _FOLDER_KINDS
             ]
             if not fresh:  # nothing is listed any more: another cleanup finished it
                 return []
             if not fresh[-1].gc_removes:
                 return fresh
-            if not self._remover.remove_folder(run_id):
+            if not self._remover.remove_folder(run_id, found.repo):
                 held = Because.IN_USE
                 return [
                     replace(item, removable=False, because=held, gc_removes=False) for item in fresh
@@ -134,7 +143,14 @@ def _why(error: Exception) -> str:
 
 
 def _merged(items: list[ReportItem], done: dict[RunId, list[ReportItem]]) -> list[ReportItem]:
-    """Put what became of each run folder in place of what was listed for it."""
+    """Put what became of each run folder in place of what was listed for it.
+
+    A failed removal is one item, the folder with all that is in it: one error, one line.
+    """
+    sizes: dict[RunId | None, int] = {}
+    for item in items:
+        if item.kind in _FOLDER_KINDS:
+            sizes[item.run_id] = sizes.get(item.run_id, 0) + item.bytes
     merged: list[ReportItem] = []
     for item in items:
         if item.run_id not in done or item.kind not in _FOLDER_KINDS:
@@ -144,7 +160,10 @@ def _merged(items: list[ReportItem], done: dict[RunId, list[ReportItem]]) -> lis
         failed = [other for other in became if other.outcome == FAILED]
         same = [other for other in became if other.kind == item.kind]
         if failed:
-            merged.append(replace(item, outcome=FAILED, error=failed[0].error))
+            if item.kind in _TAKEN_BY:
+                whole = sizes[item.run_id]
+                error = failed[0].error
+                merged.append(replace(item, bytes=whole, outcome=FAILED, error=error))
         elif same:
             merged.append(same[0])
         else:  # gone since it was listed

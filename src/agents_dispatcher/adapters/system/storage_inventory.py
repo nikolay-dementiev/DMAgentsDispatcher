@@ -87,14 +87,33 @@ class DiskStorageInventory:
             scratch=self._scratch(failed),
         )
 
-    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[Sighting, ...]]:
-        """Return one run as it is now, None without a row, and the sightings."""
-        rows = self._rows()
-        texts = dict(rows.text_bytes)
-        for run in rows.runs:
-            if run.run_id == run_id:
-                return self._found_run(run, texts.get(run_id.value, 0), []), rows.seen
-        return None, rows.seen
+    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[tuple[str, str], ...]]:
+        """Return one run as it is now, None without a row, and what could not be read."""
+        row = self._row(run_id)
+        if row is None:
+            return None, ()
+        failed: list[tuple[str, str]] = []
+        return self._found_run(row[0], row[1], failed), tuple(failed)
+
+    def _row(self, run_id: RunId) -> tuple[StoredRun, int] | None:
+        """Read one run and the size of its text; nothing else of the account."""
+        path = self._places.store
+        try:
+            if not store_exists(path):
+                return None
+            with closing(open_read_only(path, self._busy_s)) as connection:
+                select = run_select(connection)
+                if select is None:
+                    return None
+                key = (run_id.value,)
+                found = connection.execute(f"{select} WHERE run_id = ?", key).fetchone()
+                if found is None:
+                    return None
+                text = connection.execute(f"{_TEXT_BYTES} WHERE run_id = ?", key).fetchone()
+                return stored_run(found), text[1]
+        except (OSError, sqlite3.Error, KeyError, ValueError) as error:
+            message = f"run store: cannot read {path}: {error}"
+            raise RunStoreError(message) from error
 
     def _scratch(self, failed: list[tuple[str, str]]) -> tuple[FoundFile, ...]:
         """Return the scratch folders the login inspector left; a link is not one."""
@@ -148,6 +167,7 @@ class DiskStorageInventory:
         )
         return FoundRun(
             run_id=run.run_id,
+            repo=run.repo,
             facts=facts,
             text_bytes=text,
             folder=folder if present else None,

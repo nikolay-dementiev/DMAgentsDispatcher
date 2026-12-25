@@ -198,6 +198,14 @@ class GitWorkspace:
         self._gitdirs.pop(prepared.sandbox_dir, None)
         self._remove_own(repository, Path(prepared.sandbox_dir))
 
+    def is_repository(self, repo: str) -> bool:
+        """Say whether `repo` is there and Git takes it as a repository."""
+        try:
+            self._repository_root(repo)
+        except WorkspaceNotGitError:
+            return False
+        return True
+
     def forget(self, repo: str, run_id: RunId) -> None:
         """Remove the worktree record of a run whose sandbox is already gone."""
         if not Path(repo).is_dir():

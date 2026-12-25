@@ -258,18 +258,24 @@ class RunTask:
                     return self._never_started(job, cleanup, cause)
                 return self._drive(job, cleanup)
             finally:
-                self._retire(run_id, prepared, keep_sandbox=cleanup.keep_sandbox)
+                if self._retire(run_id, prepared, keep_sandbox=cleanup.keep_sandbox):
+                    ownership.discard()  # the folder and record are gone: no lock file stays
         finally:
             ownership.release()
 
-    def _retire(self, run_id: RunId, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> None:
-        """Remove what the run no longer needs; a folder that stays does not change its end."""
+    def _retire(self, run_id: RunId, prepared: PreparedWorkspace, *, keep_sandbox: bool) -> bool:
+        """Remove what the run no longer needs and say whether its folder went.
+
+        A folder that stays does not change the end of the run.
+        """
         try:
             self._workspace.retire(prepared, keep_sandbox=keep_sandbox)
         except Exception as error:  # noqa: BLE001 - the run is over; the log names the folder
             # The text names the file that refused; the notes say what could not be changed.
             reason = "; ".join((f"{type(error).__name__}: {error}", *added_notes(error)))
             self._residuals.folder_kept(run_id, prepared.sandbox_dir, reason)
+            return False
+        return not keep_sandbox
 
     def _limits(self, spec: TaskSpec) -> Limits:
         """Resolve the limits of a run: the spec's, else the configured defaults."""

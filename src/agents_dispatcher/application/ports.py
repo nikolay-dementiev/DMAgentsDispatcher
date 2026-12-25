@@ -686,6 +686,10 @@ class Ownership(Protocol):
         """Give the run up; ending the process does the same."""
         ...
 
+    def discard(self) -> None:
+        """Remove what marks the run as owned, once nothing of it is left to clean up."""
+        ...
+
 
 class OwnerRegistry(Protocol):
     """Lets exactly one supervisor own a run at a time."""

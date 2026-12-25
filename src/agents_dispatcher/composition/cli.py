@@ -88,7 +88,7 @@ from agents_dispatcher.composition.wiring import (
     live_run_identities,
     load_account_settings,
 )
-from agents_dispatcher.domain.run import Limits, RunId
+from agents_dispatcher.domain.run import Limits
 from agents_dispatcher.interfaces.cli.app import main as run_cli
 
 # A run is abandoned this long after the start-up bound: time for a slow `start` to answer.
@@ -209,13 +209,9 @@ def build_account_storage_removal(older_than_s: float | None) -> ApplyStorage:
     settings = load_account_settings(account_home_dir())
     work_log = work_log_for(settings, caller="cli")
 
-    def repo_of(run_id: RunId) -> str:
-        return open_account_store(settings).get(run_id).repo
-
     remover = DiskFolderRemover(
         settings.run_area_path,
         build_process_starter(settings, work_log),
-        repo_of,
         FileRunOwners(f"{settings.store_path}/{CONTROL_DIR}"),
     )
     policy = storage_policy(settings)

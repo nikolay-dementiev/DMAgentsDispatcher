@@ -112,7 +112,8 @@ def _line(item: Mapping[str, object]) -> str:
     who = f"run {run_id}  {label}" if run_id else label
     line = f"  {who}  {_size(item.get('bytes'))}  {_why(item)}"
     path = item.get("path")
-    shown = path and (not run_id or item.get("only_copy"))
+    failed = item.get("action") == "failed" and str(path) not in line
+    shown = path and (not run_id or item.get("only_copy") or failed)
     return f"{line}: {path}" if shown else line
 
 

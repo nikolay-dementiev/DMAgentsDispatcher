@@ -328,7 +328,7 @@ agentsd storage --format text
 
 ### `agentsd gc`
 
-Show what is old enough to be removed and what stays, and why; without `--apply` nothing is removed or changed. With `--apply`, remove the run folders that are due, with their diagnostics and worktree records, and the scratch the login check left; each is judged again just before it goes. Text and reports that are due are listed and stay for now, and log files go at the next start. The only copy of a result and a quarantined run are never removed. `--older-than` with `--confirm` shortens the times of the data of runs for this call. Ages count only time in which the account was seen, so a wrong clock cannot make anything old at once.
+Show what is old enough to be removed and what stays, and why; without `--apply` nothing is removed or changed. With `--apply`, remove the run folders that are due, with their diagnostics and worktree records, and the scratch the login check left; each is judged again just before it goes. A run folder goes also when its repository is away: the result branch stays in that repository. Text and reports that are due are listed and stay for now, and log files go at the next start. The only copy of a result and a quarantined run are never removed. `--older-than` with `--confirm` shortens the times of the data of runs for this call. Ages count only time in which the account was seen, so a wrong clock cannot make anything old at once.
 
 Usage: `agentsd gc [--format FORMAT] [--json] [--apply] [--older-than OLDER_THAN] [--confirm]`
 

@@ -61,6 +61,7 @@ class FoundRun:
     folder_bytes: int
     diagnostics_bytes: int | None
     leftovers: bool = False  # no folder, and the lock of the run is still there
+    repo: str = ""  # the repository the run works in, where its worktree record is
 
 
 @dataclass(frozen=True)
