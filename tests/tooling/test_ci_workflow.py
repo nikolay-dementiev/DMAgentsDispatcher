@@ -233,7 +233,8 @@ class RerunLostJobsWorkflowTests(unittest.TestCase):
         """No checkout and no action: what runs is what is written here."""
         self.assertNotRegex(self.text, r"(?m)^\s*(?:- )?uses:", msg="no action, no checkout")
         self.assertEqual(list(jobs_of(self.text)), ["rerun"], msg="one job")
-        self.assertEqual(self.job.count("- run:") + self.job.count("run: |"), 1, msg="one step")
+        steps = re.findall(r"(?m)^      - ", self.job)
+        self.assertEqual(len(steps), 1, msg="one step, however it is written")
 
     def test_only_numbers_of_the_run_reach_the_job(self) -> None:
         """A branch name or a title is text of a stranger and must not be put into the script."""

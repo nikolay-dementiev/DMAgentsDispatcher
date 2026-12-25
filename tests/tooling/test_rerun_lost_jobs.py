@@ -159,6 +159,11 @@ class RerunRuleTests(unittest.TestCase):
         other = run(run_number=8, head_repository={"id": 6})
         self.assertTrue(self.asked(Api(run(), [LOST], others=[other, run()])), msg="asked")
 
+    def test_a_newer_run_whose_fork_is_gone_does_not_count(self) -> None:
+        """GitHub's schema allows no repository at all, for example after a fork was deleted."""
+        gone = run(run_number=8, head_repository=None)
+        self.assertTrue(self.asked(Api(run(), [LOST], others=[gone, run()])), msg="asked")
+
     def test_a_push_run_is_asked_for_even_when_a_newer_one_exists(self) -> None:
         """Runs on `main` each have their own group."""
         record = run(event="push")
