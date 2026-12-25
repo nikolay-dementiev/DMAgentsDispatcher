@@ -123,9 +123,9 @@ class RunOwnerLockTests(HardTimeoutCase):
         told: list[str] = []
         ownership = FileRunOwners(self.control, on_beat_failure=told.append).hold(self.run_id)
         self.addCleanup(ownership.release)
-        locks = Path(self.control) / "locks"
-        locks.chmod(0o500)
-        self.addCleanup(locks.chmod, 0o700)
+        lock = Path(self.control) / "locks" / f"{self.run_id.value}.lock"
+        lock.unlink()
+        lock.mkdir()  # a folder is in its place: it cannot be unlinked
         ownership.discard()
         self.assertIn("cannot remove the owner lock", "".join(told), msg="told")
 
