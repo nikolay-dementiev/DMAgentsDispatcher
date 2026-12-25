@@ -70,6 +70,14 @@ class RunItemTests(unittest.TestCase):
         self.assertEqual(report.totals.folder_bytes, 1000, msg="the run folders")
         self.assertEqual(report.totals.runs, 1, msg="runs")
 
+    def test_the_folder_waits_for_the_diagnostics_in_it(self) -> None:
+        """Removing the folder removes them too, so it cannot go before they may."""
+        policy = replace(POLICY, ages=Ages(30 * DAY, 20 * DAY, 7 * DAY, 30 * DAY))
+        report = build_report(inventory(), policy, END + 10 * DAY)
+        diagnostics, folder = report.items[1:]
+        self.assertEqual(folder.because.value, "not_yet", msg="waits")
+        self.assertEqual(folder.not_before, diagnostics.not_before, msg="until they may go")
+
     def test_what_is_not_there_is_not_listed(self) -> None:
         """A removed folder leaves the text."""
         gone = replace(
