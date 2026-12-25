@@ -68,6 +68,7 @@ class Because(Enum):
     END_IN_FUTURE = "end_in_future"
     ABSENCE_UNVERIFIED = "absence_unverified"
     NO_AGE = "no_age"
+    IN_USE = "in_use"
     UNKNOWN = "unknown"
 
 

@@ -13,7 +13,7 @@ from agents_dispatcher.application.storage_report import (
 )
 from agents_dispatcher.domain.retention import RunFacts, Sighting
 from agents_dispatcher.domain.run import RunId, RunState
-from tests.unit.test_storage_report import DAY, END, FACTS, FOUND, POLICY, SEEN, inventory
+from tests.unit.test_storage_report import DAY, END, FOUND, POLICY, SEEN, inventory
 
 OTHER = RunId("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
 LATER = END + 10 * DAY
@@ -105,6 +105,7 @@ class RemovedTests(ApplyCase):
 
     def test_nothing_young_goes(self) -> None:
         """Two days."""
+        self.disk = Disk(inventory(seen=SEEN[:3]))
         report = self.apply(END + 2 * DAY)
         self.assertEqual(self.remover.folders, [], msg="kept")
         self.assertEqual(report.totals.removed_bytes, 0, msg="nothing")
@@ -124,7 +125,7 @@ class DecidedAgainTests(ApplyCase):
         """Quarantined, or without its branch after all."""
         for changes, because in (
             ({"state": RunState.QUARANTINED}, "quarantined"),
-            ({"result_branch": None}, "expired"),
+            ({"result_branch": None}, "not_yet"),
         ):
             with self.subTest(changes=changes):
                 self.setUp()

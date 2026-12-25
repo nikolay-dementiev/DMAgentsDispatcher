@@ -1,7 +1,7 @@
 """What is stored and what would be removed: the report behind `storage` and `gc`."""
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from agents_dispatcher.domain.retention import (
@@ -19,6 +19,7 @@ from agents_dispatcher.domain.retention import (
 from agents_dispatcher.domain.run import RunId
 
 LOG = "log"
+SCRATCH = "inspector scratch"
 UNKNOWN = "unknown"
 
 
@@ -63,6 +64,7 @@ class Inventory:
     seen: tuple[Sighting, ...]
     store_bytes: int
     failed: tuple[tuple[str, str], ...]
+    scratch: tuple[FoundFile, ...] = ()  # what the login inspector left behind
 
 
 class StorageInventory(Protocol):
@@ -86,6 +88,27 @@ class ReportItem:
     not_before: float | None = None
     only_copy: bool = False
     ended_at: float | None = None
+    outcome: str | None = None  # what `gc --apply` did: removed or failed
+    error: str | None = None
+
+    @property
+    def scratch(self) -> bool:
+        """Whether this is a left-over scratch folder of the inspector."""
+        return self.kind == SCRATCH
+
+    @classmethod
+    def failure(cls, run_id: RunId, error: str) -> "ReportItem":
+        """Return the item that says the folder of a run could not be removed."""
+        return cls(
+            run_id,
+            DataKind.SANDBOX.value,
+            None,
+            0,
+            removable=True,
+            because=Because.EXPIRED,
+            outcome="failed",
+            error=error,
+        )
 
 
 @dataclass(frozen=True)
@@ -97,6 +120,7 @@ class Totals:
     log_bytes: int
     folder_bytes: int
     removable_bytes: int
+    removed_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -138,13 +162,14 @@ class ReadStorage:
 def build_report(found: Inventory, policy: StoragePolicy, now: float) -> StorageReport:
     """Judge everything that was found."""
     timeline = Timeline(found.seen)
-    of_runs = [item for run in found.runs for item in _run_items(run, timeline, policy, now)]
+    of_runs = [item for run in found.runs for item in run_items(run, timeline, policy, now)]
+    scratch = [_scratch_item(file, timeline, policy, now) for file in found.scratch]
     logs = [_log_item(file, timeline, policy, now) for file in found.files]
     stray = [
         ReportItem(None, UNKNOWN, file.path, file.bytes, removable=False, because=Because.UNKNOWN)
         for file in found.unknown
     ]
-    every = (*of_runs, *logs, *stray)
+    every = (*of_runs, *logs, *scratch, *stray)
     totals = Totals(
         runs=len(found.runs),
         store_bytes=found.store_bytes,
@@ -155,7 +180,14 @@ def build_report(found: Inventory, policy: StoragePolicy, now: float) -> Storage
     return StorageReport(every, totals, found.failed)
 
 
-def _run_items(
+def with_items(report: StorageReport, items: Iterable[ReportItem]) -> StorageReport:
+    """Return the report with these items, and the freed bytes counted from them."""
+    every = tuple(items)
+    removed = sum(item.bytes for item in every if item.outcome == "removed")
+    return replace(report, items=every, totals=replace(report.totals, removed_bytes=removed))
+
+
+def run_items(
     run: FoundRun, timeline: Timeline, policy: StoragePolicy, now: float
 ) -> Iterable[ReportItem]:
     """Return what of one run is there: its text, its diagnostics and the rest of its folder."""
@@ -167,8 +199,14 @@ def _run_items(
         if inside is not None:
             sizes.append((DataKind.DIAGNOSTICS, inside, f"{run.folder}/logs"))
         sizes.append((DataKind.SANDBOX, run.folder_bytes - (inside or 0), run.folder))
+    diagnostics: Verdict | None = None
     for kind, size, path in sizes:
         verdict = judge(kind, run.facts, policy.ages, timeline, now)
+        if kind is DataKind.DIAGNOSTICS:
+            diagnostics = verdict
+        elif kind is DataKind.SANDBOX and verdict.removable and diagnostics is not None:
+            # Removing the folder removes the diagnostics in it.
+            verdict = verdict if diagnostics.removable else diagnostics
         yield ReportItem(
             run.run_id,
             kind.value,
@@ -180,6 +218,31 @@ def _run_items(
             only_copy=kind is DataKind.SANDBOX and only_copy(run.facts),
             ended_at=run.facts.finished_at,
         )
+
+
+def _scratch_item(
+    file: FoundFile, timeline: Timeline, policy: StoragePolicy, now: float
+) -> ReportItem:
+    """Return a scratch folder; it goes like a run folder, by its own time."""
+    needed = policy.ages.sandbox_s
+    age = timeline.age_since(file.written_at)
+    if file.written_at > now:
+        verdict = Verdict(removable=False, because=Because.END_IN_FUTURE)
+    elif age is None:
+        verdict = Verdict(removable=False, because=Because.NO_AGE)
+    elif (missing := max(needed - age, needed - (now - file.written_at))) > 0:
+        verdict = Verdict(removable=False, because=Because.NOT_YET, not_before=now + missing)
+    else:
+        verdict = Verdict(removable=True, because=Because.EXPIRED)
+    return ReportItem(
+        None,
+        SCRATCH,
+        file.path,
+        file.bytes,
+        removable=verdict.removable,
+        because=verdict.because,
+        not_before=verdict.not_before,
+    )
 
 
 def _log_item(file: FoundFile, timeline: Timeline, policy: StoragePolicy, now: float) -> ReportItem:
