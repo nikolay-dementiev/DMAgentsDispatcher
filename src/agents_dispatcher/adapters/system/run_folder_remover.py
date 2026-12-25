@@ -16,6 +16,15 @@ from agents_dispatcher.application.ports import ProcessStarter
 from agents_dispatcher.domain.run import RunId
 
 
+def _there(path: Path) -> bool:
+    """Say whether something is at `path`; an error other than its absence is raised."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 class DiskFolderRemover:
     """A `FolderRemover` over the run area of one account."""
 
@@ -43,8 +52,8 @@ class DiskFolderRemover:
         try:
             repo = self._repo_of(run_id)
             GitWorkspace(self._run_area, self._starter).forget(repo, run_id)
-            if Path(self._run_area, run_id.sandbox_name).exists():
-                message = f"the repository {repo} is not there; tried again at the next cleanup"
+            if _there(Path(self._run_area, run_id.sandbox_name)):
+                message = f"the repository {repo} is not there; the folder stays until it is back"
                 raise WorkspaceError(message)
             self._owners.discard(run_id)
         except OwnerLockError as error:

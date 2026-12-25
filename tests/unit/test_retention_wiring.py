@@ -151,7 +151,7 @@ class WorkTests(FiveValuesCase):
         runs = tuple(FoundRun(ONLY, facts, 10, None, 0, None) for _ in range(50))
         files = tuple(FoundFile(f"f{n}", 1, 1.0, first_seen=n) for n in range(50))
         counter = self.counted()
-        policy = StoragePolicy(Ages(1.0, 1.0, 1.0, 1.0), log_s=1.0)
+        policy = StoragePolicy(Ages(1.0, 1.0, 1.0, 1.0), log_s=1.0, scratch_s=1.0)
         report = build_report(Inventory(runs, files, (), seen, 0, ()), policy, 1e9)
         self.assertEqual(len(report.items), 100, msg="all judged")
         self.assertEqual(counter.call_count, self.ROWS - 1, msg="one walk of the table")

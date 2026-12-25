@@ -159,6 +159,7 @@ class DecidedAgainTests(ApplyCase):
             msg="kept and named",
         )
         self.assertFalse(report.items[-1].removable, msg="not removable now")
+        self.assertEqual(report.totals.removable_bytes, 0, msg="not counted as due")
 
 
 class MarkTests(unittest.TestCase):

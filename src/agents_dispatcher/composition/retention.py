@@ -42,7 +42,7 @@ def storage_policy(settings: Settings) -> StoragePolicy:
         sandbox_s=settings.retention_sandbox_s,
         rescue_s=settings.retention_rescue_s,
     )
-    return StoragePolicy(ages, log_s=settings.retention_log_s)
+    return StoragePolicy(ages, log_s=settings.retention_log_s, scratch_s=ages.sandbox_s)
 
 
 def log_expiry(settings: Settings, log: RecordWriter) -> LogExpiry:

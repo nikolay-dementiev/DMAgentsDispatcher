@@ -193,6 +193,7 @@ def _storage_inventory(settings: Settings) -> DiskStorageInventory:
         store=f"{settings.store_path}/{STORE_FILE}",
         run_area=settings.run_area_path,
         logs=settings.logging_directory,
+        locks=f"{settings.store_path}/{CONTROL_DIR}/locks",
     )
     return DiskStorageInventory(places, busy_s=settings.sqlite_busy_s)
 

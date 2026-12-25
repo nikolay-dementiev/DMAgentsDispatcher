@@ -48,6 +48,7 @@ class Places:
     store: str
     run_area: str
     logs: str
+    locks: str = ""  # the owner locks; empty: leftovers are not looked for
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,15 @@ class DiskStorageInventory:
             diagnostics_bytes=(
                 _size(inside, failed) if present and _is_folder(inside, failed) is True else None
             ),
+            leftovers=not present and self._locked_once(run.run_id),
         )
+
+    def _locked_once(self, run_id: RunId) -> bool:
+        """Say whether the lock file of the run is still there."""
+        if not self._places.locks:
+            return False
+        lock = os.path.join(self._places.locks, f"{run_id.value}.lock")  # noqa: PTH118
+        return os.path.lexists(lock)
 
     def _strays(
         self, runs: tuple[StoredRun, ...], failed: list[tuple[str, str]]

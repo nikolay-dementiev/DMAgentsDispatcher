@@ -107,6 +107,8 @@ def _line(item: Mapping[str, object]) -> str:
     """Return what the item is, its size, why it goes or stays, and where it is."""
     run_id = item.get("run_id")
     label = "ONLY COPY" if item.get("only_copy") else str(item.get("kind"))
+    if label == "leftovers":
+        label = "worktree record and lock"
     who = f"run {run_id}  {label}" if run_id else label
     line = f"  {who}  {_size(item.get('bytes'))}  {_why(item)}"
     path = item.get("path")

@@ -20,6 +20,7 @@ from agents_dispatcher.domain.run import RunId
 
 LOG = "log"
 SCRATCH = "inspector scratch"
+LEFTOVERS = "leftovers"  # the worktree record and lock of a run whose folder is gone
 UNKNOWN = "unknown"
 
 
@@ -29,6 +30,7 @@ class StoragePolicy:
 
     ages: Ages
     log_s: float
+    scratch_s: float  # not shortened for a call: a login check may be using its scratch
 
 
 def shortened(policy: StoragePolicy, age_s: float) -> StoragePolicy:
@@ -58,6 +60,7 @@ class FoundRun:
     folder: str | None
     folder_bytes: int
     diagnostics_bytes: int | None
+    leftovers: bool = False  # no folder, and the lock of the run is still there
 
 
 @dataclass(frozen=True)
@@ -200,10 +203,14 @@ def build_report(found: Inventory, policy: StoragePolicy, now: float) -> Storage
 
 
 def with_items(report: StorageReport, items: Iterable[ReportItem]) -> StorageReport:
-    """Return the report with these items, and the freed bytes counted from them."""
+    """Return the report with these items, and what goes and what went counted from them."""
     every = tuple(items)
-    removed = sum(item.bytes for item in every if item.outcome == "removed")
-    return replace(report, items=every, totals=replace(report.totals, removed_bytes=removed))
+    totals = replace(
+        report.totals,
+        removable_bytes=sum(item.bytes for item in every if item.gc_removes),
+        removed_bytes=sum(item.bytes for item in every if item.outcome == "removed"),
+    )
+    return replace(report, items=every, totals=totals)
 
 
 def run_items(
@@ -239,6 +246,25 @@ def run_items(
             ended_at=run.facts.finished_at,
             gc_removes=taken and kind is not DataKind.TEXT,
         )
+    if run.folder is None and run.leftovers:
+        yield from _leftover_items(run, timeline, policy, now)
+
+
+def _leftover_items(
+    run: FoundRun, timeline: Timeline, policy: StoragePolicy, now: float
+) -> Iterable[ReportItem]:
+    """List what stayed of a removed folder, once its run is old enough; until then nothing."""
+    if judge(DataKind.SANDBOX, run.facts, policy.ages, timeline, now).removable:
+        yield ReportItem(
+            run.run_id,
+            LEFTOVERS,
+            None,
+            0,
+            removable=True,
+            because=Because.EXPIRED,
+            ended_at=run.facts.finished_at,
+            gc_removes=True,
+        )
 
 
 def _folder_taken(run: FoundRun, timeline: Timeline, policy: StoragePolicy, now: float) -> bool:
@@ -255,7 +281,7 @@ def _scratch_item(
     file: FoundFile, timeline: Timeline, policy: StoragePolicy, now: float
 ) -> ReportItem:
     """Return a scratch folder; it goes like a run folder, by its own time."""
-    needed = policy.ages.sandbox_s
+    needed = policy.scratch_s
     age = timeline.age_since(file.written_at)
     if file.written_at > now:
         verdict = Verdict(removable=False, because=Because.END_IN_FUTURE)

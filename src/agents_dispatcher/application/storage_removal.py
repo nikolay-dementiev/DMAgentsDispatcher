@@ -8,8 +8,9 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
-from agents_dispatcher.application.errors import RunStoreError, WorkspaceError
+from agents_dispatcher.application.errors import RunStoreError, WorkLogError, WorkspaceError
 from agents_dispatcher.application.storage_report import (
+    LEFTOVERS,
     FoundRun,
     ReportItem,
     StorageInventory,
@@ -24,7 +25,12 @@ from agents_dispatcher.domain.run import RunId
 
 REMOVED = "removed"
 FAILED = "failed"
-_FOLDER_KINDS = (DataKind.DIAGNOSTICS.value, DataKind.SANDBOX.value)
+_FOLDER_KINDS = (DataKind.DIAGNOSTICS.value, DataKind.SANDBOX.value, LEFTOVERS)
+_TAKEN_BY = (DataKind.SANDBOX.value, LEFTOVERS)  # the item that stands for one removal of a run
+
+
+# What a removal can end with; each fails its own item, so the rest is still done and told.
+_REMOVAL_ERRORS = (WorkspaceError, RunStoreError, WorkLogError, UnicodeError, OSError)
 
 
 class RemovableInventory(StorageInventory, Protocol):
@@ -81,7 +87,7 @@ class ApplyStorage:
         done: dict[RunId, list[ReportItem]] = {}
         items: list[ReportItem] = []
         for item in report.items:
-            if item.gc_removes and item.kind == DataKind.SANDBOX.value:
+            if item.gc_removes and item.kind in _TAKEN_BY:
                 if item.run_id is not None:
                     done[item.run_id] = self._folder(item.run_id)
             elif item.gc_removes and item.scratch and item.path is not None:
@@ -93,13 +99,15 @@ class ApplyStorage:
         """Judge the run as it is now and remove its folder; return its folder items."""
         try:
             found, seen = self._inventory.take_run(run_id)
-            if found is None or found.folder is None:
+            if found is None:
                 return []
             fresh = [
                 item
                 for item in run_items(found, Timeline(seen), self._policy, self._now())
                 if item.kind in _FOLDER_KINDS
             ]
+            if not fresh:  # nothing is listed any more: another cleanup finished it
+                return []
             if not fresh[-1].gc_removes:
                 return fresh
             if not self._remover.remove_folder(run_id):
@@ -107,16 +115,21 @@ class ApplyStorage:
                 return [
                     replace(item, removable=False, because=held, gc_removes=False) for item in fresh
                 ]
-        except (WorkspaceError, RunStoreError, OSError) as error:
-            return [ReportItem.failure(run_id, str(error))]
+        except _REMOVAL_ERRORS as error:
+            return [ReportItem.failure(run_id, _why(error))]
         return [replace(item, outcome=REMOVED) for item in fresh]
 
     def _scratch(self, item: ReportItem, path: str) -> ReportItem:
         try:
             self._remover.remove_scratch(path)
-        except (WorkspaceError, OSError) as error:
-            return replace(item, outcome=FAILED, error=str(error))
+        except _REMOVAL_ERRORS as error:
+            return replace(item, outcome=FAILED, error=_why(error))
         return replace(item, outcome=REMOVED)
+
+
+def _why(error: Exception) -> str:
+    """Return the message with the notes on it: they name what could not be unlocked."""
+    return "; ".join((str(error), *getattr(error, "__notes__", ())))
 
 
 def _merged(items: list[ReportItem], done: dict[RunId, list[ReportItem]]) -> list[ReportItem]:

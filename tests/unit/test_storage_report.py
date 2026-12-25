@@ -18,7 +18,9 @@ from agents_dispatcher.domain.run import RunId, RunState
 DAY = 86400.0
 END = 1000.0 * DAY
 RUN = "3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a"
-POLICY = StoragePolicy(Ages(30 * DAY, 7 * DAY, 7 * DAY, 30 * DAY), log_s=90 * DAY)
+POLICY = StoragePolicy(
+    Ages(30 * DAY, 7 * DAY, 7 * DAY, 30 * DAY), log_s=90 * DAY, scratch_s=7 * DAY
+)
 FACTS = RunFacts(
     state=RunState.TERMINAL,
     mode=TaskMode.WRITE,
