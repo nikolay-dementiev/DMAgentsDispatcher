@@ -158,6 +158,7 @@ class WatchLoopTests(unittest.TestCase):
             ),
             table=GoneTable(),
             clock=clock,
+            awake=clock,
             census=world,
             signaller=world,
             sleeper=NoSleeper(),

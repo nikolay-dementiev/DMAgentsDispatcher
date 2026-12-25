@@ -14,8 +14,8 @@ from enum import Enum
 
 from agents_dispatcher.application.errors import DecisionLogError
 from agents_dispatcher.application.ports import (
+    AwakeClock,
     CleanupObserver,
-    Clock,
     ProcessCensus,
     Sighting,
     Signaller,
@@ -226,16 +226,20 @@ class RunObserver:
     """
 
     def __init__(
-        self, census: ProcessCensus, clock: Clock, settings: ObservationSettings, facts: RunFacts
+        self,
+        census: ProcessCensus,
+        clock: AwakeClock,
+        settings: ObservationSettings,
+        facts: RunFacts,
     ) -> None:
-        """Keep the table reader, the clock, the clocks of the look and the run's facts."""
+        """Keep the table reader, the awake clock, the intervals of the look and the run's facts."""
         self._census = census
         self._clock = clock
         self._settings = settings
         self._facts = facts
         self._next_look: float | None = None
         self._last_paths: float | None = None
-        start = clock.now()
+        start = clock.awake_s()
         self._complete_look = start
         self._complete_paths = start
         self._incomplete = False  # whether the last look could not read everything
@@ -253,14 +257,14 @@ class RunObserver:
 
     def memory(self) -> int:
         """Return the footprint in bytes of the tracked tree, looking again when one is due."""
-        now = self._clock.now()
+        now = self._clock.awake_s()
         if self._next_look is None or now >= self._next_look:
             self._look(now)
         return self._weight
 
     def lost(self) -> str | None:
         """Return what can no longer be observed because the last complete look is too old."""
-        now = self._clock.now()
+        now = self._clock.awake_s()
         for name, last, maximum in (
             ("process", self._complete_look, self._settings.process_max_age_s),
             ("path", self._complete_paths, self._settings.path_max_age_s),
@@ -288,7 +292,7 @@ class RunObserver:
         """Return the seconds until the next look is due; infinity before the first one."""
         if self._next_look is None:
             return math.inf  # nothing is owed yet: the first look follows the first report
-        return max(0.0, self._next_look - self._clock.now())
+        return max(0.0, self._next_look - self._clock.awake_s())
 
     def _look(self, now: float) -> None:
         """Read the table, attribute, remember and weigh."""
@@ -297,7 +301,7 @@ class RunObserver:
         snapshot = self._census.look(
             paths=paths, marker_since=self._facts.shim.start_time, newer_only=True
         )
-        end = self._clock.now()
+        end = self._clock.awake_s()
         self._took = end - now
         self._incomplete = not snapshot.complete
         self._unread = snapshot.unread

@@ -4,7 +4,10 @@ import time
 import unittest
 from unittest import mock
 
-from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
+from agents_dispatcher.adapters.system.system_clock import (
+    MonotonicAwakeClock,
+    SuspendInclusiveClock,
+)
 
 
 class SuspendInclusiveClockTests(unittest.TestCase):
@@ -25,6 +28,19 @@ class SuspendInclusiveClockTests(unittest.TestCase):
         clock = SuspendInclusiveClock()
         first = clock.now()
         self.assertGreaterEqual(clock.now(), first, msg="monotonic")
+
+
+class MonotonicAwakeClockTests(unittest.TestCase):
+    """The age of a sample does not run while the machine sleeps."""
+
+    def test_it_reads_the_monotonic_clock_that_stops_in_a_sleep(self) -> None:
+        """Not `CLOCK_MONOTONIC`, which keeps counting."""
+        with (
+            mock.patch("time.clock_gettime", return_value=1234.5),
+            mock.patch("time.monotonic", return_value=7.0),
+        ):
+            reading = MonotonicAwakeClock().awake_s()
+        self.assertEqual(reading, 7.0, msg="the reading comes from time.monotonic")
 
 
 if __name__ == "__main__":

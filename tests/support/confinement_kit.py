@@ -15,7 +15,10 @@ from agents_dispatcher.adapters.system.seatbelt_confinement import (
     SeatbeltConfinement,
 )
 from agents_dispatcher.adapters.system.seatbelt_profile import ProviderProfile
-from agents_dispatcher.adapters.system.system_clock import SuspendInclusiveClock
+from agents_dispatcher.adapters.system.system_clock import (
+    MonotonicAwakeClock,
+    SuspendInclusiveClock,
+)
 from agents_dispatcher.adapters.system.system_sleeper import SystemSleeper
 from agents_dispatcher.application.containment import ContainmentCleanup
 from agents_dispatcher.application.ports import (
@@ -169,6 +172,7 @@ def real_confinement(  # noqa: PLR0913 - one keyword per thing a process test va
         ),
         table=real_table,
         clock=SuspendInclusiveClock(),
+        awake=MonotonicAwakeClock(),
         census=LibprocCensus(real_table),
         signaller=signaller if signaller is not None else OsSignaller(real_table),
         sleeper=SystemSleeper(),

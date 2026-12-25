@@ -135,7 +135,7 @@ def make_rig(  # noqa: PLR0913 - one knob per thing a test scripts
         store=book,
         sweeper=SpySweeper(journal),
         launcher=launcher,
-        clock=clock,
+        awake=clock,
         sleeper=sleeper,
         renderer=JsonReportRenderer(),
         default_limits=DEFAULTS,
