@@ -170,6 +170,36 @@ class NoRepositoryTests(RemoverCase):
         self.gone()
 
 
+class GitRefusesTests(RemoverCase):
+    """The repository is there and Git will not use it: that is not a repository that is gone."""
+
+    def refused(self) -> None:
+        """Check that the folder went, and that the run can still be found."""
+        with self.assertRaisesRegex(WorkspaceError, "the folder is gone", msg="said"):
+            self.remove()
+        self.assertFalse(self.sandbox.exists(), msg="folder")
+        self.assertTrue(self.lock.exists(), msg="found by the next cleanup")
+
+    def test_a_config_git_cannot_read(self) -> None:
+        """Every call ends with an error."""
+        (Path(self.repo) / ".git" / "config").write_text("[broken", encoding="utf-8")
+        self.refused()
+
+    def test_a_repository_that_may_not_be_read(self) -> None:
+        """A permission, not an absence."""
+        inside = Path(self.repo) / ".git"
+        inside.chmod(0)
+        self.addCleanup(inside.chmod, 0o700)
+        self.refused()
+
+    def test_a_run_started_in_a_subfolder_of_the_repository(self) -> None:
+        """Its repository is the one above; the record goes."""
+        sub = Path(self.repo) / "sub"
+        sub.mkdir()
+        self.assertTrue(self.remover().remove_folder(RUN_ID, str(sub)), msg="done")
+        self.assertEqual(self.records(), 1, msg="theirs only")
+
+
 class GitFailsTests(RemoverCase):
     """Git or the work log fails after the folder is gone."""
 
