@@ -12,7 +12,7 @@ from agents_dispatcher.adapters.system.sqlite_run_store import SCHEMA_VERSION, S
 from agents_dispatcher.application.ports import AcceptStamp
 from agents_dispatcher.composition.account_store import open_account_store
 from agents_dispatcher.composition.wiring import load_account_settings
-from agents_dispatcher.domain.run import RunState
+from agents_dispatcher.domain.run import RunId, RunState
 from tests.support.clock import FakeClock
 from tests.support.fake_world import FakeWorld
 from tests.support.run_spies import RUN_ID
@@ -36,15 +36,28 @@ class Boot:
 class NoOwners:
     """No supervisor holds any run."""
 
-    def owner_alive(self, run_id: object) -> bool:
+    def owner_alive(self, run_id: RunId) -> bool:  # noqa: ARG002 - the port's signature
         """Say so."""
         return False
+
+    def last_alive(self, run_id: RunId) -> float | None:  # noqa: ARG002 - the port's signature
+        """Know of none."""
+        return None
 
 
 class NoResiduals:
     """An unclaimed run has no processes to report."""
 
-    def record(self, *_: object, **__: object) -> None:
+    def unreadable(self, run_id: RunId, names: tuple[str, ...]) -> None:
+        """Keep nothing."""
+
+    def held(self, run_id: RunId, names: tuple[str, ...]) -> None:
+        """Keep nothing."""
+
+    def unseen(self, run_id: RunId) -> None:
+        """Keep nothing."""
+
+    def folder_kept(self, run_id: RunId, folder: str, reason: str) -> None:
         """Keep nothing."""
 
 
@@ -129,6 +142,8 @@ class SweepTests(UnclaimedCase):
                 store = self.store()
                 store.accept(accepted())
                 self.boot.value = now
+                self.clock.advance(1.0)
+                self.assertFalse(self.swept(store), msg="young")
                 self.clock.suspend(BOUND_S + 1.0)
                 self.assertTrue(self.swept(store), msg="by wall time")
 

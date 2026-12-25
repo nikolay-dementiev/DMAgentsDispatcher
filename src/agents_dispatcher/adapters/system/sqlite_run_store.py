@@ -29,6 +29,7 @@ from agents_dispatcher.adapters.system.sqlite_sightings import (
 from agents_dispatcher.application.errors import CapacityContendedError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
+    AcceptStamp,
     FinishRecord,
     HeldRun,
     ProcessIdentity,
@@ -52,7 +53,7 @@ from agents_dispatcher.domain.views import (
     stop_disposition,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 # Columns added after version 1, with the version that added them; an older store gains them by
 # ALTER TABLE. A routing column's default is what a run stored before routing existed was.
 _ADDED_COLUMNS = (
@@ -73,8 +74,10 @@ _ADDED_COLUMNS = (
     ("caller_ref", "TEXT"),
     ("kept_reason", "TEXT"),
     ("text_removed_at", "REAL"),
+    ("accepted_boot_id", "TEXT"),
+    ("accepted_awake_s", "REAL"),
 )
-_ALTERABLE_VERSIONS = (2, 3, 4, 5, 6, 7)
+_ALTERABLE_VERSIONS = (2, 3, 4, 5, 6, 7, 8)
 BACKUP_SUFFIX = ".v1.bak"
 M1_LOCK_NAME = "supervisor.lock"
 _SYNCHRONOUS_EXTRA = 3
@@ -121,7 +124,9 @@ _RUNS = """CREATE TABLE runs (
         path_until REAL,
         caller_ref TEXT,
         kept_reason TEXT,
-        text_removed_at REAL
+        text_removed_at REAL,
+        accepted_boot_id TEXT,
+        accepted_awake_s REAL
     )"""
 _MARKS = (
     "CREATE TABLE IF NOT EXISTS provider_marks ("
@@ -287,6 +292,7 @@ class SqliteRunStore:
         connect: Callable[[str], sqlite3.Connection] = _default_connect,
         warn: Callable[[str], None] = write_warning,
         account_clock: AccountClock | None = None,
+        accept_stamp: Callable[[], AcceptStamp] | None = None,
     ) -> None:
         """Create the private file and the schema, or verify an existing store.
 
@@ -298,6 +304,7 @@ class SqliteRunStore:
         self._busy_ms = round(busy_s * 1000)
         self._connect = connect
         self._account_clock = account_clock
+        self._accept_stamp = accept_stamp
         _create_private_file(path)
         _remove_unheld_m1_lock(path, warn)
         with self._write() as connection:
@@ -317,6 +324,17 @@ class SqliteRunStore:
         """Store the worker group identity."""
         self._update(run_id, "pgid = ?, pg_start_time = ?", (identity.pgid, identity.start_time_s))
 
+    def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+        """Return the awake stamp of the accept; None for a row written without one."""
+        with self._read() as connection:
+            row = connection.execute(
+                "SELECT accepted_boot_id, accepted_awake_s FROM runs WHERE run_id = ?",
+                (run_id.value,),
+            ).fetchone()
+        if row is None or row[1] is None:
+            return None
+        return AcceptStamp(row[0], row[1])
+
     def accept(self, run: AcceptedRun, *, capacity: int | None = None) -> None:
         """Store a new run in state ACCEPTED with what `start` knows.
 
@@ -329,12 +347,13 @@ class SqliteRunStore:
                 and self._count_active(connection, run.routing.provider) >= capacity
             ):
                 raise CapacityContendedError(run.routing.provider)
+            stamp = None if self._accept_stamp is None else self._accept_stamp()
             try:
                 connection.execute(
                     "INSERT INTO runs (run_id, repo, task, branch, state, started_at, hard_s,"
                     " memory_bytes, task_type, mode, provider, model, effort, route_json,"
-                    " revision, caller_ref)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+                    " revision, caller_ref, accepted_boot_id, accepted_awake_s)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                     (
                         run.run_id.value,
                         run.repo,
@@ -351,6 +370,8 @@ class SqliteRunStore:
                         run.routing.effort,
                         json.dumps([item.as_dict() for item in run.routing.route]),
                         run.caller_ref,
+                        None if stamp is None else stamp.boot_id,
+                        None if stamp is None else stamp.awake_s,
                     ),
                 )
             except sqlite3.IntegrityError as error:

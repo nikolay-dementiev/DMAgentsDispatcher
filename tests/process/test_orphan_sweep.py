@@ -22,6 +22,7 @@ from agents_dispatcher.application.containment import CleanupResult, CleanupVerd
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
+    AcceptStamp,
     BootIdentity,
     FinishRecord,
     LoggedProcesses,
@@ -333,6 +334,9 @@ class OrphanSweepTests(HardTimeoutCase):
 
             def finish(self, run_id: RunId, record: FinishRecord) -> None:
                 real.finish(run_id, record)
+
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
 
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 if run_id == broken:
@@ -848,6 +852,9 @@ class OrphanSweepTests(HardTimeoutCase):
                 message = "already finished"
                 raise RunStoreError(message)
 
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
+
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 return real.finish_unclaimed(run_id, record)
 
@@ -890,6 +897,9 @@ class OrphanSweepTests(HardTimeoutCase):
             def finish(self, run_id: RunId, record: FinishRecord) -> None:  # noqa: ARG002
                 message = "disk is full"
                 raise RunStoreError(message)
+
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
 
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 return real.finish_unclaimed(run_id, record)

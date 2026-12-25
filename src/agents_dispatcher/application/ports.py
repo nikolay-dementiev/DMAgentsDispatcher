@@ -200,6 +200,14 @@ class Clock(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class AcceptStamp:
+    """When a run was accepted, on the scale that stands still while the machine sleeps."""
+
+    boot_id: str | None  # awake times compare only within one boot
+    awake_s: float
+
+
 class AwakeClock(Protocol):
     """A monotonic clock that stands still while the machine sleeps (ARCH section 4.7).
 

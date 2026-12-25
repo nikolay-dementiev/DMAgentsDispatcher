@@ -123,7 +123,7 @@ class StoreTests(ListerCase):
         self.assertEqual(self.ids(RunListQuery(limit=10)), [new.value, old.value], msg="both")
         with closing(sqlite3.connect(self.path)) as connection:
             version = connection.execute("SELECT version FROM schema_meta").fetchone()
-        self.assertEqual(version, (8,), msg="migrated")
+        self.assertEqual(version, (9,), msg="migrated")
 
 
 if __name__ == "__main__":
