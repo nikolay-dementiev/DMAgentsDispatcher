@@ -205,5 +205,43 @@ class ObserverTests(unittest.TestCase):
         self.assertIsNone(self.observer.lost(), "nothing lost")
 
 
+class SleepTests(unittest.TestCase):
+    """A sleep of the machine ages no look; a stall of the awake machine still does."""
+
+    def setUp(self) -> None:
+        """Create a world, a clock and an observer that has looked once."""
+        super().setUp()
+        self.world = FakeWorld()
+        self.clock = FakeClock()
+        self.observer = RunObserver(self.world, self.clock, SETTINGS, facts())
+        self.observer.memory()
+
+    def test_a_sleep_between_two_looks_is_no_loss(self) -> None:
+        """Neither before the next look nor after it."""
+        self.clock.suspend(3600.0)
+        self.assertIsNone(self.observer.lost(), "the last look is as fresh as before the sleep")
+        self.observer.memory()
+        self.assertIsNone(self.observer.lost(), "and after the next one")
+
+    def test_a_sleep_during_a_look_is_no_loss(self) -> None:
+        """The look that was slept through is not a slow one."""
+        self.world.after_look = lambda: self.clock.suspend(3600.0)
+        self.clock.advance(1.0)
+        self.observer.memory()
+        self.assertIsNone(self.observer.lost(), "nothing lost by sleeping")
+
+    def test_the_time_until_the_next_look_does_not_shrink_in_a_sleep(self) -> None:
+        """The interval is one of awake time."""
+        self.clock.advance(0.4)
+        self.clock.suspend(3600.0)
+        self.assertAlmostEqual(self.observer.next_look_in(), 0.6, msg="still to wait")
+
+    def test_a_stall_of_the_awake_machine_is_still_a_loss(self) -> None:
+        """Time that passed awake counts, also after a sleep."""
+        self.clock.suspend(3600.0)
+        self.clock.advance(SETTINGS.process_max_age_s + 0.1)
+        self.assertIsNotNone(self.observer.lost(), "too old")
+
+
 if __name__ == "__main__":
     unittest.main()

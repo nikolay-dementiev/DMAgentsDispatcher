@@ -25,7 +25,7 @@ from agents_dispatcher.application.ports import (
 from agents_dispatcher.application.settings import ObservationSettings, WalkSettings
 from agents_dispatcher.domain.process import Absence
 from agents_dispatcher.domain.routing import TaskMode
-from agents_dispatcher.domain.run import Limits, RunId
+from agents_dispatcher.domain.run import LimitKind, Limits, RunId
 from tests.support.cleanup_observer import SpyCleanupObserver
 from tests.support.clock import FakeClock
 from tests.support.fake_world import FakeWorld
@@ -47,6 +47,7 @@ class QuietShim:
         self.waits: list[float] = []
         self._clock = clock
         self._ended = False
+        self.sleep_at: tuple[int, float] | None = None  # the turn the machine sleeps in, how long
 
     def read_line(self, timeout_s: float) -> str | None:
         """Wait the whole timeout with nothing to say, until the last turn."""
@@ -54,6 +55,8 @@ class QuietShim:
             return ""
         self.waits.append(timeout_s)
         self._clock.advance(timeout_s)
+        if self.sleep_at is not None and len(self.waits) == self.sleep_at[0]:
+            self._clock.suspend(self.sleep_at[1])
         if len(self.waits) < TURNS:
             return None
         self._ended = True
@@ -116,7 +119,13 @@ class NoSleeper:
 class WatchLoopTests(unittest.TestCase):
     """The loop around the observer."""
 
-    def run_watch(self, world: FakeWorld) -> tuple[QuietShim, ExecutionOutcome]:
+    def run_watch(
+        self,
+        world: FakeWorld,
+        *,
+        sleep_at: tuple[int, float] | None = None,
+        sleep_in_look: tuple[int, float] | None = None,
+    ) -> tuple[QuietShim, ExecutionOutcome]:
         """Run one confined worker whose shim stays quiet."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -126,6 +135,10 @@ class WatchLoopTests(unittest.TestCase):
         (root / "logs" / "stdout.txt").touch()  # the shim would have opened it
         clock = FakeClock()
         shim = QuietShim(clock)
+        shim.sleep_at = sleep_at
+        if sleep_in_look is not None:
+            number, seconds = sleep_in_look
+            world.after_look = lambda: clock.suspend(seconds) if world.looks == number else None
         confinement = SeatbeltConfinement(
             ConfinementConfig(
                 denied_reads=(),
@@ -176,6 +189,19 @@ class WatchLoopTests(unittest.TestCase):
         self.assertIn(RETRY_S, [round(wait, 6) for wait in shim.waits], msg="woke for the retry")
         self.assertIsNone(outcome.observation_lost, msg="nothing lost")
         self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
+
+    def test_a_run_survives_a_sleep_of_the_machine(self) -> None:
+        """A sleep during a look, within the hard limit: nothing is lost and nothing is over."""
+        _shim, outcome = self.run_watch(FakeWorld(), sleep_in_look=(2, 300.0))
+        self.assertIsNone(outcome.observation_lost, msg="nothing lost")
+        self.assertIsNone(outcome.limit_hit, msg="no limit")
+        self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
+
+    def test_a_run_that_slept_past_its_hard_limit_is_ended_as_overdue(self) -> None:
+        """The hard limit counts the sleep, and it is judged before any look."""
+        _shim, outcome = self.run_watch(FakeWorld(), sleep_at=(2, 3600.0))
+        self.assertEqual(outcome.limit_hit, LimitKind.TIME, msg="overdue")
+        self.assertIsNone(outcome.observation_lost, msg="not a lost view")
 
 
 if __name__ == "__main__":

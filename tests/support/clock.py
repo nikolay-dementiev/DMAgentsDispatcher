@@ -7,10 +7,20 @@ class FakeClock:
     def __init__(self, start: float = 0.0) -> None:
         """Start the clock at ``start`` seconds."""
         self._now = start
+        self._asleep = 0.0
 
     def now(self) -> float:
         """Return the current time in seconds; reading never moves it."""
         return self._now
+
+    def awake_s(self) -> float:
+        """Return the seconds the machine was awake: `now` without the time it slept."""
+        return self._now - self._asleep
+
+    def suspend(self, seconds: float) -> None:
+        """Let the machine sleep for ``seconds``: `now` moves, the awake time does not."""
+        self.advance(seconds)
+        self._asleep += seconds
 
     def advance(self, seconds: float) -> None:
         """Move time forward by ``seconds``; a negative step is a test bug."""
