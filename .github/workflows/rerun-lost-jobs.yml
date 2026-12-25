@@ -3,6 +3,9 @@
 # It asks ("Re-run failed jobs") only when the run of "CI" or "macOS 26" ended as failed, at least
 # one job has no runner and no step, and no job that started ended badly. It stops at attempt 5,
 # and it leaves alone a pull request run that a newer one has followed, which a re-run would cancel.
+# That look is best effort: a push made just before the re-run is asked for can still be cancelled.
+# Not known yet: whether a re-run asked for with this token raises `workflow_run` again. If it does
+# not, a lost job is asked for once.
 #
 # Why it may write: re-running needs the write right on Actions. With it a job can restart, cancel
 # and delete runs; it cannot read or change the code. So it checks nothing out, uses no action, and puts only
@@ -73,7 +76,7 @@ jobs:
               path = f"/repos/{repository}/actions/workflows/{run['workflow_id']}/runs?{query}"
               return any(
                   other["run_number"] > run["run_number"]
-                  and other["head_repository"]["id"] == run["head_repository"]["id"]
+                  and (other["head_repository"] or {}).get("id") == run["head_repository"]["id"]
                   for other in call("GET", path)["workflow_runs"]
               )
 

@@ -592,8 +592,8 @@ Python 3.12, 3.13 and 3.14; 3.14 is the default interpreter of the project
 environment. GitHub runs these checks on every pull request and every push to
 `main`: lint, format, types and the build on Linux, the tests on macOS 27. The
 tests also run with 3.12 on macOS 26 after every merge to `main` and once a week.
-When GitHub gives a job no machine, a third workflow asks for that job again, up to
-five attempts; a job that ran and failed stays red.
+When GitHub gives a job no machine, a third workflow asks for that job again, at most
+up to the fifth attempt; a job that ran and failed stays red.
 Run them from the repository root:
 
 ```
