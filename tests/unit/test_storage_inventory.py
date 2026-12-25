@@ -55,6 +55,7 @@ class InventoryCase(unittest.TestCase):
         self.write(f"logs/runs/{LIVE.value}/run.log", "live")
         self.write(f"logs/runs/{ENDED.value}/run.log", "ended")
         self.write("logs/foreign.txt", "not ours")
+        self.write("logs/runs/mine/run.log", "not ours")
 
     def write(self, name: str, text: str) -> None:
         """Write a file below the root."""

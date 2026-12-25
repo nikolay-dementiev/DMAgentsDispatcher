@@ -14,6 +14,10 @@ DAY_S = 86400
 NOW = 1796236205.0
 OLD = NOW - 31 * DAY_S
 YOUNG = NOW - 29 * DAY_S
+R1 = "11111111-1111-4111-8111-111111111111"
+R2 = "22222222-2222-4222-8222-222222222222"
+HELD = "33333333-3333-4333-8333-333333333333"
+GONE = "44444444-4444-4444-8444-444444444444"
 
 
 def older_than(days: int) -> LogExpiry:
@@ -104,47 +108,60 @@ class RetentionTests(unittest.TestCase):
 
     def test_old_run_files_go_and_an_emptied_run_folder_goes_with_them(self) -> None:
         """`runs/<id>/run.log` and `run.1.log`."""
-        make(self.folder / "runs" / "r1" / "run.log", OLD)
-        make(self.folder / "runs" / "r1" / "run.1.log", OLD)
+        make(self.folder / "runs" / R1 / "run.log", OLD)
+        make(self.folder / "runs" / R1 / "run.1.log", OLD)
         removed, _ = self.apply()
-        self.assertEqual(removed, ["runs/r1/run.1.log", "runs/r1/run.log"], msg="both files")
-        self.assertFalse((self.folder / "runs" / "r1").exists(), msg="the emptied folder is gone")
+        self.assertEqual(removed, [f"runs/{R1}/run.1.log", f"runs/{R1}/run.log"], msg="both files")
+        self.assertFalse((self.folder / "runs" / R1).exists(), msg="the emptied folder is gone")
         self.assertTrue((self.folder / "runs").is_dir(), msg="`runs` itself stays")
 
     def test_a_run_folder_that_holds_a_foreign_file_stays_with_it(self) -> None:
         """Only the SDK's own file is removed."""
-        make(self.folder / "runs" / "r1" / "run.log", OLD)
-        foreign = make(self.folder / "runs" / "r1" / "keep.txt", OLD)
+        make(self.folder / "runs" / R1 / "run.log", OLD)
+        foreign = make(self.folder / "runs" / R1 / "keep.txt", OLD)
         self.apply()
         self.assertTrue(foreign.exists(), msg="the foreign file stays")
-        self.assertFalse((self.folder / "runs" / "r1" / "run.log").exists(), msg="ours went")
+        self.assertFalse((self.folder / "runs" / R1 / "run.log").exists(), msg="ours went")
 
     def test_a_young_run_file_stays(self) -> None:
         """Age counts for the run files too."""
-        make(self.folder / "runs" / "r1" / "run.log", YOUNG)
+        make(self.folder / "runs" / R1 / "run.log", YOUNG)
         self.assertEqual(self.apply(), ([], []), msg="nothing removed")
 
+    def test_a_folder_that_no_run_id_names_is_not_looked_into(self) -> None:
+        """Only what this SDK named: the folder too, also when its name is no UTF-8."""
+        foreign = make(self.folder / "runs" / "mine" / "run.log", OLD)
+        named: list[FileState] = []
+
+        def expiry(states: Sequence[FileState]) -> Callable[[FileState], bool]:
+            named.extend(states)
+            return lambda _state: True
+
+        report = apply_retention(str(self.folder), expiry)
+        self.assertEqual((report.removed, named), ((), []), msg="neither named nor removed")
+        self.assertTrue(foreign.exists(), msg="stays")
+
     def test_a_linked_run_folder_is_not_followed(self) -> None:
-        """`runs/r2` points at another folder with an old `run.log`: untouched."""
+        """`runs/<id>` points at another folder with an old `run.log`: untouched."""
         elsewhere = self.root / "elsewhere"
         make(elsewhere / "run.log", OLD)
         (self.folder / "runs").mkdir()
-        (self.folder / "runs" / "r2").symlink_to(elsewhere)
+        (self.folder / "runs" / R2).symlink_to(elsewhere)
         self.assertEqual(self.apply(), ([], []), msg="nothing removed")
         self.assertTrue((elsewhere / "run.log").exists(), msg="the other folder is untouched")
 
     def test_a_linked_runs_folder_is_not_followed(self) -> None:
         """`runs` itself is a link: nothing below it is touched."""
         elsewhere = self.root / "elsewhere"
-        make(elsewhere / "r1" / "run.log", OLD)
+        make(elsewhere / R1 / "run.log", OLD)
         (self.folder / "runs").symlink_to(elsewhere)
         self.assertEqual(self.apply(), ([], []), msg="nothing removed")
-        self.assertTrue((elsewhere / "r1" / "run.log").exists(), msg="the other side is untouched")
+        self.assertTrue((elsewhere / R1 / "run.log").exists(), msg="the other side is untouched")
 
     def test_a_folder_named_run_log_inside_a_run_folder_is_left_alone(self) -> None:
         """Only files."""
-        (self.folder / "runs" / "r1" / "run.log").mkdir(parents=True)
-        os.utime(self.folder / "runs" / "r1" / "run.log", (OLD, OLD))
+        (self.folder / "runs" / R1 / "run.log").mkdir(parents=True)
+        os.utime(self.folder / "runs" / R1 / "run.log", (OLD, OLD))
         self.assertEqual(self.apply(), ([], []), msg="nothing removed")
 
     def test_a_file_that_cannot_be_removed_is_reported_and_the_others_still_go(self) -> None:
@@ -168,25 +185,25 @@ class RetentionTests(unittest.TestCase):
         """A digit of another script is not a date digit; only ASCII digits are."""
         arabic = "agentsd-\u0662\u0660\u0662\u0666-10-01.log"
         make(self.folder / arabic, OLD)
-        make(self.folder / "runs" / "r1" / "run.\u0661.log", OLD)
+        make(self.folder / "runs" / R1 / "run.\u0661.log", OLD)
         self.assertEqual(self.apply(), ([], []), msg="nothing removed")
         self.assertEqual(len(list(self.folder.iterdir())), 2, msg="both entries stay")
 
     def test_a_run_folder_that_cannot_be_removed_for_another_reason_is_reported(self) -> None:
         """Only a folder that is not empty or already gone is the intent; any other error counts."""
-        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        make(self.folder / "runs" / R1 / "run.log", OLD)
         real_rmdir = Path.rmdir
 
         def rmdir(path: Path) -> None:
-            if path.name == "r1":
+            if path.name == R1:
                 message = "denied"
                 raise PermissionError(message)
             real_rmdir(path)
 
         with mock.patch.object(Path, "rmdir", rmdir):
             removed, failed = self.apply()
-        self.assertEqual(removed, ["runs/r1/run.log"], msg="the file went")
-        self.assertEqual(failed, ["runs/r1"], msg="the folder error is reported")
+        self.assertEqual(removed, [f"runs/{R1}/run.log"], msg="the file went")
+        self.assertEqual(failed, [f"runs/{R1}"], msg="the folder error is reported")
 
     def test_a_log_folder_that_does_not_exist_is_nothing_to_do_and_is_not_created(self) -> None:
         """A fresh account."""
@@ -197,16 +214,16 @@ class RetentionTests(unittest.TestCase):
 
     def test_the_files_of_a_run_that_is_kept_survive_however_old(self) -> None:
         """A run that is not over, or is in quarantine, needs its log until it is resolved."""
-        make(self.folder / "runs" / "held" / "run.log", OLD)
-        make(self.folder / "runs" / "gone" / "run.log", OLD)
-        removed, failed = self.apply(kept=frozenset({"held"}))
-        self.assertEqual(removed, ["runs/gone/run.log"], msg="only the unkept run is removed")
+        make(self.folder / "runs" / HELD / "run.log", OLD)
+        make(self.folder / "runs" / GONE / "run.log", OLD)
+        removed, failed = self.apply(kept=frozenset({HELD}))
+        self.assertEqual(removed, [f"runs/{GONE}/run.log"], msg="only the unkept run is removed")
         self.assertEqual(failed, [], msg="nothing failed")
-        self.assertTrue((self.folder / "runs" / "held" / "run.log").exists(), msg="held stays")
+        self.assertTrue((self.folder / "runs" / HELD / "run.log").exists(), msg="held stays")
 
     def test_when_the_kept_runs_are_not_known_no_run_file_is_removed(self) -> None:
         """A store that cannot be read must never turn into a deletion; daily files still go."""
-        make(self.folder / "runs" / "r1" / "run.log", OLD)
+        make(self.folder / "runs" / R1 / "run.log", OLD)
         make(self.folder / "agentsd-2026-10-01.log", OLD)
         removed, _failed = self.apply(kept=None)
         self.assertEqual(removed, ["agentsd-2026-10-01.log"], msg="only the daily file goes")
@@ -224,17 +241,17 @@ class SeenStateTests(unittest.TestCase):
     def test_every_candidate_is_named_with_its_state_also_one_that_is_held(self) -> None:
         """What is not named would lose its first sighting."""
         make(self.folder / "agentsd-2026-10-01.log", OLD, "four")
-        held = make(self.folder / "runs" / "held" / "run.log", OLD)
+        held = make(self.folder / "runs" / HELD / "run.log", OLD)
         named: list[FileState] = []
 
         def expiry(states: Sequence[FileState]) -> Callable[[FileState], bool]:
             named.extend(states)
             return lambda _state: True
 
-        apply_retention(str(self.folder), expiry, frozenset({"held"}))
+        apply_retention(str(self.folder), expiry, frozenset({HELD}))
         self.assertEqual(
             sorted((state.path, state.size) for state in named),
-            [("agentsd-2026-10-01.log", 4), ("runs/held/run.log", 2)],
+            [("agentsd-2026-10-01.log", 4), (f"runs/{HELD}/run.log", 2)],
             msg="both, with their sizes",
         )
         self.assertTrue(held.exists(), msg="named but not removed")
