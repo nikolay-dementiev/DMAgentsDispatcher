@@ -8,12 +8,13 @@ from pathlib import Path
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.sqlite_sightings import AccountClock
 from agents_dispatcher.adapters.system.storage_inventory import DiskStorageInventory, Places
+from agents_dispatcher.adapters.system.work_log_retention import file_state
 from agents_dispatcher.application.errors import RunStoreError
-from agents_dispatcher.application.ports import AcceptedRun, FinishRecord
-from agents_dispatcher.application.storage_report import Inventory
+from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, ProcessIdentity
+from agents_dispatcher.application.storage_report import FoundFile, Inventory
 from agents_dispatcher.domain.retention import Sighting
 from agents_dispatcher.domain.routing import RunRouting, TaskMode
-from agents_dispatcher.domain.run import Limits, RunId, RunState, TerminalReason
+from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
 
 ENDED = RunId("3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a")
 LIVE = RunId("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
@@ -117,6 +118,55 @@ class FoundTests(InventoryCase):
         before = self.state()
         self.take()
         self.assertEqual(self.state(), before, msg="untouched")
+
+
+class PreviewAgreesWithThePassTests(InventoryCase):
+    """What the preview calls removable is what the pass would remove."""
+
+    def store(self) -> SqliteRunStore:
+        """Open the store of the account."""
+        clock = AccountClock(lambda: Sighting(1000.0, "boot", 5.0), 3600.0)
+        return SqliteRunStore(
+            self.places.store, epoch_s=lambda: 1000.0, busy_s=2.0, account_clock=clock
+        )
+
+    def log(self, name: str) -> FoundFile:
+        """Return what the look says of one log file."""
+        (found,) = [file for file in self.take().files if file.path.endswith(name)]
+        return found
+
+    def test_a_released_run_holds_its_log_until_it_is_shown_gone(self) -> None:
+        """A later look at its processes reads that log."""
+        store = self.store()
+        would_be = FinishRecord(TerminalReason.FAILED, None, 0, None, 1, 1.0, "failed")
+        store.claim(LIVE, ProcessIdentity(pgid=4321, start_time_s=55.5))
+        store.set_state(LIVE, RunState.FINALIZING)
+        store.quarantine(
+            LIVE, would_be, (Survivor(pid=901, start_time=1234.5, sources=("group",)),)
+        )
+        store.release(LIVE, would_be, note="by hand", released_at=1000.0)
+        self.assertTrue(self.log(f"{LIVE.value}/run.log").held, msg="held after the release")
+        store.mark_verified(LIVE, verified_at=1000.0)
+        self.assertFalse(self.log(f"{LIVE.value}/run.log").held, msg="free once shown gone")
+
+    def test_a_log_file_that_changed_has_no_old_age(self) -> None:
+        """Noted in one state, it is another file in the next."""
+        path = self.root / "logs" / "agentsd-2026-01-01.log"
+        relative = "agentsd-2026-01-01.log"
+        store = self.store()
+        store.note_logs([file_state(relative, path.stat())])
+        self.assertIsNotNone(self.log(relative).first_seen, msg="as noted")
+        self.write(f"logs/{relative}", "day and more")
+        self.assertIsNone(self.log(relative).first_seen, msg="changed since")
+
+    def test_the_scratch_of_the_login_inspector_is_not_listed(self) -> None:
+        """It lies in the run area and is the SDK's own."""
+        self.write("runs/inspect/scratch", "x")
+        self.assertEqual(
+            [Path(item.path).name for item in self.take().unknown],
+            ["notes"],
+            msg="only the foreign folder",
+        )
 
 
 class UnreadableTests(InventoryCase):

@@ -10,11 +10,11 @@ from agents_dispatcher.adapters.system.sqlite_run_lister import SqliteRunLister
 from agents_dispatcher.adapters.system.sqlite_run_store import SqliteRunStore
 from agents_dispatcher.adapters.system.sqlite_sightings import AccountClock
 from agents_dispatcher.application.errors import RunStoreError
-from agents_dispatcher.application.ports import AcceptedRun, FinishRecord
+from agents_dispatcher.application.ports import AcceptedRun, FinishRecord, ProcessIdentity
 from agents_dispatcher.application.run_listing import RunListQuery
 from agents_dispatcher.domain.retention import FileState, KeptReason, Sighting
 from agents_dispatcher.domain.routing import RunRouting, TaskMode
-from agents_dispatcher.domain.run import Limits, RunId, TerminalReason
+from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
 
 HOUR = 3600.0
 RUN = RunId("3f2b8c1e-5d4a-4b7e-9c3a-1f2e3d4c5b6a")
@@ -124,6 +124,21 @@ class SightingTests(StoreCase):
             self.store.finish(RUN, RECORD)
         self.assertEqual(self.walls(), [], msg="rolled back")
 
+    def test_showing_a_released_run_gone_writes_a_row(self) -> None:
+        """The age of a released run counts from that row."""
+        would_be = FinishRecord(TerminalReason.FAILED, None, 0, None, 1, 1.0, "failed")
+        self.store.accept(accepted())
+        self.store.claim(RUN, ProcessIdentity(pgid=4321, start_time_s=55.5))
+        self.store.set_state(RUN, RunState.FINALIZING)
+        self.store.quarantine(
+            RUN, would_be, (Survivor(pid=901, start_time=1234.5, sources=("group",)),)
+        )
+        self.store.release(RUN, would_be, note="by hand", released_at=self.clock.wall)
+        before = len(self.walls())
+        self.clock.wall += 5
+        self.store.mark_verified(RUN, verified_at=self.clock.wall)
+        self.assertEqual(self.walls()[before:], [self.clock.wall], msg="one row, within the hour")
+
     def test_a_store_without_an_account_clock_cannot_note(self) -> None:
         """A silent skip would leave ages to be counted from older rows."""
         store = SqliteRunStore(self.path, epoch_s=lambda: 1.0, busy_s=2.0)
@@ -208,6 +223,7 @@ class VersionTests(StoreCase):
             "ALTER TABLE runs DROP COLUMN kept_reason",
             "ALTER TABLE runs DROP COLUMN text_removed_at",
             "DROP TABLE account_seen",
+            "DROP TABLE log_seen",
             "UPDATE schema_meta SET version = 7",
         ):
             connection.execute(statement)
@@ -215,6 +231,7 @@ class VersionTests(StoreCase):
         store = SqliteRunStore(self.path, epoch_s=lambda: 1.0, busy_s=2.0)
         self.assertIsNone(store.get(RUN).kept_reason, msg="no reason")
         self.assertEqual(store.sightings(), [], msg="no sighting")
+        self.assertEqual(store.note_logs([]), {}, msg="the table of log files is there")
 
 
 if __name__ == "__main__":
