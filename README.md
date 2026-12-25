@@ -508,7 +508,9 @@ A sleep of the machine counts for the time limit and the durations: `watchdog.ha
 duration in a report and the timeout of `wait` all run while it sleeps, and a run that slept past
 its limit is ended as overdue as soon as the machine wakes. It does not count for watching: the
 intervals and maximum ages of the looks (`process.observation.*`, `resources.walk.*`) and
-`watchdog.startup_s` are awake time, so a sleep alone ends no run.
+`watchdog.startup_s` are awake time, so a sleep does not make a look or the start-up wait too old.
+One exception: a run that no supervisor has taken over yet is judged by another command on the
+calendar time since it was accepted, so a sleep in that moment can end it as `LAUNCH_LOST`.
 
 Known gaps, stated as residual risk: descendants are found by polling the process table, with
 no kqueue, so a process that starts and ends between two looks is not seen. A process that
