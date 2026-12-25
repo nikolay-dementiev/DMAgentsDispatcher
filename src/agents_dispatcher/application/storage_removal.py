@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
+from agents_dispatcher.application.cleanup_notes import added_notes
 from agents_dispatcher.application.errors import RunStoreError, WorkLogError, WorkspaceError
 from agents_dispatcher.application.storage_report import (
     LEFTOVERS,
@@ -129,7 +130,7 @@ class ApplyStorage:
 
 def _why(error: Exception) -> str:
     """Return the message with the notes on it: they name what could not be unlocked."""
-    return "; ".join((str(error), *getattr(error, "__notes__", ())))
+    return "; ".join((str(error), *added_notes(error)))
 
 
 def _merged(items: list[ReportItem], done: dict[RunId, list[ReportItem]]) -> list[ReportItem]:
