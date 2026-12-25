@@ -3,16 +3,48 @@
 import shutil
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 from agents_dispatcher.adapters.system.git_workspace import GitWorkspace
 from agents_dispatcher.adapters.system.run_folder_remover import DiskFolderRemover
 from agents_dispatcher.adapters.system.run_owner_lock import FileRunOwners
-from agents_dispatcher.application.errors import WorkspaceError
-from agents_dispatcher.domain.run import RunId
+from agents_dispatcher.application.errors import WorkLogError, WorkspaceError
+from agents_dispatcher.application.ports import (
+    CompletedRun,
+    ProcessSpec,
+    ProcessStarter,
+    ProcessStartError,
+)
 from tests.support.git_repo import git, make_repo
 from tests.support.process_kit import plain_starter
 from tests.support.run_spies import RUN_ID
+
+
+class Watching:
+    """A starter that looks around before every process."""
+
+    def __init__(self, look: Callable[[], None]) -> None:
+        """Keep what to do before a process starts."""
+        self._look = look
+        self._real = plain_starter()
+
+    def run(self, spec: ProcessSpec) -> CompletedRun:
+        """Look, then run."""
+        self._look()
+        return self._real.run(spec)
+
+
+class Refusing:
+    """A starter under which no process starts."""
+
+    def __init__(self, error: Exception) -> None:
+        """Keep what every start ends with."""
+        self._error = error
+
+    def run(self, _spec: ProcessSpec) -> CompletedRun:
+        """Refuse."""
+        raise self._error
 
 
 class RemoverCase(unittest.TestCase):
@@ -35,13 +67,13 @@ class RemoverCase(unittest.TestCase):
         self.lock = self.root / "control" / "locks" / f"{RUN_ID.value}.lock"
         self.repository = str(self.repo)
 
-    def remover(self) -> DiskFolderRemover:
+    def remover(self, starter: ProcessStarter | None = None) -> DiskFolderRemover:
         """Build the remover."""
+        return DiskFolderRemover(str(self.run_area), starter or plain_starter(), self.owners)
 
-        def repo_of(_run_id: RunId) -> str:
-            return self.repository
-
-        return DiskFolderRemover(str(self.run_area), plain_starter(), repo_of, self.owners)
+    def remove(self, starter: ProcessStarter | None = None) -> bool:
+        """Remove the run's folder; its repository is the one the case names."""
+        return self.remover(starter).remove_folder(RUN_ID, self.repository)
 
     def records(self) -> int:
         """Count the worktrees the repository lists beside the main one."""
@@ -55,7 +87,7 @@ class FolderTests(RemoverCase):
     def test_the_folder_its_record_and_its_lock_go(self) -> None:
         """The user's own record stays."""
         self.assertEqual(self.records(), 2, msg="theirs and ours")
-        self.assertTrue(self.remover().remove_folder(RUN_ID), msg="done")
+        self.assertTrue(self.remove(), msg="done")
         self.assertFalse(self.sandbox.exists(), msg="folder")
         self.assertFalse(self.lock.exists(), msg="lock")
         self.assertEqual(self.records(), 1, msg="theirs only")
@@ -64,21 +96,76 @@ class FolderTests(RemoverCase):
         """A supervisor still cleaning up."""
         ownership = self.owners.hold(RUN_ID)
         self.addCleanup(ownership.release)
-        self.assertFalse(self.remover().remove_folder(RUN_ID), msg="held")
+        self.assertFalse(self.remove(), msg="held")
         self.assertTrue(self.sandbox.exists(), msg="folder")
         self.assertTrue(self.lock.exists(), msg="lock")
 
-    def test_without_the_repository_the_folder_stays_and_is_named(self) -> None:
-        """Tried again at the next cleanup."""
-        self.repository = str(self.root / "gone")
-        with self.assertRaisesRegex(WorkspaceError, "is not there", msg="named"):
-            self.remover().remove_folder(RUN_ID)
-        self.assertTrue(self.sandbox.exists(), msg="folder")
-        self.assertTrue(self.remover_is_free(), msg="the lock was let go")
+    def test_the_run_is_held_while_it_is_removed(self) -> None:
+        """No supervisor and no second cleanup can take it in between."""
+        other = FileRunOwners(str(self.root / "control"))
+        held: list[bool] = []
 
-    def remover_is_free(self) -> bool:
-        """Say whether nobody holds the run."""
-        return not self.owners.owner_alive(RUN_ID)
+        def look() -> None:
+            held.append(other.owner_alive(RUN_ID))
+
+        self.assertTrue(self.remove(Watching(look)), msg="done")
+        self.assertTrue(held and all(held), msg="held at every Git call")
+
+    def test_a_link_in_place_of_the_folder_is_refused(self) -> None:
+        """Nothing behind it goes."""
+        shutil.rmtree(self.sandbox)
+        self.sandbox.symlink_to(self.root / "away")
+        with self.assertRaisesRegex(WorkspaceError, "is a link", msg="refused"):
+            self.remove()
+        self.assertTrue((self.root / "away" / ".git").exists(), msg="untouched")
+        self.assertTrue(self.lock.exists(), msg="kept")
+
+
+class NoRepositoryTests(RemoverCase):
+    """The folder needs neither the repository nor Git."""
+
+    def gone(self) -> None:
+        """Check that the folder and the lock went."""
+        self.assertTrue(self.remove(), msg="done")
+        self.assertFalse(self.sandbox.exists(), msg="folder")
+        self.assertFalse(self.lock.exists(), msg="lock")
+
+    def test_a_deleted_repository(self) -> None:
+        """Nobody waits for it."""
+        shutil.rmtree(self.repo)
+        self.gone()
+
+    def test_a_moved_repository(self) -> None:
+        """Its record is left to Git, which drops one whose folder is gone."""
+        moved = self.root / "moved"
+        self.repo.rename(moved)
+        self.gone()
+        listed = str(git(moved, "worktree", "list", "--porcelain"))
+        self.assertIn(RUN_ID.sandbox_name, listed, msg="left")
+
+    def test_a_folder_that_is_no_longer_a_repository(self) -> None:
+        """Its `.git` went."""
+        shutil.rmtree(self.repo / ".git")
+        self.gone()
+
+
+class GitFailsTests(RemoverCase):
+    """Git or the work log fails after the folder is gone."""
+
+    def test_the_bytes_are_gone_and_the_rest_is_named_and_finished_later(self) -> None:
+        """No process may start: a refusal of the starter, or a work log that cannot be written."""
+        for error in (ProcessStartError("refused"), WorkLogError("the log is full")):
+            with self.subTest(error=type(error).__name__):
+                with self.assertRaisesRegex(
+                    WorkspaceError, "the folder is gone.*lock file.*left", msg="said"
+                ):
+                    self.remove(Refusing(error))
+                self.assertFalse(self.sandbox.exists(), msg="folder")
+                self.assertTrue(self.lock.exists(), msg="found by the next cleanup")
+                self.assertFalse(self.owners.owner_alive(RUN_ID), msg="let go")
+        self.assertTrue(self.remove(), msg="finished")
+        self.assertEqual(self.records(), 1, msg="theirs only")
+        self.assertFalse(self.lock.exists(), msg="lock")
 
 
 class LeftoverTests(RemoverCase):
@@ -88,7 +175,7 @@ class LeftoverTests(RemoverCase):
         """Also when the removal before stopped between the two."""
         shutil.rmtree(self.sandbox)
         self.assertEqual(self.records(), 2, msg="the record stayed")
-        self.assertTrue(self.remover().remove_folder(RUN_ID), msg="done")
+        self.assertTrue(self.remove(), msg="done")
         self.assertEqual(self.records(), 1, msg="theirs only")
         self.assertFalse(self.lock.exists(), msg="lock")
 
@@ -97,7 +184,7 @@ class LeftoverTests(RemoverCase):
         self.run_area.chmod(0o600)
         self.addCleanup(self.run_area.chmod, 0o700)
         with self.assertRaises((WorkspaceError, OSError), msg="said"):
-            self.remover().remove_folder(RUN_ID)
+            self.remove()
 
 
 class ScratchTests(RemoverCase):
@@ -115,6 +202,15 @@ class ScratchTests(RemoverCase):
             with self.subTest(path=refused), self.assertRaises(WorkspaceError, msg="refused"):
                 self.remover().remove_scratch(str(refused))
         self.assertTrue((self.root / "away").exists(), msg="nothing behind the link went")
+
+    def test_an_inspector_folder_that_is_a_link_is_refused(self) -> None:
+        """What it leads to is not ours."""
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "inspect-abc").mkdir(parents=True)
+        (self.run_area / "inspect").symlink_to(elsewhere)
+        with self.assertRaises(WorkspaceError, msg="refused"):
+            self.remover().remove_scratch(str(self.run_area / "inspect" / "inspect-abc"))
+        self.assertTrue((elsewhere / "inspect-abc").exists(), msg="untouched")
 
 
 if __name__ == "__main__":

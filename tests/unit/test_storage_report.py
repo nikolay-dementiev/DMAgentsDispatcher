@@ -53,6 +53,33 @@ def shown(items: tuple[ReportItem, ...]) -> list[tuple[str, int, bool, str]]:
     return [(item.kind, item.bytes, item.removable, item.because.value) for item in items]
 
 
+class ScratchAgeTests(unittest.TestCase):
+    """A scratch folder is old only when both clocks say so."""
+
+    def judged(
+        self, written_at: float, now: float, seen: tuple[Sighting, ...] = SEEN
+    ) -> tuple[bool, str]:
+        """Return whether one scratch folder goes and why."""
+        scratch = (FoundFile("/state/runs/inspect/inspect-a", 5, written_at),)
+        report = build_report(inventory(runs=(), scratch=scratch, seen=seen), POLICY, now)
+        return report.items[0].gc_removes, report.items[0].because.value
+
+    def test_both_times_must_have_passed(self) -> None:
+        """Seven days of each."""
+        now = END + 10 * DAY
+        self.assertEqual(self.judged(END, now), (True, "expired"), msg="old")
+        self.assertEqual(self.judged(END, now, SEEN[:3]), (False, "not_yet"), msg="seen 2 days")
+        self.assertEqual(
+            self.judged(END, END + DAY), (False, "not_yet"), msg="seen ten days, the clock one"
+        )
+
+    def test_a_time_in_the_future_is_named(self) -> None:
+        """A clock that moved."""
+        self.assertEqual(
+            self.judged(END + 20 * DAY, END + 10 * DAY), (False, "end_in_future"), msg="said"
+        )
+
+
 class RunItemTests(unittest.TestCase):
     """The three kinds of data of a run."""
 

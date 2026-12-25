@@ -192,6 +192,15 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("STAYS", printed, msg="stays")
         self.assertNotIn("WOULD", printed, msg="not a preview")
 
+    def test_freed_is_what_was_removed_and_a_failed_line_names_its_folder(self) -> None:
+        """One removal went and one did not."""
+        done = report(replace(GONE, outcome="removed"), replace(GONE, outcome="failed", error="no"))
+        done = replace(done, totals=replace(done.totals, removable_bytes=4096, removed_bytes=1024))
+        printed = apply(["gc", "--apply", "--format", "text"], done)[1]
+        self.assertIn("Freed 1.0 KB.", printed, msg="removed only")
+        failed = printed.split("FAILED\n")[1].splitlines()[0]
+        self.assertIn(f"no: {GONE.path}", failed, msg="where")
+
     def test_nothing_to_do_is_said(self) -> None:
         """One line."""
         printed = apply(["gc", "--apply", "--format", "text"], report())[1]

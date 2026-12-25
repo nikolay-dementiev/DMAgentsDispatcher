@@ -13,7 +13,6 @@ from agents_dispatcher.application.storage_report import (
     build_report,
     shortened,
 )
-from agents_dispatcher.domain.retention import RunFacts, Sighting
 from agents_dispatcher.domain.run import RunId, RunState
 from tests.unit.test_storage_report import DAY, END, FACTS, FOUND, POLICY, SEEN, inventory
 
@@ -28,14 +27,15 @@ class Disk:
         """Start with what the first look sees."""
         self.found = found
         self.fresh = {run.run_id: run for run in found.runs}
+        self.unread: tuple[tuple[str, str], ...] = ()
 
     def take(self) -> Inventory:
         """Return the first look."""
         return self.found
 
-    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[Sighting, ...]]:
-        """Return the run as it is now."""
-        return self.fresh.get(run_id), self.found.seen
+    def take_run(self, run_id: RunId) -> tuple[FoundRun | None, tuple[tuple[str, str], ...]]:
+        """Return the run as it is now, and what of it could not be read."""
+        return self.fresh.get(run_id), self.unread
 
 
 class Remover:
@@ -44,18 +44,20 @@ class Remover:
     def __init__(self) -> None:
         """Start with nothing held and nothing failing."""
         self.folders: list[RunId] = []
+        self.repositories: list[str] = []
         self.scratch: list[str] = []
         self.held: set[RunId] = set()
         self.broken: set[RunId] = set()
         self.error: Exception = WorkspaceError("the folder could not be removed")
 
-    def remove_folder(self, run_id: RunId) -> bool:
+    def remove_folder(self, run_id: RunId, repo: str) -> bool:
         """Remove unless the test says it is held or broken."""
         if run_id in self.broken:
             raise self.error
         if run_id in self.held:
             return False
         self.folders.append(run_id)
+        self.repositories.append(repo)
         return True
 
     def remove_scratch(self, path: str) -> None:
@@ -65,8 +67,7 @@ class Remover:
 
 def with_facts(run: FoundRun, **changes: object) -> FoundRun:
     """Return the run with other facts."""
-    facts: RunFacts = replace(run.facts, **changes)  # type: ignore[arg-type]
-    return replace(run, facts=facts)
+    return replace(run, facts=replace(run.facts, **changes))  # type: ignore[arg-type]
 
 
 def outcomes(report: StorageReport) -> list[tuple[str, str | None, str]]:
@@ -280,6 +281,51 @@ class WorkLogTests(ApplyCase):
         self.remover.broken.add(FOUND.run_id)
         report = self.apply()
         self.assertIn("unlocker did not start", report.items[-1].error or "", msg="why")
+
+
+class SecondLookTests(ApplyCase):
+    """What the look just before a removal gives."""
+
+    def test_the_repository_is_the_one_it_read(self) -> None:
+        """So the removal needs no second way into the store."""
+        self.disk.fresh[FOUND.run_id] = replace(FOUND, repo="/work/repo")
+        self.apply()
+        self.assertEqual(self.remover.repositories, ["/work/repo"], msg="handed over")
+
+    def test_what_it_cannot_read_is_named(self) -> None:
+        """Each place once, beside the places of the first look."""
+        self.disk.found = inventory(failed=(("/state/a", "denied"),))
+        self.disk.unread = (("/state/a", "denied"), ("/state/b", "gone bad"))
+        report = self.apply()
+        self.assertEqual(
+            report.failed, (("/state/a", "denied"), ("/state/b", "gone bad")), msg="named"
+        )
+
+
+class OneLineTests(ApplyCase):
+    """A removal that failed."""
+
+    def test_a_run_has_one_failed_item_with_its_folder(self) -> None:
+        """Not the same error for the diagnostics and again for the folder."""
+        self.remover.broken.add(FOUND.run_id)
+        report = self.apply()
+        failed = [item for item in report.items if item.outcome == "failed"]
+        self.assertEqual(
+            [(item.kind, item.path, item.bytes) for item in failed],
+            [("folder", FOUND.folder, FOUND.folder_bytes)],
+            msg="one, with the whole folder",
+        )
+        self.assertNotIn("diagnostics", [item.kind for item in report.items], msg="not twice")
+
+    def test_a_system_error_fails_its_own_item_only(self) -> None:
+        """The next run is still removed."""
+        second = replace(FOUND, run_id=OTHER)
+        self.disk = Disk(inventory(runs=(FOUND, second)))
+        self.remover.error = PermissionError("denied")
+        self.remover.broken.add(FOUND.run_id)
+        report = self.apply()
+        self.assertEqual(self.remover.folders, [OTHER], msg="went on")
+        self.assertIn("failed", [item.outcome for item in report.items], msg="named")
 
 
 class ScratchTests(ApplyCase):

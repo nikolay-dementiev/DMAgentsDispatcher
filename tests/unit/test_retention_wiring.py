@@ -19,7 +19,7 @@ from agents_dispatcher.application.storage_report import (
 )
 from agents_dispatcher.composition import cli
 from agents_dispatcher.composition.account_store import open_account_store
-from agents_dispatcher.composition.retention import log_expiry
+from agents_dispatcher.composition.retention import log_expiry, storage_policy
 from agents_dispatcher.composition.wiring import (
     STORE_FILE,
     load_account_settings,
@@ -78,6 +78,14 @@ class ReaderWiringTests(FiveValuesCase):
         for name in ("logs/out.txt", "worktree/file"):
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text("x", encoding="utf-8")
+
+    def test_the_inspector_scratch_waits_the_time_of_a_run_folder(self) -> None:
+        """Not that of the text or of the diagnostics."""
+        policy = storage_policy(self.settings)
+        self.assertEqual(policy.scratch_s, self.settings.retention_sandbox_s, msg="folder time")
+        self.assertNotIn(
+            policy.scratch_s, (policy.ages.text_s, policy.ages.diagnostics_s), msg="told apart"
+        )
 
     def test_every_item_waits_the_time_of_its_own_setting(self) -> None:
         """What is missing for each is the whole of its own setting."""

@@ -131,13 +131,27 @@ class LookAgainTests(InventoryCase):
 
     def test_one_run_as_it_is_now(self) -> None:
         """A folder that went since the list is seen as gone."""
-        found, seen = self.look().take_run(ENDED)
+        found, unread = self.look().take_run(ENDED)
         assert found is not None  # noqa: S101 - narrows the type for mypy
         self.assertIsNotNone(found.folder, msg="there")
-        self.assertEqual(len(seen), 1, msg="with the sightings")
+        self.assertEqual(unread, (), msg="all read")
+        listed = next(run for run in self.look().take().runs if run.run_id == ENDED)
+        self.assertEqual(found, listed, msg="the same as the list")
+        self.assertTrue(found.repo, msg="with its repository")
         shutil.rmtree(found.folder or "")
         again, _ = self.look().take_run(ENDED)
         self.assertIsNone(again.folder if again else "no run", msg="gone")
+
+    def test_what_it_cannot_read_is_named(self) -> None:
+        """Not left out of the size without a word."""
+        found, _ = self.look().take_run(ENDED)
+        assert found is not None and found.folder is not None  # noqa: S101 - for mypy
+        closed = Path(found.folder) / "closed"
+        closed.mkdir()
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        _, unread = self.look().take_run(ENDED)
+        self.assertEqual([path for path, _ in unread], [str(closed)], msg="named")
 
     def test_a_lock_without_a_folder_is_a_leftover(self) -> None:
         """A run with its folder is not one, and neither is a run without a lock."""
