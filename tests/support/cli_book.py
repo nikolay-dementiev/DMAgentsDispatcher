@@ -374,6 +374,20 @@ class FakeStorageReading:
 
 
 @dataclass
+class FakeStorageRemoval:
+    """Answers `gc --apply` with one report and remembers the age it was given."""
+
+    answer: StorageReport = field(
+        default_factory=lambda: StorageReport((), Totals(0, 0, 0, 0, 0), ())
+    )
+    older_than: list[float | None] = field(default_factory=list)
+
+    def apply(self) -> StorageReport:
+        """Return the report."""
+        return self.answer
+
+
+@dataclass
 class FakeLogReading:
     """The work log of an account, answered from a script; records every question."""
 
@@ -472,6 +486,7 @@ class Book:
     run_listing: FakeRunListing = field(default_factory=FakeRunListing)
     log_reading: FakeLogReading = field(default_factory=FakeLogReading)
     storage_reading: FakeStorageReading = field(default_factory=FakeStorageReading)
+    storage_removal: FakeStorageRemoval = field(default_factory=FakeStorageRemoval)
     factory_error: Exception | None = None
     factory_calls: int = 0
     admin_factory_error: Exception | None = None
@@ -493,6 +508,11 @@ class Book:
     def storage(self) -> FakeStorageReading:
         """Build the storage reader."""
         return self.storage_reading
+
+    def removal(self, older_than_s: float | None) -> FakeStorageRemoval:
+        """Build the remover of what is due; remember the age."""
+        self.storage_removal.older_than.append(older_than_s)
+        return self.storage_removal
 
     def listing(self) -> RunListingService:
         """Build the run lister; count the call and fail when the test says so."""
@@ -539,6 +559,7 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         run_listing=book.listing,
         log_reading=book.reader,
         storage_reading=book.storage,
+        storage_removal=book.removal,
         actions=book.actions,
         warnings=ThreadWarnings(),
         attention=NoAttention(),

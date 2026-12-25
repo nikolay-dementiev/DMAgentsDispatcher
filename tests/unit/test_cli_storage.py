@@ -1,6 +1,7 @@
 """`agentsd storage` and `agentsd gc`: the JSON and the text of one report."""
 
 import unittest
+from dataclasses import replace
 
 from agents_dispatcher.application.errors import RunStoreError
 from agents_dispatcher.application.storage_report import ReportItem, StorageReport, Totals
@@ -34,6 +35,14 @@ def report(*items: ReportItem, failed: tuple[tuple[str, str], ...] = ()) -> Stor
     return StorageReport(items, Totals(1, 61440, 0, 2048, removable), failed)
 
 
+def apply(argv: list[str], answer: StorageReport) -> tuple[int, str, list[float | None]]:
+    """Run a removal and return the exit code, what it printed and the ages it was built with."""
+    book = Book()
+    book.storage_removal.answer = answer
+    outcome = invoke(argv, book)
+    return outcome.code, outcome.stdout, book.storage_removal.older_than
+
+
 def run(argv: list[str], answer: StorageReport, error: Exception | None = None) -> tuple[int, str]:
     """Run the command against a report and return the exit code and what it printed."""
     book = Book()
@@ -43,7 +52,12 @@ def run(argv: list[str], answer: StorageReport, error: Exception | None = None) 
     return outcome.code, outcome.stdout
 
 
-GONE = item("folder", 2048, removable=True, because=Because.EXPIRED, not_before=None)
+GONE = item(
+    "folder", 2048, removable=True, because=Because.EXPIRED, not_before=None, gc_removes=True
+)
+DUE = item(
+    "task and report", 10, path=None, removable=True, because=Because.EXPIRED, not_before=None
+)
 ONLY = item("folder", 300, only_copy=True)
 
 
@@ -144,6 +158,66 @@ class TextTests(unittest.TestCase):
         """A huge retention time means never; it must not lose the whole answer."""
         printed = self.text("gc", report(item("text", 10, not_before=1e12)))
         self.assertIn("not old enough yet", printed, msg="said without a date")
+
+
+class ApplyTests(unittest.TestCase):
+    """`gc --apply`."""
+
+    def test_the_answer_says_what_was_done(self) -> None:
+        """Removed, and what is due but not removed by this version."""
+        code, printed, ages = apply(
+            ["gc", "--apply"], report(replace(GONE, outcome="removed"), DUE)
+        )
+        loaded = reply_success(printed)
+        assert isinstance(loaded, dict)  # noqa: S101 - a test of the printed shape
+        self.assertEqual((code, ages), (0, [None]), msg="done, with the times of the settings")
+        self.assertEqual(loaded["applied"], True, msg="applied")
+        self.assertEqual([i["action"] for i in loaded["items"]], ["removed", "due"], msg="actions")
+        self.assertIn("removed_bytes", loaded["totals"], msg="freed")
+
+    def test_a_removal_that_failed_ends_with_exit_1_and_says_why(self) -> None:
+        """The rest of the answer is there."""
+        broken = replace(GONE, outcome="failed", error="denied")
+        code, printed, _ = apply(["gc", "--apply", "--format", "text"], report(broken))
+        self.assertEqual(code, 1, msg="failed")
+        self.assertIn("FAILED", printed, msg="heading")
+        self.assertIn("denied", printed, msg="why")
+
+    def test_the_text_keeps_removed_due_and_staying_apart(self) -> None:
+        """Nobody has to guess what happened."""
+        done = report(replace(GONE, outcome="removed"), DUE, ONLY)
+        printed = apply(["gc", "--apply", "--format", "text"], done)[1]
+        self.assertIn(f"REMOVED\n  run {RUN.value}  folder  2.0 KB", printed, msg="removed")
+        self.assertIn("OLD ENOUGH, NOT REMOVED BY THIS VERSION", printed, msg="due")
+        self.assertIn("STAYS", printed, msg="stays")
+        self.assertNotIn("WOULD", printed, msg="not a preview")
+
+    def test_nothing_to_do_is_said(self) -> None:
+        """One line."""
+        printed = apply(["gc", "--apply", "--format", "text"], report())[1]
+        self.assertEqual(printed, "Nothing to remove.\n", msg="empty")
+
+    def test_an_age_shortens_the_times_for_this_call(self) -> None:
+        """Days, hours, minutes and seconds."""
+        for text, seconds in (("2d", 2 * DAY), ("36h", 129600.0), ("5m", 300.0), ("45s", 45.0)):
+            with self.subTest(age=text):
+                argv = ["gc", "--apply", "--older-than", text, "--confirm"]
+                self.assertEqual(apply(argv, report())[2], [seconds], msg="seconds")
+
+    def test_what_is_half_said_removes_nothing(self) -> None:
+        """Exit 2 before anything is built."""
+        for argv in (
+            ["gc", "--older-than", "2d"],
+            ["gc", "--apply", "--older-than", "2d"],
+            ["gc", "--older-than", "2d", "--confirm"],
+            ["gc", "--confirm"],
+            ["gc", "--apply", "--confirm"],
+            ["gc", "--apply", "--older-than", "2", "--confirm"],
+            ["gc", "--apply", "--older-than", "0d", "--confirm"],
+        ):
+            with self.subTest(argv=argv):
+                code, _, ages = apply(argv, report())
+                self.assertEqual((code, ages), (2, []), msg="refused")
 
 
 class FailureTests(unittest.TestCase):

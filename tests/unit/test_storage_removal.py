@@ -10,6 +10,7 @@ from agents_dispatcher.application.storage_report import (
     FoundRun,
     Inventory,
     StorageReport,
+    build_report,
 )
 from agents_dispatcher.domain.retention import RunFacts, Sighting
 from agents_dispatcher.domain.run import RunId, RunState
@@ -152,6 +153,30 @@ class DecidedAgainTests(ApplyCase):
             msg="kept and named",
         )
         self.assertFalse(report.items[-1].removable, msg="not removable now")
+
+
+class MarkTests(unittest.TestCase):
+    """What the preview says `gc --apply` would take."""
+
+    def test_only_what_is_removed_today_is_marked_and_counted(self) -> None:
+        """A due text is old enough and stays; a folder goes with its diagnostics."""
+        report = build_report(inventory(), POLICY, END + 400 * DAY)
+        self.assertEqual(
+            [(item.kind, item.removable, item.gc_removes) for item in report.items],
+            [
+                ("task and report", True, False),
+                ("diagnostics", True, True),
+                ("folder", True, True),
+            ],
+            msg="marks",
+        )
+        self.assertEqual(report.totals.removable_bytes, 1000, msg="what gc would free")
+
+    def test_an_expired_only_copy_is_not_marked(self) -> None:
+        """Nor its diagnostics, which would go with it."""
+        lost = with_facts(FOUND, result_branch=None)
+        report = build_report(inventory(runs=(lost,)), POLICY, END + 400 * DAY)
+        self.assertEqual([item.gc_removes for item in report.items], [False] * 3, msg="kept")
 
 
 class FailureTests(ApplyCase):
