@@ -191,6 +191,11 @@ class WatchLoopTests(unittest.TestCase):
         self.assertIsNone(outcome.observation_lost, msg="nothing lost")
         self.assertEqual(outcome.exit_status, 0, msg="the worker ended by itself")
 
+    def test_the_first_wait_is_the_scan_interval(self) -> None:
+        """No look is due yet, so the loop neither spins nor waits longer than one scan."""
+        shim, _outcome = self.run_watch(FakeWorld())
+        self.assertEqual(shim.waits[0], SCAN_S, msg="one scan")
+
     def test_a_run_survives_a_sleep_of_the_machine(self) -> None:
         """A sleep during a look, within the hard limit: nothing is lost and nothing is over."""
         _shim, outcome = self.run_watch(FakeWorld(), sleep_in_look=(2, 300.0))

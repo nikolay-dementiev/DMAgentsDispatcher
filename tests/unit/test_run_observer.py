@@ -166,13 +166,21 @@ class ObserverTests(unittest.TestCase):
         """Not of a cheaper look that was taken since."""
         self.world.paths_incomplete_from = 1
         self.world.unread = 4
-        for _ in range(12):
-            self.observer.memory()
-            self.clock.advance(0.5)
         self.observer.memory()
+        for _ in range(5):
+            self.clock.advance(1.0)
+            self.observer.memory()
+        self.assertEqual(self.world.path_looks, 4, msg="the last look was a cheap one")
+        self.clock.advance(0.6)
         lost = self.observer.lost() or ""
         self.assertIn("path", lost, msg="the path look is named")
         self.assertIn("could not read 4 processes", lost, msg="and what it could not read")
+
+    def test_a_complete_look_counts_its_interval_from_its_start(self) -> None:
+        """A slow one does not push the next one further out."""
+        self.world.after_look = lambda: self.clock.advance(0.6)
+        self.observer.memory()
+        self.assertAlmostEqual(self.observer.next_look_in(), 0.4, msg="one interval from the start")
 
     def test_a_loss_says_how_many_processes_could_not_be_read(self) -> None:
         """So that a refused read is not mistaken for a slow machine."""

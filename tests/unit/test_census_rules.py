@@ -113,6 +113,12 @@ class WatchReadTests(unittest.TestCase):
         self.assertEqual(self.table.reads, [], msg="neither read was made")
         self.assertTrue(snapshot.complete, msg="nothing is missing")
 
+    def test_a_process_started_in_the_same_instant_as_the_shim_is_not_older(self) -> None:
+        """It can carry the marker, so it is read."""
+        snapshot = self.census.look(paths=False, marker_since=1000.0, newer_only=True)
+        (row,) = snapshot.rows
+        self.assertEqual((row.marker, row.environment_read), ("run-1", True), msg="read")
+
     def test_a_cleanup_still_reads_the_paths_of_an_older_process(self) -> None:
         """It reports such a process in the run folder."""
         (row,) = self.census.look(paths=True, marker_since=2000.0).rows
