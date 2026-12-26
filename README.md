@@ -19,6 +19,8 @@ an MCP client reaches the same operations through `agentsd mcp serve`.
 | `agentsd run` | Start one coding task, wait for the run to end and print its stored report. | `agentsd run --repo ./project --task "explain what main() does"` |
 | `agentsd status` | Show where a run stands now; the exit code is 0 for every run state. | `agentsd status 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e` |
 | `agentsd list` | List the runs this account has started, the newest first, one entry per run. | `agentsd list --state RUNNING --limit 5` |
+| `agentsd storage` | Show everything that is stored: the text and report, the diagnostics and the folder of each run, the log files, and what lies in the run area without a run; for each, its size and when it may be removed at the earliest (the `[retention]` settings). | `agentsd storage --format text` |
+| `agentsd gc` | Show what is old enough to be removed and what stays, and why; without `--apply` nothing is removed or changed. | `agentsd gc --format text` |
 | `agentsd log` | Read the work log of this account: what every command and run did, the oldest of the last records first. | `agentsd log --since 2026-12-02T09:00:00Z --component supervisor` |
 | `agentsd wait` | Wait until a run ends or the timeout passes; a signal ends the wait and leaves the run alone. | `agentsd wait 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --timeout-s 60` |
 | `agentsd stop` | Ask a run to stop and say why; the answer says what the request did. | `agentsd stop 0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e --reason "no longer needed"` |
@@ -60,7 +62,7 @@ Every command, and every MCP tool, answers with one object. All six members are 
   The one exception is `report` of a run that did not complete: it exits 0 and says `"ok": false`.
 - `warnings` lists what went wrong beside the call and did not stop it, as `code` and `message`:
   `RUN_WITHOUT_REASON`, `QUARANTINE_FOLLOW_UP`, `LOG_INCOMPLETE` (the log reader left records
-  out), `STORE_LEFTOVER`, `SWEEP_PROBLEM`, `LOG_LINE_LOST`, the login and quota codes of the link
+  out), `STORAGE_UNREAD` (`storage` or `gc` could not read a place), `STORE_LEFTOVER`, `SWEEP_PROBLEM`, `LOG_LINE_LOST`, the login and quota codes of the link
   that took a run, and those of `attention` below. A code is listed at most 20 times and a message
   is at most 1024 bytes; `WARNINGS_TRUNCATED` counts the rest. `STORE_LEFTOVER` is found when the
   store is opened, which `mcp serve` does before any call, so
@@ -288,10 +290,12 @@ before the call returns. Folders are private (0700) and files owner-only (0600).
   sandbox. A record of a run is written to both files.
 - A file that would pass `logging.rotate_bytes` is closed as `agentsd-YYYY-MM-DD.1.log` (older
   rotated files move up one number) and a new file is started; nothing is lost or replaced.
-- Files older than `logging.retention_days` are removed when a run is started, by the command line (`start`, `run`) and by the MCP server (at its
-  start and before each `start` call). Only files this
-  SDK named are removed, never a link, a folder or a file of another name, and the pass records
-  how many files it removed and every file it could not remove.
+- Files older than `retention.log_s` (90 days) are removed when a run is started, by the command line (`start`, `run`) and by the MCP server (at its
+  start and before each `start` call). A file's own time is not enough: the pass also counts the
+  time since it first saw the file, only while the account is seen, so a file written while the
+  clock was wrong stays. A file that changed counts as first seen again. Only files this SDK
+  named are removed, never a link, a folder or a file of another name, and the pass records how
+  many files it removed and every file it could not remove.
 
 A record has the members `v` (the format version, 1), `time_utc`, `time_local` (with its offset),
 `kind`, `level`, `author`, `action`, `exec`, `result` and `data`; a member that does not apply is
@@ -508,9 +512,8 @@ A sleep of the machine counts for the time limit and the durations: `watchdog.ha
 duration in a report and the timeout of `wait` all run while it sleeps, and a run that slept past
 its limit is ended as overdue as soon as the machine wakes. It does not count for watching: the
 intervals and maximum ages of the looks (`process.observation.*`, `resources.walk.*`) and
-`watchdog.startup_s` are awake time, so a sleep does not make a look or the start-up wait too old.
-One exception: a run that no supervisor has taken over yet is judged by another command on the
-calendar time since it was accepted, so a sleep in that moment can end it as `LAUNCH_LOST`.
+`watchdog.startup_s` are awake time, so a sleep alone ends no run. A run that no supervisor has
+taken over before the machine is started again is ended as `LAUNCH_LOST` by the next command.
 
 Known gaps, stated as residual risk: descendants are found by polling the process table, with
 no kqueue, so a process that starts and ends between two looks is not seen. A process that

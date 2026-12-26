@@ -131,13 +131,18 @@ class Settings:
     logging_excerpt_bytes: int
     logging_argv_element_bytes: int
     logging_rotate_bytes: int
-    logging_retention_days: int
     logging_display_time_zone: str
     logging_redaction_patterns: tuple[str, ...]
     logging_failure_policy: str
     logging_buffered_active_s: float
     logging_outbox_bytes: int
     logging_delivery_batch_records: int
+    retention_text_s: float
+    retention_diagnostics_s: float
+    retention_sandbox_s: float
+    retention_log_s: float
+    retention_rescue_s: float | None
+    retention_pass_interval_s: float
     provider_hosts: Mapping[str, tuple[str, ...]]
     proxy_ports: tuple[int, ...]
     read_deny: tuple[str, ...]

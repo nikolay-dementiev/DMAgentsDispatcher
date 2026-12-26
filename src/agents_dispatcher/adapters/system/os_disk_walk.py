@@ -2,7 +2,7 @@
 
 import os
 import stat
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from agents_dispatcher.application.ports import DiskUsage
 
@@ -12,10 +12,13 @@ BLOCK_BYTES = 512  # `st_blocks` counts 512-byte units on every platform Python 
 class OsDiskWalk:
     """Walks with `lstat` and never follows a link, so a link out of the area adds only itself."""
 
-    def measure(self, roots: Sequence[str]) -> DiskUsage:
+    def measure(
+        self, roots: Sequence[str], unreadable: Callable[[str, OSError], None] | None = None
+    ) -> DiskUsage:
         """Count what lies under `roots`; a folder that cannot be read raises `OSError`.
 
-        A file that vanishes during the walk is skipped: the worker deleted it.
+        With `unreadable` it is told what cannot be read and the rest is still counted. A file
+        that vanishes during the walk is skipped: the worker deleted it.
         """
         seen: set[tuple[int, int]] = set()
         allocated = 0
@@ -27,13 +30,23 @@ class OsDiskWalk:
                     info = os.lstat(path)
                 except FileNotFoundError:
                     continue
+                except OSError as error:
+                    if unreadable is None:
+                        raise
+                    unreadable(path, error)
+                    continue
                 identity = (info.st_dev, info.st_ino)
                 if identity in seen:
                     continue
                 seen.add(identity)
                 allocated += info.st_blocks * BLOCK_BYTES
                 if stat.S_ISDIR(info.st_mode):
-                    pending.extend(_children(path))
+                    try:
+                        pending.extend(_children(path))
+                    except OSError as error:
+                        if unreadable is None:
+                            raise
+                        unreadable(path, error)
         return DiskUsage(allocated_bytes=allocated, inodes=len(seen))
 
 

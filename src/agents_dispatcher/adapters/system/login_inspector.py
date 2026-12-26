@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from agents_dispatcher.adapters.system.private_folder import ensure_private_folder
+from agents_dispatcher.adapters.system.storage_inventory import SCRATCH_PREFIX
 from agents_dispatcher.application.errors import LaunchError
 from agents_dispatcher.application.ports import (
     Confinement,
@@ -103,7 +104,7 @@ class ConfinedLoginInspector:
         run_id = self._ids.new_run_id()
         try:
             ensure_private_folder(self._scratch_root, PRIVATE_MODE, LaunchError)
-            sandbox = Path(tempfile.mkdtemp(prefix="inspect-", dir=self._scratch_root))
+            sandbox = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=self._scratch_root))
         except (LaunchError, OSError) as error:
             return NotCaptured(f"no scratch sandbox: {error}")
         try:

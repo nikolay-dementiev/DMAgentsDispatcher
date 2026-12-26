@@ -327,14 +327,13 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(shipped.logging_level, "info", msg="logging.level")
         self.assertEqual(shipped.logging_excerpt_bytes, 4096, msg="logging.excerpt_bytes")
         self.assertEqual(shipped.logging_rotate_bytes, 10485760, msg="logging.rotate_bytes")
-        self.assertEqual(shipped.logging_retention_days, 30, msg="logging.retention_days")
         self.assertEqual(shipped.logging_display_time_zone, "", msg="the system zone")
         self.assertGreaterEqual(
             len(shipped.logging_redaction_patterns), 3, msg="the shipped redaction patterns"
         )
         changed = load_shipped(
             '[logging]\nlevel = "debug"\nexcerpt_bytes = 100\nrotate_bytes = 2048\n'
-            'retention_days = 7\ndisplay_time_zone = "Europe/Kyiv"\n'
+            'display_time_zone = "Europe/Kyiv"\n'
             'redaction_patterns = ["abc[0-9]+"]\n'
         )
         self.assertEqual(
@@ -342,13 +341,56 @@ class ValidationTests(unittest.TestCase):
                 changed.logging_level,
                 changed.logging_excerpt_bytes,
                 changed.logging_rotate_bytes,
-                changed.logging_retention_days,
                 changed.logging_display_time_zone,
                 changed.logging_redaction_patterns,
             ),
-            ("debug", 100, 2048, 7, "Europe/Kyiv", ("abc[0-9]+",)),
+            ("debug", 100, 2048, "Europe/Kyiv", ("abc[0-9]+",)),
             msg="every value can be changed",
         )
+
+    def test_the_retention_times_carry_their_defaults_and_can_be_changed(self) -> None:
+        """How old each kind of data must be before it may go."""
+        day = 86400.0
+        shipped = load_shipped()
+        self.assertEqual(
+            (
+                shipped.retention_text_s,
+                shipped.retention_diagnostics_s,
+                shipped.retention_sandbox_s,
+                shipped.retention_log_s,
+                shipped.retention_rescue_s,
+                shipped.retention_pass_interval_s,
+            ),
+            (30 * day, 7 * day, 7 * day, 90 * day, 30 * day, 3600.0),
+            msg="the decided defaults",
+        )
+        changed = load_shipped(
+            '[retention]\ntext_s = "1"\ndiagnostics_s = "2"\nsandbox_s = "3"\nlog_s = "4"\n'
+            'rescue_s = "forever"\npass_interval_s = "5"\n'
+        )
+        self.assertEqual(
+            (
+                changed.retention_text_s,
+                changed.retention_diagnostics_s,
+                changed.retention_sandbox_s,
+                changed.retention_log_s,
+                changed.retention_rescue_s,
+                changed.retention_pass_interval_s,
+            ),
+            (1.0, 2.0, 3.0, 4.0, None, 5.0),
+            msg="every value can be changed",
+        )
+
+    def test_invalid_retention_settings_and_the_old_name_are_refused_by_key(self) -> None:
+        """A zero time, a word that is not `forever`, and the key that was replaced."""
+        cases = {
+            "retention.sandbox_s": '[retention]\nsandbox_s = "0"\n',
+            "retention.rescue_s": '[retention]\nrescue_s = "never"\n',
+            "logging.retention_days": "[logging]\nretention_days = 30\n",
+        }
+        for key, text in cases.items():
+            with self.subTest(key=key):
+                self.assertIn(key, self.refused(text), msg="the error names the key")
 
     def test_the_failure_policy_settings_carry_their_defaults_and_can_be_changed(self) -> None:
         """A closed log by default; the buffered window, outbox bound and batch are settings."""
@@ -403,7 +445,6 @@ class ValidationTests(unittest.TestCase):
             "logging.level": '[logging]\nlevel = "loud"\n',
             "logging.excerpt_bytes": "[logging]\nexcerpt_bytes = 0\n",
             "logging.rotate_bytes": "[logging]\nrotate_bytes = 0\n",
-            "logging.retention_days": "[logging]\nretention_days = 0\n",
             "logging.display_time_zone": '[logging]\ndisplay_time_zone = "Nowhere/Land"\n',
             "logging.redaction_patterns": '[logging]\nredaction_patterns = ["a("]\n',
         }

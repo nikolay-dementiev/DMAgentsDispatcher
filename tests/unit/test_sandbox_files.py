@@ -129,6 +129,14 @@ class OpenTests(PlantedFileCase):
                 os.close(open_in_sandbox(path, os.O_RDONLY))
         self.assertEqual(len(list(Path("/dev/fd").iterdir())), before, msg="all closed")
 
+    def test_what_is_not_a_regular_file_is_refused(self) -> None:
+        """A pipe read without waiting gives an empty answer, which would pass for no output."""
+        for name, make in (("pipe", os.mkfifo), ("folder", os.mkdir)):
+            path = self.logs / name
+            make(path)
+            with self.subTest(what=name), self.assertRaisesRegex(OSError, "not a regular file"):
+                os.close(open_in_sandbox(path, os.O_RDONLY))
+
 
 class NoteTests(PlantedFileCase):
     """What the supervisor says about its own faults."""
@@ -139,14 +147,6 @@ class NoteTests(PlantedFileCase):
             seatbelt_confinement._note(self.logs, text)  # noqa: SLF001 - the one writer
         notes = (self.logs / "supervisor.txt").read_text(encoding="utf-8")
         self.assertEqual(notes, "first\nsecond\n", msg="both")
-
-    def test_what_is_not_a_regular_file_is_refused(self) -> None:
-        """A pipe read without waiting gives an empty answer, which would pass for no output."""
-        for name, make in (("pipe", os.mkfifo), ("folder", os.mkdir)):
-            path = self.logs / name
-            make(path)
-            with self.subTest(what=name), self.assertRaisesRegex(OSError, "not a regular file"):
-                os.close(open_in_sandbox(path, os.O_RDONLY))
 
 
 class SizeTests(PlantedFileCase):

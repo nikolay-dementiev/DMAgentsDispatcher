@@ -1,23 +1,28 @@
 """The retention of the work log: old files this SDK named are removed, nothing else.
 
 Only a regular file with one of the names the writers make is a candidate: `agentsd-YYYY-MM-DD.log`
-and `agentsd-YYYY-MM-DD.N.log` in the log folder, `run.log` and `run.N.log` in a run's folder. A
-link, a folder and a file of any other name is never removed, followed or changed. A run's folder
-is removed only when this pass emptied it. A file that cannot be removed is reported, and the
-others are still handled.
+and `agentsd-YYYY-MM-DD.N.log` in the log folder, `run.log` and `run.N.log` in a run's folder,
+which is a folder named by a run id. A link, a folder and a file of any other name is never
+removed, followed or changed. A run's folder is removed only when this pass emptied it. A file that
+cannot be removed is reported, and the others are still handled.
 """
 
 import errno
 import os
 import re
 import stat
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-DAY_S = 86400
+from agents_dispatcher.domain.retention import FileState
+from agents_dispatcher.domain.run import RunId
+
 DAILY_NAME = re.compile(r"agentsd-\d{4}-\d{2}-\d{2}(\.\d+)?\.log", re.ASCII)
 RUN_NAME = re.compile(r"run(\.\d+)?\.log", re.ASCII)
 RUNS_FOLDER = "runs"
+# Told every candidate, it answers which may go.
+LogExpiry = Callable[[Sequence[FileState]], Callable[[FileState], bool]]
 
 
 @dataclass(frozen=True)
@@ -30,26 +35,70 @@ class RetentionReport:
 
 def apply_retention(
     directory: str,
-    now_s: float,
-    retention_days: int,
+    expiry: LogExpiry,
     kept_runs: frozenset[str] | None = frozenset(),
 ) -> RetentionReport:
-    """Remove the work-log files below `directory` that are older than `retention_days`.
+    """Remove the work-log files below `directory` that `expiry` says may go.
 
-    The folder of a run named in `kept_runs` (a run that is not over, or is in quarantine) is
-    never touched: its log is what a later cleanup reads. `None` means the kept runs could not be
-    found out, and then no run folder is touched at all.
+    `expiry` is told the state of every candidate first and answers for each one. The folder of a
+    run named in `kept_runs` (a run that is not over, or is in quarantine) is never touched: its
+    log is what a later cleanup reads. `None` means the kept runs could not be found out, and then
+    no run folder is touched at all.
     """
     removed: list[Path] = []
     failed: list[tuple[Path, str]] = []
-    limit_s = retention_days * DAY_S
-    for entry in _entries(Path(directory), failed):
-        if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
-            if kept_runs is not None:
-                _run_folders(Path(entry.path), now_s, limit_s, kept_runs, removed, failed)
-        elif DAILY_NAME.fullmatch(entry.name):
-            _remove_if_old(entry, now_s, limit_s, removed, failed)
+    found = _candidates(Path(directory), failed)
+    expired = expiry(tuple(state for _, state in found))
+    for path, state in found:
+        run = path.parent.name if path.name.startswith("run") else None
+        if run is not None and (kept_runs is None or run in kept_runs):
+            continue
+        if expired(state):
+            _remove_unchanged(path, state, removed, failed)
+    for folder in dict.fromkeys(path.parent for path in removed):
+        if folder.parent == Path(directory) / RUNS_FOLDER:
+            _remove_if_empty(folder, failed)
     return RetentionReport(tuple(removed), tuple(failed))
+
+
+def is_run_folder(entry: os.DirEntry[str]) -> bool:
+    """Say whether an entry of the run logs is a folder, not a link, named by a run id."""
+    try:
+        RunId(entry.name)
+    except ValueError:
+        return False  # not a name this SDK gives, so nothing inside is its own
+    return entry.is_dir(follow_symlinks=False)
+
+
+def file_state(relative: str, status: os.stat_result) -> FileState:
+    """Return the state of a file as one stat shows it."""
+    return FileState(relative, status.st_ino, status.st_size, status.st_mtime_ns)
+
+
+def _candidates(directory: Path, failed: list[tuple[Path, str]]) -> list[tuple[Path, FileState]]:
+    """Return the regular files the writers named; a link in place of a folder is skipped."""
+    named: list[os.DirEntry[str]] = []
+    for entry in _entries(directory, failed):
+        if entry.name == RUNS_FOLDER and entry.is_dir(follow_symlinks=False):
+            for folder in _entries(Path(entry.path), failed):
+                if is_run_folder(folder):
+                    inside = _entries(Path(folder.path), failed)
+                    named += [file for file in inside if RUN_NAME.fullmatch(file.name)]
+        elif DAILY_NAME.fullmatch(entry.name):
+            named.append(entry)
+    found: list[tuple[Path, FileState]] = []
+    for entry in named:
+        path = Path(entry.path)
+        try:
+            status = entry.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            failed.append((path, str(error)))
+            continue
+        if stat.S_ISREG(status.st_mode):
+            found.append((path, file_state(path.relative_to(directory).as_posix(), status)))
+    return found
 
 
 def _entries(folder: Path, failed: list[tuple[Path, str]]) -> list[os.DirEntry[str]]:
@@ -64,38 +113,13 @@ def _entries(folder: Path, failed: list[tuple[Path, str]]) -> list[os.DirEntry[s
         return []
 
 
-def _run_folders(  # noqa: PLR0913, PLR0917 - the folder, the clock, the bound, what is kept, two reports
-    runs: Path,
-    now_s: float,
-    limit_s: float,
-    kept_runs: frozenset[str],
-    removed: list[Path],
-    failed: list[tuple[Path, str]],
+def _remove_unchanged(
+    path: Path, state: FileState, removed: list[Path], failed: list[tuple[Path, str]]
 ) -> None:
-    """Handle the files of every run folder below `runs`; a link in place of one is skipped."""
-    for folder in _entries(runs, failed):
-        if not folder.is_dir(follow_symlinks=False) or folder.name in kept_runs:
-            continue
-        before = len(removed)
-        for entry in _entries(Path(folder.path), failed):
-            if RUN_NAME.fullmatch(entry.name):
-                _remove_if_old(entry, now_s, limit_s, removed, failed)
-        if len(removed) > before:
-            _remove_if_empty(Path(folder.path), failed)
-
-
-def _remove_if_old(
-    entry: os.DirEntry[str],
-    now_s: float,
-    limit_s: float,
-    removed: list[Path],
-    failed: list[tuple[Path, str]],
-) -> None:
-    """Remove a regular file whose last change is older than the limit."""
-    path = Path(entry.path)
+    """Remove the file only while it is still in the state that was judged."""
     try:
-        status = entry.stat(follow_symlinks=False)
-        if not stat.S_ISREG(status.st_mode) or now_s - status.st_mtime <= limit_s:
+        status = os.lstat(path)
+        if not stat.S_ISREG(status.st_mode) or file_state(state.path, status) != state:
             return
         path.unlink()
     except FileNotFoundError:

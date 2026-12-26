@@ -11,6 +11,7 @@ from typing import Protocol
 
 from agents_dispatcher.domain.attribution import LoggedProcess, ProcessRow, Refusal
 from agents_dispatcher.domain.process import ProcessKey
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.routing import (
     Decision,
     Problem,
@@ -148,6 +149,7 @@ class FinishRecord:
     worker_exit_status: int | None
     duration_s: float
     report_json: str
+    kept_reason: KeptReason | None = None
 
 
 class IdGenerator(Protocol):
@@ -196,6 +198,14 @@ class Clock(Protocol):
     def now(self) -> float:
         """Return seconds on a suspend-inclusive monotonic scale."""
         ...
+
+
+@dataclass(frozen=True)
+class AcceptStamp:
+    """When a run was accepted, on the scale that stands still while the machine sleeps."""
+
+    boot_id: str | None  # awake times compare only within one boot
+    awake_s: float
 
 
 class AwakeClock(Protocol):
@@ -674,6 +684,10 @@ class Ownership(Protocol):
 
     def release(self) -> None:
         """Give the run up; ending the process does the same."""
+        ...
+
+    def discard(self) -> None:
+        """Remove what marks the run as owned, once nothing of it is left to clean up."""
         ...
 
 

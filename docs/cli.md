@@ -273,6 +273,116 @@ Example:
 agentsd list --state RUNNING --limit 5
 ```
 
+### `agentsd storage`
+
+Show everything that is stored: the text and report, the diagnostics and the folder of each run, the log files, and what lies in the run area without a run; for each, its size and when it may be removed at the earliest (the `[retention]` settings). A run folder that is the only copy of work is marked. It only reads.
+
+Usage: `agentsd storage [--format FORMAT] [--json]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+
+Output: one JSON object with the members items, totals and failed; action is remove, due (old enough, and this version does not remove it) or keep, because says why, and failed names what could not be read.
+
+```json
+{
+  "items": [
+    {
+      "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "kind": "folder",
+      "path": "/work/state/runs/agentsd-run-0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "bytes": 1228800,
+      "action": "keep",
+      "because": "not_yet",
+      "only_copy": false,
+      "ended_at": "2026-12-02T09:31:12Z",
+      "removes_at": "2026-12-09T09:31:12Z"
+    }
+  ],
+  "totals": {
+    "runs": 1,
+    "store_bytes": 61440,
+    "log_bytes": 0,
+    "folder_bytes": 1228800,
+    "removable_bytes": 0
+  },
+  "failed": []
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd storage --format text
+```
+
+### `agentsd gc`
+
+Show what is old enough to be removed and what stays, and why; without `--apply` nothing is removed or changed. With `--apply`, remove the run folders that are due, with their diagnostics and worktree records, and the scratch the login check left; each is judged again just before it goes. A run folder goes also when its repository is away: the result branch stays in that repository. Text and reports that are due are listed and stay for now, and log files go at the next start. The only copy of a result and a quarantined run are never removed. `--older-than` with `--confirm` shortens the times of the data of runs for this call. Ages count only time in which the account was seen, so a wrong clock cannot make anything old at once.
+
+Usage: `agentsd gc [--format FORMAT] [--json] [--apply] [--older-than OLDER_THAN] [--confirm]`
+
+| Argument | Meaning |
+|---|---|
+| `--format FORMAT` | how the answer is shown: json (the default, for programs) or text (for a person, not a parsing contract); when several are given, the last one wins |
+| `--json` | same as --format json |
+| `--apply` | remove what the preview lists |
+| `--older-than OLDER_THAN` | for this call only, how old is old enough, as 2d or 36h |
+| `--confirm` | needed together with --older-than |
+
+Output: one JSON object with the members items, totals and failed; action is remove, due (old enough, and this version does not remove it) or keep, because says why, and failed names what could not be read; applied says whether it removed: then action may be removed or failed (with error), and totals has removed_bytes.
+
+```json
+{
+  "items": [
+    {
+      "run_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "kind": "folder",
+      "path": "/work/state/runs/agentsd-run-0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "bytes": 1228800,
+      "action": "keep",
+      "because": "not_yet",
+      "only_copy": false,
+      "ended_at": "2026-12-02T09:31:12Z",
+      "removes_at": "2026-12-09T09:31:12Z"
+    }
+  ],
+  "totals": {
+    "runs": 1,
+    "store_bytes": 61440,
+    "log_bytes": 0,
+    "folder_bytes": 1228800,
+    "removable_bytes": 0
+  },
+  "failed": [],
+  "applied": false
+}
+```
+
+Exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | completed (`start`, `status`, `stop` and `wait` also use 0 for "done what you asked") |
+| 1 | the run could not be set up, an unexpected error occurred, or `quarantine resolve` settled the run but a warning followed |
+| 2 | invalid input or settings, an unknown task type, or the directory is not a Git work tree |
+
+Example:
+
+```bash
+agentsd gc --format text
+```
+
 ### `agentsd log`
 
 Read the work log of this account: what every command and run did, the oldest of the last records first. `--run` reads the log of one run; without it the daily files are read. `--since` and `--until` (ISO 8601 with `Z` or an offset; `since <= time < until`) and `--component` narrow it and combine; `--limit` bounds it, by default and at most as the `public` settings say. It only reads: it removes and locks nothing and writes only its own record, and it works when the log can no longer be written. A damaged line is counted and named, never hidden. The exit code is 0 for a log that describes failed runs.

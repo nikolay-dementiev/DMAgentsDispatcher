@@ -110,6 +110,25 @@ class RunOwnerLockTests(HardTimeoutCase):
             quick.hold(self.run_id)
         self.assertLess(time.monotonic() - began, 2.0, msg="gave up within the bound")
 
+    def test_a_held_lock_removes_its_own_file(self) -> None:
+        """What a supervisor does when its run folder is gone."""
+        ownership = self.owners.hold(self.run_id)
+        ownership.discard()
+        ownership.release()
+        self.assertEqual(list((Path(self.control) / "locks").iterdir()), [], msg="gone")
+        self.assertFalse(self.owners.owner_alive(self.run_id), msg="nobody")
+
+    def test_a_file_that_cannot_be_removed_is_told_and_ends_nothing(self) -> None:
+        """The next cleanup finds it."""
+        told: list[str] = []
+        ownership = FileRunOwners(self.control, on_beat_failure=told.append).hold(self.run_id)
+        self.addCleanup(ownership.release)
+        lock = Path(self.control) / "locks" / f"{self.run_id.value}.lock"
+        lock.unlink()
+        lock.mkdir()  # a folder is in its place: it cannot be unlinked
+        ownership.discard()
+        self.assertIn("cannot remove the owner lock", "".join(told), msg="told")
+
     def test_another_run_is_not_affected(self) -> None:
         """Locks are per run."""
         self.owners.hold(self.run_id)

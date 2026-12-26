@@ -1,9 +1,11 @@
 """A sandbox is removed whatever the worker left on its own files, against real Git and files."""
 
+import io
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,6 +13,8 @@ from unittest import mock
 
 from agents_dispatcher.adapters.system import tree_removal, tree_unlock
 from agents_dispatcher.application.cleanup_notes import added_notes
+from agents_dispatcher.application.errors import ProcessStartError
+from agents_dispatcher.application.ports import ProcessResult, ProcessStarter
 from tests.support.folder_modes import set_folder_mode
 from tests.support.run_spies import RUN_ID
 from tests.unit.test_own_worktree_only import OwnRecordCase, set_flag
@@ -81,6 +85,12 @@ class WorkerLeftoverTests(LeftoverCase):
     def test_a_folder_with_no_permission_at_all(self) -> None:
         """It cannot even be listed."""
         (self.left / "pkg").chmod(0)
+        self.assert_removed()
+
+    def test_the_sandbox_itself_is_closed(self) -> None:
+        """It cannot be listed and keeps its entries until it is unlocked too."""
+        deny(self.sandbox, "delete_child,list")
+        set_folder_mode(self.sandbox, 0o500)
         self.assert_removed()
 
     def test_an_immutable_file(self) -> None:
@@ -231,6 +241,45 @@ class UnlockWalkTests(LeftoverCase):
         (self.left / "pkg" / "way-out").symlink_to(theirs)
         self.assertEqual(tree_unlock.unlock(self.sandbox), [], msg="nothing refused")
         self.assertEqual(stat.S_IMODE(inner.stat().st_mode), 0o500, msg="mode kept")
+
+
+class UnlockReportTests(unittest.TestCase):
+    """What the unlocking could not do reaches the error of the removal."""
+
+    def notes_after(self, starter: ProcessStarter) -> str:
+        """Fail both removals and return the notes of the error; both must have been tried."""
+        refused = PermissionError(13, "Permission denied")
+        with (
+            mock.patch.object(shutil, "rmtree", side_effect=refused) as removals,
+            self.assertRaises(PermissionError) as caught,
+        ):
+            tree_removal.remove_tree(Path("/nowhere/sandbox"), starter)
+        self.assertEqual(removals.call_count, 2, msg="tried again")
+        return " ".join(added_notes(caught.exception))
+
+    def test_a_script_that_cannot_be_started_is_a_note(self) -> None:
+        """The second removal is still tried."""
+        starter = mock.Mock()
+        starter.run.side_effect = ProcessStartError("no sandbox-exec")
+        self.assertIn("no sandbox-exec", self.notes_after(starter), msg="why")
+
+    def test_a_script_that_ends_badly_is_a_note(self) -> None:
+        """With its code and its last line."""
+        starter = mock.Mock()
+        starter.run.return_value = ProcessResult(3, b"", b"trace\nboom\n")
+        self.assertIn("unlocking ended with 3: boom", self.notes_after(starter), msg="how")
+
+    def test_what_the_script_says_is_a_note(self) -> None:
+        """One note for each line."""
+        starter = mock.Mock()
+        starter.run.return_value = ProcessResult(0, b"first refusal\nsecond one\n", b"")
+        self.assertIn("first refusal second one", self.notes_after(starter), msg="both")
+
+    def test_the_script_prints_what_refused(self) -> None:
+        """A folder that is not there refuses everything."""
+        with mock.patch.object(sys, "stdout", io.StringIO()) as printed:
+            tree_unlock.main(["/nowhere/sandbox"])
+        self.assertIn("/nowhere/sandbox", printed.getvalue(), msg="told")
 
 
 class StuckSandboxTests(LeftoverCase):

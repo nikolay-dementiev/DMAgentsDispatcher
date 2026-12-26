@@ -306,6 +306,10 @@ class SpyOwnership:
         """Record the release."""
         self.journal.add("owner.release")
 
+    def discard(self) -> None:
+        """Record that the lock file went."""
+        self.journal.add("owner.discard")
+
 
 class SpyOwners:
     """An owner registry that records when the run is held."""

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import suppress
@@ -39,6 +40,7 @@ from agents_dispatcher.application.public_views import (
     started_answer,
     status_answer,
     stop_answer,
+    storage_answer,
     wait_answer,
 )
 from agents_dispatcher.application.quarantine_resolution import STILL_HELD
@@ -48,6 +50,8 @@ from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import ServiceFactory, Services
 from agents_dispatcher.application.settings import SettingsError
 from agents_dispatcher.application.settings_admin import SettingsAdminFactory
+from agents_dispatcher.application.storage_removal import StorageRemovalFactory
+from agents_dispatcher.application.storage_report import StorageReadingFactory
 from agents_dispatcher.domain.routing import Recommendation
 from agents_dispatcher.domain.run import (
     LIMIT_HIT_MEMBER,
@@ -180,6 +184,19 @@ def _positive_seconds(text: str) -> float:
     return value
 
 
+_AGE = re.compile(r"([1-9][0-9]{0,8})([smhd])")
+_AGE_UNITS = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+
+
+def _age(text: str) -> float:
+    """Parse an age as a whole number with s, m, h or d; return seconds."""
+    match = _AGE.fullmatch(text)
+    if match is None:
+        message = f"not an age: {text!r}; write it as 45s, 30m, 36h or 2d"
+        raise argparse.ArgumentTypeError(message)
+    return int(match[1]) * _AGE_UNITS[match[2]]
+
+
 def _utc(epoch_s: float) -> str:
     """Return an epoch time as whole seconds in UTC, e.g. 2026-12-02T09:30:00Z."""
     return datetime.fromtimestamp(epoch_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -236,6 +253,15 @@ def _add_task_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--memory-bytes", type=int, help="override the memory limit, in bytes")
 
 
+def _add_gc_arguments(cleanup: argparse.ArgumentParser) -> None:
+    """Add the flags that turn the preview of `gc` into a removal."""
+    cleanup.add_argument("--apply", action="store_true", help="remove what the preview lists")
+    cleanup.add_argument(
+        "--older-than", type=_age, help="for this call only, how old is old enough, as 2d or 36h"
+    )
+    cleanup.add_argument("--confirm", action="store_true", help="needed together with --older-than")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the parser of `agentsd` with every command, its help and its exit codes."""
     parser = _Parser(
@@ -269,6 +295,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--caller-ref", type=_caller_ref, help="only runs with exactly this reference"
     )
     listing.add_argument("--limit", type=int, help="show at most this many runs")
+    _add_format(_command(commands, ("storage",)))
+    _add_gc_arguments(_add_format(_command(commands, ("gc",))))
     log = _add_format(_command(commands, ("log",)))
     log.add_argument("--run", dest="run_id", type=_run_id, help="read the log of this run only")
     log.add_argument("--since", type=_instant, help="only records at or after this time")
@@ -416,6 +444,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
     settings_admin: SettingsAdminFactory | None = None,
     run_listing: RunListingFactory | None = None,
     log_reading: LogReadingFactory | None = None,
+    storage_reading: StorageReadingFactory | None = None,
+    storage_removal: StorageRemovalFactory | None = None,
     actions: ActionLog | None = None,
     warnings: CallWarnings,
     attention: AttentionReader,
@@ -452,6 +482,8 @@ def main(  # noqa: PLR0913, PLR0917 - the entry point receives every collaborato
         settings_admin=settings_admin,
         run_listing=run_listing,
         log_reading=log_reading,
+        storage_reading=storage_reading,
+        storage_removal=storage_removal,
     )
     _record_action(actions, arguments, code, stderr)
     return code
@@ -518,6 +550,8 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
     settings_admin: SettingsAdminFactory | None,
     run_listing: RunListingFactory | None,
     log_reading: LogReadingFactory | None,
+    storage_reading: StorageReadingFactory | None,
+    storage_removal: StorageRemovalFactory | None,
 ) -> int:
     """Run the parsed command and return its exit code."""
     without_services = {
@@ -527,6 +561,10 @@ def _run_command(  # noqa: PLR0913, PLR0917 - one value per thing the commands n
         ),
         "list": lambda: _list(arguments, run_listing, out, stderr),
         "log": lambda: _log(arguments, log_reading, out, stderr),
+        "storage": lambda: _storage(storage_reading, out, stderr, preview=False),
+        "gc": lambda: _gc(
+            arguments, _usage_of(parser, arguments), storage_reading, storage_removal, out, stderr
+        ),
     }
     if arguments.command in without_services:
         return without_services[arguments.command]()
@@ -631,6 +669,53 @@ def _list(
             return _refuse(stdout, stderr, refusal(str(error)))
         stdout.emit(Success(list_answer(listing, _utc)))
         return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _storage(
+    storage_reading: StorageReadingFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+    *,
+    preview: bool,
+) -> int:
+    """Show what is stored; like `list` it builds no run services and writes no store."""
+
+    def run() -> int:
+        if storage_reading is None:
+            message = "run store: the storage report is not available in this build"
+            raise RunStoreError(message)
+        stdout.emit(Success(storage_answer(storage_reading().report(), _utc, preview=preview)))
+        return EXIT_OK
+
+    return _guarded(run, stderr, stdout)
+
+
+def _gc(  # noqa: PLR0913, PLR0917 - the parsed call, its two factories and the two streams
+    arguments: argparse.Namespace,
+    usage: str,
+    storage_reading: StorageReadingFactory | None,
+    storage_removal: StorageRemovalFactory | None,
+    stdout: Output,
+    stderr: TextIO,
+) -> int:
+    """Preview what a cleanup would take, or with `--apply` take it."""
+    shortened = arguments.older_than is not None
+    if shortened != arguments.confirm or (shortened and not arguments.apply):
+        message = "--older-than shortens the times only together with --apply and --confirm"
+        return _refuse(stdout, stderr, refusal(message), usage=usage)
+    if not arguments.apply:
+        return _storage(storage_reading, stdout, stderr, preview=True)
+
+    def run() -> int:
+        if storage_removal is None:
+            message = "run store: the cleanup is not available in this build"
+            raise RunStoreError(message)
+        report = storage_removal(arguments.older_than).apply()
+        answer = storage_answer(report, _utc, preview=None)
+        stdout.emit(Success(answer))
+        return EXIT_OK if answer.went_well else EXIT_FAILURE
 
     return _guarded(run, stderr, stdout)
 

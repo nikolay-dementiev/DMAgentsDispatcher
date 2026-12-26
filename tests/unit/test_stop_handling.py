@@ -29,7 +29,9 @@ class StopBeforeTheWorkerTests(unittest.TestCase):
             rig.store.finished[0].terminal_reason, TerminalReason.STOPPED, msg="stored"
         )
         self.assertEqual(
-            rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="clean"
+            rig.journal.events[-3:],
+            ["workspace.retire", "owner.discard", "owner.release"],
+            msg="clean",
         )
 
 

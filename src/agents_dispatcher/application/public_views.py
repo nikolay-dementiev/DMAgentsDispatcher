@@ -8,12 +8,16 @@ from agents_dispatcher.application.reply import Answer, Notice, bounded_notices
 from agents_dispatcher.application.run_listing import ListedRun, RunListing
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.settings_admin import SettingsView
+from agents_dispatcher.application.storage_report import ReportItem, StorageReport
 from agents_dispatcher.domain.routing import Recommendation, Rejected
 from agents_dispatcher.domain.run import TerminalReason
 from agents_dispatcher.domain.views import RunSummary, StatusView, StopReceipt
 
 READY = "READY"
 PENDING = "PENDING"
+
+
+_CALENDAR_END_S = 253_402_300_799.0  # the last second of the year 9999
 
 
 def started_payload(summary: RunSummary) -> dict[str, object]:
@@ -114,6 +118,65 @@ def list_payload(listing: RunListing, format_time: Callable[[float], str]) -> di
     }
 
 
+def storage_payload(
+    report: StorageReport, format_time: Callable[[float], str], *, preview: bool | None
+) -> dict[str, object]:
+    """Return what `storage` shows; `preview` None means the report of a removal."""
+    totals = report.totals
+    payload: dict[str, object] = {
+        "items": [_stored_item(item, format_time) for item in report.items],
+        "totals": {
+            "runs": totals.runs,
+            "store_bytes": totals.store_bytes,
+            "log_bytes": totals.log_bytes,
+            "folder_bytes": totals.folder_bytes,
+            "removable_bytes": totals.removable_bytes,
+        },
+        "failed": [{"path": path, "error": error} for path, error in report.failed],
+    }
+    if preview is None:
+        payload["applied"] = True
+        totals_shown = payload["totals"]
+        assert isinstance(totals_shown, dict)  # noqa: S101 - built four lines up
+        totals_shown["removed_bytes"] = totals.removed_bytes
+    elif preview:
+        payload["applied"] = False
+    return payload
+
+
+def _action(item: ReportItem) -> str:
+    """Say what was done, or what would be: `due` is old enough and not removed by this version."""
+    if item.outcome is not None:
+        return item.outcome
+    if item.gc_removes:
+        return "remove"
+    return "due" if item.removable else "keep"
+
+
+def _stored_item(item: ReportItem, format_time: Callable[[float], str]) -> dict[str, object]:
+    shown: dict[str, object] = {
+        "run_id": None if item.run_id is None else item.run_id.value,
+        "kind": item.kind,
+        "path": item.path,
+        "bytes": item.bytes,
+        "action": _action(item),
+        "because": item.because.value,
+        "only_copy": item.only_copy,
+        "ended_at": None if item.ended_at is None else format_time(item.ended_at),
+        "removes_at": _date_or_none(item.not_before, format_time),
+    }
+    if item.error is not None:
+        shown["error"] = item.error
+    return shown
+
+
+def _date_or_none(epoch_s: float | None, format_time: Callable[[float], str]) -> str | None:
+    """Return the date; None when there is none or it lies beyond the calendar."""
+    if epoch_s is None or epoch_s >= _CALENDAR_END_S:
+        return None
+    return format_time(epoch_s)
+
+
 def log_payload(result: LogResult, run_id: str | None) -> dict[str, object]:
     """Return what `log` shows: the records as they were written, and what was left out."""
     answer = result.answer
@@ -156,6 +219,7 @@ def _listed_run(run: ListedRun, format_time: Callable[[float], str]) -> dict[str
 
 RUN_WITHOUT_REASON = "RUN_WITHOUT_REASON"
 LOG_INCOMPLETE = "LOG_INCOMPLETE"
+STORAGE_UNREAD = "STORAGE_UNREAD"
 
 
 def started_answer(summary: RunSummary) -> Answer:
@@ -224,6 +288,18 @@ def config_init_answer(path: str) -> Answer:
 def list_answer(listing: RunListing, format_time: Callable[[float], str]) -> Answer:
     """Answer `list`."""
     return Answer(list_payload(listing, format_time), went_well=True)
+
+
+def storage_answer(
+    report: StorageReport, format_time: Callable[[float], str], *, preview: bool | None
+) -> Answer:
+    """Answer `storage`, `gc` or `gc --apply`; what could not be read is one warning."""
+    payload = storage_payload(report, format_time, preview=preview)
+    went_well = not any(item.outcome == "failed" for item in report.items)
+    if not report.failed:
+        return Answer(payload, went_well=went_well)
+    message = f"{len(report.failed)} places could not be read; they are named in the answer"
+    return Answer(payload, went_well=went_well, warnings=(Notice(STORAGE_UNREAD, message),))
 
 
 def log_answer(result: LogResult, run_id: str | None) -> Answer:

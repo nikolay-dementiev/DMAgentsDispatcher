@@ -34,7 +34,11 @@ class SuperviseTests(unittest.TestCase):
             ],
             msg="owner, claim, worktree, facts, stop check, account look, then the proxy",
         )
-        self.assertEqual(rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="end")
+        self.assertEqual(
+            rig.journal.events[-3:],
+            ["workspace.retire", "owner.discard", "owner.release"],
+            msg="end",
+        )
         self.assertNotIn("ids.new", rig.journal.events, msg="the id comes from `start`")
         self.assertNotIn("store.begin", rig.journal.events, msg="the row exists already")
         self.assertNotIn("store.state STARTING", rig.journal.events, msg="the claim did it")

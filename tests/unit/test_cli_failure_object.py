@@ -59,6 +59,8 @@ COMMANDS = [
     "stop",
     "report",
     "list",
+    "storage",
+    "gc",
     "log",
     "quarantine",
     "help",

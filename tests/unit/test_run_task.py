@@ -149,6 +149,7 @@ class HappyPathTests(unittest.TestCase):
                 "workspace.seal",
                 "store.finish COMPLETED",
                 "workspace.retire",
+                "owner.discard",
                 "owner.release",
             ],
             msg="call order",
@@ -312,6 +313,7 @@ class HappyPathTests(unittest.TestCase):
         rig = make_rig()
         rig.task.supervise(SPEC, RUN_ID, SUPERVISOR, ROUTING)
         self.assertEqual(rig.workspace.keep_sandbox_calls, [False], msg="sandbox removed")
+        self.assertIn("owner.discard", rig.journal.events, msg="and its lock file")
 
 
 class FailurePathTests(unittest.TestCase):
@@ -367,6 +369,7 @@ class FailurePathTests(unittest.TestCase):
         )
         self.assertNotIn("workspace.seal", rig.journal.events, msg="nothing is sealed")
         self.assertEqual(rig.workspace.keep_sandbox_calls, [True], msg="sandbox kept")
+        self.assertNotIn("owner.discard", rig.journal.events, msg="a kept run keeps its lock")
 
     def test_unreadable_processes_are_named_in_a_note_and_the_run_is_not_failed(self) -> None:
         """A denied path read is evidence the owner may want; it is not a failure of the run."""
@@ -594,7 +597,9 @@ class WatchFailureTests(unittest.TestCase):
         self.assertIn("store.finish FAILED", rig.journal.events, msg="the run was closed")
         self.assertIn("store is busy", " ".join(report.notes), msg="the cause is shown")
         self.assertEqual(
-            rig.journal.events[-2:], ["workspace.retire", "owner.release"], msg="cleaned up"
+            rig.journal.events[-3:],
+            ["workspace.retire", "owner.discard", "owner.release"],
+            msg="cleaned up",
         )
 
     def test_a_look_before_the_launch_that_the_log_refuses_ends_the_run_as_log_unavailable(

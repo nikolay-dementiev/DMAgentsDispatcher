@@ -15,6 +15,7 @@ from agents_dispatcher.application.run_listing import ListedRun, RunListing, Run
 from agents_dispatcher.application.run_queries import ReportResult, WaitResult
 from agents_dispatcher.application.services import Services
 from agents_dispatcher.application.settings_admin import SettingEntry, SettingsAdmin, SettingsView
+from agents_dispatcher.application.storage_report import StorageReport, Totals
 from agents_dispatcher.domain.routing import Recommendation, TaskMode
 from agents_dispatcher.domain.run import (
     LimitKind,
@@ -357,6 +358,36 @@ class FakeRunListing:
 
 
 @dataclass
+class FakeStorageReading:
+    """Answers `storage` and `gc` with one report, or fails."""
+
+    answer: StorageReport = field(
+        default_factory=lambda: StorageReport((), Totals(0, 0, 0, 0, 0), ())
+    )
+    error: Exception | None = None
+
+    def report(self) -> StorageReport:
+        """Return the report."""
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+@dataclass
+class FakeStorageRemoval:
+    """Answers `gc --apply` with one report and remembers the age it was given."""
+
+    answer: StorageReport = field(
+        default_factory=lambda: StorageReport((), Totals(0, 0, 0, 0, 0), ())
+    )
+    older_than: list[float | None] = field(default_factory=list)
+
+    def apply(self) -> StorageReport:
+        """Return the report."""
+        return self.answer
+
+
+@dataclass
 class FakeLogReading:
     """The work log of an account, answered from a script; records every question."""
 
@@ -454,6 +485,8 @@ class Book:
     settings_admin: FakeSettingsAdmin = field(default_factory=FakeSettingsAdmin)
     run_listing: FakeRunListing = field(default_factory=FakeRunListing)
     log_reading: FakeLogReading = field(default_factory=FakeLogReading)
+    storage_reading: FakeStorageReading = field(default_factory=FakeStorageReading)
+    storage_removal: FakeStorageRemoval = field(default_factory=FakeStorageRemoval)
     factory_error: Exception | None = None
     factory_calls: int = 0
     admin_factory_error: Exception | None = None
@@ -471,6 +504,15 @@ class Book:
     def reader(self) -> FakeLogReading:
         """Build the log reader."""
         return self.log_reading
+
+    def storage(self) -> FakeStorageReading:
+        """Build the storage reader."""
+        return self.storage_reading
+
+    def removal(self, older_than_s: float | None) -> FakeStorageRemoval:
+        """Build the remover of what is due; remember the age."""
+        self.storage_removal.older_than.append(older_than_s)
+        return self.storage_removal
 
     def listing(self) -> RunListingService:
         """Build the run lister; count the call and fail when the test says so."""
@@ -516,6 +558,8 @@ def invoke(argv: Sequence[str], book: Book) -> Outcome:
         settings_admin=book.admin,
         run_listing=book.listing,
         log_reading=book.reader,
+        storage_reading=book.storage,
+        storage_removal=book.removal,
         actions=book.actions,
         warnings=ThreadWarnings(),
         attention=NoAttention(),

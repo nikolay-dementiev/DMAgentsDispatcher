@@ -16,6 +16,8 @@ COMMANDS = (
     ("report",),
     ("list",),
     ("log",),
+    ("storage",),
+    ("gc",),
     ("quarantine",),
     ("quarantine", "resolve"),
     ("mcp",),

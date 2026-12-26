@@ -26,11 +26,14 @@ from agents_dispatcher.adapters.system.run_group import (
 )
 from agents_dispatcher.adapters.system.seatbelt_confinement import ProcessTable
 from agents_dispatcher.adapters.system.sqlite_run_store import StoredRun
+from agents_dispatcher.adapters.system.system_clock import MonotonicAwakeClock
 from agents_dispatcher.application.cleanup_notes import held_notes
 from agents_dispatcher.application.containment import CleanupResult, CleanupVerdict
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
 from agents_dispatcher.application.logged_facts import with_logged
 from agents_dispatcher.application.ports import (
+    AcceptStamp,
+    AwakeClock,
     BootIdentity,
     FinishRecord,
     OwnerWatch,
@@ -39,6 +42,7 @@ from agents_dispatcher.application.ports import (
 )
 from agents_dispatcher.domain.attribution import RunFacts
 from agents_dispatcher.domain.process import ProcessKey
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.run import RunId, RunReport, RunState, Survivor, TerminalReason
 
 POLL_S = 0.05
@@ -123,6 +127,10 @@ class UnfinishedRuns(Protocol):
         """Close a run nobody took over; False when it is no longer ACCEPTED."""
         ...
 
+    def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+        """Return the awake stamp of the accept, if the row has one."""
+        ...
+
     def quarantine(
         self,
         run_id: RunId,
@@ -151,6 +159,7 @@ class OrphanSweeper:
         containment: Callable[[RunFacts], CleanupResult],
         protected: Callable[[str], frozenset[ProcessKey]],
         epoch_s: Callable[[], float] = time.time,
+        awake: AwakeClock | None = None,
         notify: Callable[[str], None],
         residuals: ResidualLog,
         fail_closed: bool = True,
@@ -172,6 +181,7 @@ class OrphanSweeper:
         self._kill_wait_s = kill_wait_s
         self._unclaimed_after_s = unclaimed_after_s
         self._epoch_s = epoch_s
+        self._awake = awake or MonotonicAwakeClock()
         self._notify = notify
         self._run_area = run_area
         self._containment = containment
@@ -265,6 +275,7 @@ class OrphanSweeper:
             worker_exit_status=None,
             duration_s=duration,
             report_json=report_text(orphan_report(run, duration, survivors, held, notes)),
+            kept_reason=KeptReason.ORPHANED,
         )
         try:
             if (
@@ -285,7 +296,7 @@ class OrphanSweeper:
     def _close_unclaimed(self, run: StoredRun) -> bool:
         """End an ACCEPTED run whose starter is gone; a supervisor that claims it first wins."""
         age = self._epoch_s() - run.started_at
-        if age <= self._unclaimed_after_s or self._owners.owner_alive(run.run_id):
+        if not self._abandoned(run, age) or self._owners.owner_alive(run.run_id):
             return False  # a live `start` may still be waiting for its acknowledgement
         report = unclaimed_report(run, age)
         record = FinishRecord(
@@ -298,6 +309,21 @@ class OrphanSweeper:
             report_json=report_text(report),
         )
         return self._store.finish_unclaimed(run.run_id, record)
+
+    def _abandoned(self, run: StoredRun, age: float) -> bool:
+        """Say whether an ACCEPTED run has waited too long for its supervisor.
+
+        Starter and supervisor sleep with the machine, so within one boot the awake time counts;
+        after another boot neither of them is there. Without a boot id to compare, or a stamp,
+        the calendar `age` decides.
+        """
+        stamp = self._store.acceptance(run.run_id)
+        boot = None if self._boot is None else self._boot.boot_id()
+        if stamp is None or stamp.boot_id is None or boot is None:
+            return age > self._unclaimed_after_s
+        if stamp.boot_id != boot:
+            return True
+        return self._awake.awake_s() - stamp.awake_s > self._unclaimed_after_s
 
     def _stop_group(self, run: StoredRun) -> None:
         """TERM, wait, KILL the stored group, but only when it is still the same group."""

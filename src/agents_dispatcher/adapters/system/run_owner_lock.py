@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from agents_dispatcher.domain.run import RunId
@@ -85,10 +86,18 @@ class _Beat:
 class RunOwnership:
     """The exclusive lock of one run; release it or let the process end."""
 
-    def __init__(self, descriptor: int, beat: _Beat | None = None) -> None:
-        """Keep the descriptor that holds the lock and the beat that keeps its file fresh."""
+    def __init__(
+        self, descriptor: int, remove_file: Callable[[], None], beat: _Beat | None = None
+    ) -> None:
+        """Keep the held descriptor, what removes its file and the beat that keeps it fresh."""
         self._descriptor: int | None = descriptor
+        self._remove_file = remove_file
         self._beat = beat
+
+    def discard(self) -> None:
+        """Remove the lock file of a run that is over, while it is still held."""
+        if self._descriptor is not None:
+            self._remove_file()
 
     def release(self) -> None:
         """Stop the beat, wait for it, then drop the lock; a second release does nothing."""
@@ -114,7 +123,7 @@ class FileRunOwners:
         """Keep the control folder, the retry bound and the beat; nothing is created until a lock.
 
         `touch` marks a held descriptor as touched now; `on_beat_failure` is told once per lock if
-        a touch fails.
+        a touch fails, and when the file of a finished run cannot be removed.
         """
         self._hold_retry_s = hold_retry_s
         self._beat_s = beat_s
@@ -151,7 +160,28 @@ class FileRunOwners:
             touch=self._touch,
             on_failure=self._on_beat_failure,
         )
-        return RunOwnership(descriptor, beat)
+        return RunOwnership(descriptor, partial(self._discard_or_tell, run_id), beat)
+
+    def _discard_or_tell(self, run_id: RunId) -> None:
+        """Remove the file; one that stays is told and found by the next cleanup."""
+        try:
+            self.discard(run_id)
+        except OwnerLockError as error:
+            if self._on_beat_failure is None:
+                sys.stderr.write(f"{error}\n")
+                return
+            try:
+                self._on_beat_failure(str(error))
+            except Exception as report_error:  # noqa: BLE001 - the report may use a dead log
+                sys.stderr.write(f"{error} (and it could not be reported: {report_error})\n")
+
+    def discard(self, run_id: RunId) -> None:
+        """Remove the lock file of a run that is over; the caller holds its lock."""
+        try:
+            Path(self._path(run_id)).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"cannot remove the owner lock of run {run_id.value}: {error}"
+            raise OwnerLockError(message) from error
 
     def last_alive(self, run_id: RunId) -> float | None:
         """Return when the owner last showed a sign of life, or None when nothing is known.

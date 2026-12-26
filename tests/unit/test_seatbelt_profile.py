@@ -53,6 +53,15 @@ class WayToTheSandboxTests(unittest.TestCase):
             found, ['(allow file-read-metadata (literal "/private/var/runs"))'], msg="rules"
         )
 
+    def test_a_folder_below_a_deny_is_on_the_way_too(self) -> None:
+        """It is closed although the deny list does not name it."""
+        found = self.rules(("/private",))
+        rule = (
+            '(allow file-read-metadata (literal "/private") (literal "/private/var") '
+            '(literal "/private/var/runs"))'
+        )
+        self.assertEqual(found, [rule], msg="every closed folder")
+
     def test_it_comes_after_the_denies(self) -> None:
         """The later rule wins."""
         text = render_profile(BASE)

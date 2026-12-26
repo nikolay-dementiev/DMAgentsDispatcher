@@ -113,6 +113,38 @@ _REPORT_OUTPUT = (
     "the stored report of the run as one JSON object; for a run that has not ended, "
     'an object with "completion": "PENDING" and the status'
 )
+_STORAGE = {
+    "items": [
+        {
+            "run_id": RUN_ID_SAMPLE,
+            "kind": "folder",
+            "path": "/work/state/runs/agentsd-run-" + RUN_ID_SAMPLE,
+            "bytes": 1228800,
+            "action": "keep",
+            "because": "not_yet",
+            "only_copy": False,
+            "ended_at": "2026-12-02T09:31:12Z",
+            "removes_at": "2026-12-09T09:31:12Z",
+        }
+    ],
+    "totals": {
+        "runs": 1,
+        "store_bytes": 61440,
+        "log_bytes": 0,
+        "folder_bytes": 1228800,
+        "removable_bytes": 0,
+    },
+    "failed": [],
+}
+_STORAGE_OUTPUT = (
+    "one JSON object with the members items, totals and failed; action is remove, due (old "
+    "enough, and this version does not remove it) or keep, because says why, and failed names "
+    "what could not be read"
+)
+_GC_OUTPUT = (
+    _STORAGE_OUTPUT + "; applied says whether it removed: then action may be removed or failed "
+    "(with error), and totals has removed_bytes"
+)
 _GROUP_OUTPUT = "nothing; the command needs a subcommand"
 
 CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
@@ -207,6 +239,43 @@ CATALOGUE: dict[tuple[str, ...], CommandEntry] = {
                     "truncated": False,
                 }
             ),
+        ),
+        CommandEntry(
+            path=("storage",),
+            summary="show what is stored and how much room it takes",
+            description=(
+                "Show everything that is stored: the text and report, the diagnostics and the "
+                "folder of each run, the log files, and what lies in the run area without a run; "
+                "for each, its size and when it may be removed at the earliest (the `[retention]` "
+                "settings). A run folder that is the only copy of work is marked. It only reads."
+            ),
+            output=_STORAGE_OUTPUT,
+            members=("items", "totals", "failed"),
+            exit_codes=(0, 1, 2),
+            example="agentsd storage --format text",
+            sample=_json(_STORAGE),
+        ),
+        CommandEntry(
+            path=("gc",),
+            summary="show what a cleanup would remove, or remove it",
+            description=(
+                "Show what is old enough to be removed and what stays, and why; without `--apply` "
+                "nothing is removed or changed. With `--apply`, remove the run folders that are "
+                "due, with their diagnostics and worktree records, and the scratch the login "
+                "check left; each is judged again just before it goes. A run folder goes also when "
+                "its repository is away: the result branch stays in that repository. Text and "
+                "reports that are "
+                "due are listed and stay for now, and log files go at the next start. The only "
+                "copy of a result and a quarantined run are never removed. `--older-than` with "
+                "`--confirm` shortens the times of the data of runs for this call. Ages count "
+                "only time in which the account was seen, so a wrong clock cannot make anything "
+                "old at once."
+            ),
+            output=_GC_OUTPUT,
+            members=("items", "totals", "failed", "applied"),
+            exit_codes=(0, 1, 2),
+            example="agentsd gc --format text",
+            sample=_json(_STORAGE | {"applied": False}),
         ),
         CommandEntry(
             path=("log",),

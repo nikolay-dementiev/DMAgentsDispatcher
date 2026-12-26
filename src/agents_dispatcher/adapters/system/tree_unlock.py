@@ -7,6 +7,7 @@ line each.
 
 import ctypes
 import ctypes.util
+import functools
 import os
 import stat
 import struct
@@ -64,7 +65,11 @@ def unlock(root: Path) -> list[str]:
 
 
 def _status(path: Path, refused: list[str]) -> os.stat_result:
-    """Return the status of `path`; an access list that hides it is taken off first."""
+    """Return the status of `path`; an access list that hides it is taken off first.
+
+    That happens before its names can be counted: such a second name of a user's file would lose
+    the list. A confined worker cannot make one.
+    """
     try:
         return path.lstat()
     except PermissionError:
@@ -112,20 +117,27 @@ def _drop_flags(path: Path) -> None:
         os.chflags(path, 0, follow_symlinks=False)
 
 
+@functools.cache
+def _c_library() -> ctypes.CDLL:
+    """Return the C library, loaded once for all entries, with `setattrlist` declared."""
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    libc.setattrlist.argtypes = (
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_uint,
+    )
+    return libc
+
+
 def _drop_access_list(path: Path) -> None:
     """Take the access list off `path` itself, a link included; only macOS is handled.
 
     `setattrlist` needs no right that a list can deny, unlike the `acl_*` calls.
     """
     if sys.platform == "darwin":
-        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        libc.setattrlist.argtypes = (
-            ctypes.c_char_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.c_uint,
-        )
+        libc = _c_library()
         # One attribute, the security descriptor: its offset and length, then the descriptor.
         request = struct.pack("=HHIIIII", _ATTRIBUTE_GROUPS, 0, _EXTENDED_SECURITY, 0, 0, 0, 0)
         value = struct.pack("=iI", 8, _SECURITY_BYTES) + struct.pack(

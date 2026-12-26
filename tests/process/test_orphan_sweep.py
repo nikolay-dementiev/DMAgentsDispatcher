@@ -22,6 +22,7 @@ from agents_dispatcher.application.containment import CleanupResult, CleanupVerd
 from agents_dispatcher.application.errors import DecisionLogError, RunStoreError
 from agents_dispatcher.application.ports import (
     AcceptedRun,
+    AcceptStamp,
     BootIdentity,
     FinishRecord,
     LoggedProcesses,
@@ -31,6 +32,7 @@ from agents_dispatcher.application.ports import (
 )
 from agents_dispatcher.domain.attribution import Attributed, LoggedProcess, RunFacts, Source
 from agents_dispatcher.domain.process import Absence, ProcessBasics, ProcessKey
+from agents_dispatcher.domain.retention import KeptReason
 from agents_dispatcher.domain.run import Limits, RunId, RunState, Survivor, TerminalReason
 from tests.support.confinement_kit import nobody_protected, real_cleanup
 from tests.support.hard_timeout import HardTimeoutCase
@@ -333,6 +335,9 @@ class OrphanSweepTests(HardTimeoutCase):
             def finish(self, run_id: RunId, record: FinishRecord) -> None:
                 real.finish(run_id, record)
 
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
+
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 if run_id == broken:
                     message = "disk is full"
@@ -416,6 +421,7 @@ class OrphanSweepTests(HardTimeoutCase):
         stored = self.store.get(self.run_id)
         self.assertEqual(stored.state, RunState.TERMINAL, msg="the run is closed")
         self.assertEqual(stored.terminal_reason, TerminalReason.ORPHANED, msg="as orphaned")
+        self.assertEqual(stored.kept_reason, KeptReason.ORPHANED, msg="why its folder stays")
         self.assertEqual(report, [self.run_id], msg="the sweep reports the run it closed")
         stored_report = json.loads(stored.report_json or "{}")
         self.assertEqual(stored_report["terminal_reason"], "ORPHANED", msg="the report is stored")
@@ -846,6 +852,9 @@ class OrphanSweepTests(HardTimeoutCase):
                 message = "already finished"
                 raise RunStoreError(message)
 
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
+
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 return real.finish_unclaimed(run_id, record)
 
@@ -888,6 +897,9 @@ class OrphanSweepTests(HardTimeoutCase):
             def finish(self, run_id: RunId, record: FinishRecord) -> None:  # noqa: ARG002
                 message = "disk is full"
                 raise RunStoreError(message)
+
+            def acceptance(self, run_id: RunId) -> AcceptStamp | None:
+                return real.acceptance(run_id)
 
             def finish_unclaimed(self, run_id: RunId, record: FinishRecord) -> bool:
                 return real.finish_unclaimed(run_id, record)

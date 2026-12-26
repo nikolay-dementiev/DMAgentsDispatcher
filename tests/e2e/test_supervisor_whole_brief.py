@@ -33,7 +33,7 @@ from tests.e2e.test_supervisor import (
 from tests.support.git_repo import git
 from tests.support.process_kit import plain_starter
 from tests.support.routing import ROUTING
-from tests.support.supervisors import wait_for_supervisors
+from tests.support.supervisors import EXIT_LIMIT_S, describe_supervisors, wait_for_supervisors
 
 REFUSAL_CORE = "differs from the stored task"
 # The shipped default of `security.input_bytes`; a task of exactly this size is a legal task.
@@ -205,8 +205,10 @@ class WholeBriefTests(SupervisorCase):
                 while self.store.get(run_id).state is not RunState.TERMINAL:
                     self.assertLess(time.monotonic(), deadline, msg="the run never ended")
                     time.sleep(0.05)
-                alive = wait_for_supervisors(self.root / "state" / "runs.sqlite3", timeout_s=30.0)
-                self.assertEqual(alive, [], msg="the supervisor exited")
+                state_file = self.root / "state" / "runs.sqlite3"
+                alive = wait_for_supervisors(state_file, timeout_s=EXIT_LIMIT_S)
+                told = describe_supervisors(state_file, alive)
+                self.assertEqual(alive, [], msg=f"the supervisor exited{told}")
                 stored = self.store.get(run_id)
                 self.assertIsNone(stored.fault, msg="a whole brief is not a fault")
                 self.assertEqual(

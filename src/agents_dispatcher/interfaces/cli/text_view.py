@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 from agents_dispatcher.domain.views import escape_controls
+from agents_dispatcher.interfaces.cli.storage_text import is_storage, storage_text
 
 _BLOCK_OVER = 80
 _STEP = "  "
@@ -20,6 +21,8 @@ def render_text(payload: Mapping[str, object]) -> str:
     """Return the object as lines: a headline, then `key: value` for every member."""
     if _is_log(payload):
         return _log_text(payload)
+    if is_storage(payload):
+        return storage_text(payload)
     lines: list[str] = []
     headline = _headline(payload)
     if headline:
